@@ -91,6 +91,11 @@ ALTER TABLE task ADD COLUMN agent TEXT;
 ALTER TABLE task ADD COLUMN model TEXT;
 ALTER TABLE task ADD COLUMN effort TEXT;
 "#,
+    // 6 : projets et sessions épinglés.
+    r#"
+ALTER TABLE project ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE session ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// Une session telle qu'elle est stockée : le résumé, plus ce qu'il faut pour la reprendre.
@@ -118,6 +123,12 @@ fn pr_json(pr: Option<&PullRequest>) -> Option<String> {
     pr.and_then(|p| serde_json::to_string(p).ok())
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum Pinnable {
+    Project,
+    Session,
+}
+
 fn project_from_row(r: &SqliteRow) -> Project {
     Project {
         id: r.get("id"),
@@ -125,6 +136,7 @@ fn project_from_row(r: &SqliteRow) -> Project {
         path: r.get::<String, _>("path").into(),
         base_branch: r.get("base_branch"),
         agent: r.get("agent"),
+        pinned: r.get::<i64, _>("pinned") != 0,
     }
 }
 
@@ -159,6 +171,9 @@ fn session_from_row(r: &SqliteRow) -> SessionRecord {
             review: r
                 .get::<Option<String>, _>("review")
                 .and_then(|j| serde_json::from_str(&j).ok()),
+            prompt: r.get("prompt"),
+            shells: Vec::new(),
+            pinned: r.get::<i64, _>("pinned") != 0,
         },
         prompt: r.get("prompt"),
         agent_session_id: r.get("agent_session_id"),
@@ -232,6 +247,20 @@ impl Store {
             .fetch_all(&self.pool)
             .await?;
         Ok(rows.iter().map(project_from_row).collect())
+    }
+
+    /// Épingle un projet (`project`) ou une session (`session`).
+    pub async fn set_pinned(&self, table: Pinnable, id: &str, pinned: bool) -> Result<()> {
+        let sql = match table {
+            Pinnable::Project => "UPDATE project SET pinned = ? WHERE id = ?",
+            Pinnable::Session => "UPDATE session SET pinned = ? WHERE id = ?",
+        };
+        sqlx::query(sql)
+            .bind(pinned as i64)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     pub async fn remove_project(&self, id: &str) -> Result<()> {
@@ -528,6 +557,7 @@ mod tests {
             path: "/code/api".into(),
             base_branch: "main".into(),
             agent: "claude".into(),
+            pinned: false,
         }
     }
 
@@ -552,6 +582,9 @@ mod tests {
                 model: None,
                 effort: None,
                 review: None,
+                prompt: None,
+                shells: Vec::new(),
+                pinned: false,
             },
             prompt: Some("Fais ceci".into()),
             agent_session_id: Some("0b5c…".into()),

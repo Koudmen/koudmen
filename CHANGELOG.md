@@ -3,6 +3,25 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié] — 1.2 : fenêtre de session
+
+### Ajouté
+
+- **Onglets de terminaux** : « + Terminal » ouvre un shell dans le worktree de la session (avec
+  l'accès aux services de dev), à côté de l'agent.
+- **Résumé** (consigne, agent et modèle, état, branche, PR, avis du relecteur, tokens, services)
+  et **Fichiers** (arborescence et lecture du worktree) dans le panneau de droite.
+- **Terminal** : sélection à la souris, copie (`Cmd+C`, `Ctrl+Maj+C`), touches mortes (ê, ï…) et
+  méthodes de saisie.
+- **Épingler** un projet ou une session (palette) : en tête de la colonne latérale, ★.
+- **Sessions hors projet** : « Hors projet » dans la nouvelle session ; l'agent travaille dans un
+  dossier vide, sans Git ni PR.
+
+### Limites
+
+- Les terminaux ajoutés tournent sur l'hôte, même quand l'agent est dans un bac à sable.
+- La sélection s'efface quand la fenêtre change de taille.
+
 ## [1.1.0] — 2026-12-19
 
 ### Ajouté

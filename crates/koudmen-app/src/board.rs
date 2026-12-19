@@ -90,6 +90,9 @@ mod tests {
             model: None,
             effort: None,
             review: None,
+            prompt: None,
+            shells: Vec::new(),
+            pinned: false,
         }
     }
 

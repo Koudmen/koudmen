@@ -35,7 +35,7 @@ visuelle : [`docs/maquette/`](docs/maquette/) (HTML statique ; `session.html` po
 | `koudmen-daemon` | binaire `koudmend` (tokio) : projets, sessions, worktrees, PTY, hooks, événements |
 | `koudmen-app` | binaire `koudmen` : interface GPUI (Kanban, palette, terminal `alacritty_terminal`) |
 
-Protocole v7, sur une seule adresse TCP locale. Chaque connexion commence par
+Protocole v8, sur une seule adresse TCP locale. Chaque connexion commence par
 `Hello { protocol, token }` : le jeton est dans `<data_dir>/token` (0600), créé par le daemon.
 `data_dir` : `KOUDMEN_DATA_DIR`, sinon `~/Library/Application Support/Koudmen` (macOS),
 `~/.local/share/koudmen` (Linux, WSL2). Sous Windows, l'interface lit le jeton par `wsl.exe`.
@@ -90,6 +90,18 @@ Protocole v7, sur une seule adresse TCP locale. Chaque connexion commence par
   worktree avec une consigne de reprise. Seuls `claude` et `gemini` sont vérifiés avec le vrai
   binaire (`verified`). Les agents sans hooks : inactivité, et dialogues (confiance, choix)
   détectés dans la sortie, qui restent en attente jusqu'à une saisie.
+- **Fenêtre de session** : `OpenShell`/`CloseShell` ouvrent des shells (`$SHELL -l`, dans le
+  worktree, avec les variables des services) d'identifiant `<session>:<n>`, joints par
+  `AttachTerminal` ; tués quand la session est Done ou retirée (shell sur l'hôte, même avec un bac
+  à sable). `ListFiles` (`git ls-files -co --exclude-standard`, sinon parcours du dossier) et
+  `ReadFile` (chemin relatif sans `..`, dans le worktree, 512 Kio, texte). L'interface : onglets
+  Agent / Terminal N au-dessus du terminal ; Résumé, Diff, Fichiers, Journal à droite. Terminal :
+  sélection à la souris (alacritty), copie Cmd+C ou Ctrl+Maj+C, saisie composée (touches mortes,
+  IME) par `EntityInputHandler` de GPUI.
+- **Épinglage et hors projet** : `PinProject`, `PinSession` (migration 6). Sessions hors projet :
+  projet réservé `FREE_PROJECT` (`_libre`, caché de `projects()`), créé au premier usage ; chaque
+  session a son dossier vide `<data_dir>/libre/<slug>`, sans Git ni PR ; retirée, son dossier
+  reste s'il n'est pas vide.
 - **Relecteur** (`[review]` de `koudmen.toml`, `ReviewSession`) : à chaque nouveau commit de tête
   d'une PR, `claude --output-format json --permission-mode plan -p` relit le diff (consigne
   `koudmen_orchestrator::review_prompt`, verdict `VERDICT: OK|CORRECTIONS`). Tant que la

@@ -57,6 +57,9 @@ fn session(
         model: None,
         effort: None,
         review: None,
+        prompt: None,
+        shells: Vec::new(),
+        pinned: false,
     }
 }
 
@@ -98,6 +101,7 @@ fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
         path: "/home/jessie/code/api-master".into(),
         base_branch: "main".into(),
         agent: "claude".into(),
+        pinned: false,
     }];
     k.sessions = vec![
         session(
@@ -194,6 +198,20 @@ fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
         agent("gemini", "Gemini CLI", true, &["auto", "gemini-2.5-pro"]),
     ];
     k.sessions[0].model = Some("opus".into());
+    k.sessions[0].shells = vec!["devis-export:1".into()];
+    k.sessions[4].pinned = true;
+    k.projects[0].pinned = true;
+    k.sessions[0].prompt =
+        Some("Implémente GET /devis/export?centre=… en CSV, DTO dédié, tests fonctionnels.".into());
+    k.files = Some(Ok([
+        "composer.json",
+        "src/Controller/DevisExportController.php",
+        "src/Dto/DevisCsvRow.php",
+        "src/Entity/Devis.php",
+        "tests/Functional/DevisExportTest.php",
+    ]
+    .map(str::to_owned)
+    .to_vec()));
     k.sessions[0].effort = Some("high".into());
     k.sessions[1].agent = "gemini".into();
     k.sessions[1].model = Some("gemini-2.5-pro".into());
@@ -393,6 +411,27 @@ fn snapshots() {
         k.selected_goal = Some("notifications".into());
     });
     capture("8-objectifs", |k, _, _| k.view = View::Goals);
+    capture("12-resume", |k, _, _| {
+        k.view = View::Session;
+        k.side = Side::Summary;
+    });
+    capture("13-fichiers", |k, _, _| {
+        k.view = View::Session;
+        k.side = Side::Files;
+        k.file_view = Some((
+            "src/Dto/DevisCsvRow.php".into(),
+            Ok("<?php\n\nnamespace App\\Dto;\n\nfinal readonly class DevisCsvRow\n{\n    public function __construct(\n        public string $numero,\n        public string $centre,\n        public int $montantCentimes,\n    ) {}\n}\n".into()),
+        ));
+    });
+    capture("11-selection", |k, window, _| {
+        k.view = View::Session;
+        // Le redimensionnement du premier rendu efface la sélection : on le fait avant.
+        k.fit_terminal(window);
+        if let Some(t) = k.terminal.as_mut() {
+            t.model.select_start(2, 2);
+            t.model.select_to(20, 3);
+        }
+    });
     capture("10-changer-agent", |k, window, cx| {
         k.view = View::Session;
         k.open_switch_agent("devis-export".into(), window, cx);
