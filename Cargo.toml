@@ -7,6 +7,7 @@ members = [
   "crates/koudmen-git",
   "crates/koudmen-scm",
   "crates/koudmen-orchestrator",
+  "crates/koudmen-box",
   "crates/koudmen-daemon",
   "crates/koudmen-app",
 ]
@@ -26,9 +27,10 @@ koudmen-agents = { path = "crates/koudmen-agents" }
 koudmen-git = { path = "crates/koudmen-git" }
 koudmen-scm = { path = "crates/koudmen-scm" }
 koudmen-orchestrator = { path = "crates/koudmen-orchestrator" }
+koudmen-box = { path = "crates/koudmen-box" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "signal", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "signal", "sync", "process", "time", "fs"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
 

@@ -27,7 +27,16 @@ const USAGE: &str = "usage : koudmend [--addr ADDR] [--max-sessions N] [--planne
 
 enum Mode {
     Serve(Config),
-    Hook { addr: String, session: String },
+    Hook {
+        addr: String,
+        session: String,
+    },
+    /// `koudmend box-run <bundle> <id> <état>` : un conteneur, lancé par le daemon.
+    BoxRun {
+        bundle: std::path::PathBuf,
+        id: String,
+        state: std::path::PathBuf,
+    },
 }
 
 fn parse_args() -> Result<Option<Mode>, String> {
@@ -38,6 +47,18 @@ fn parse_args() -> Result<Option<Mode>, String> {
     let mut hook_session = None;
     let mut is_hook = false;
     let mut it = std::env::args().skip(1).peekable();
+    if it.peek().map(String::as_str) == Some("box-run") {
+        it.next();
+        let usage = "usage : koudmend box-run <bundle> <id> <dossier d'état>";
+        let (Some(bundle), Some(id), Some(state)) = (it.next(), it.next(), it.next()) else {
+            return Err(usage.into());
+        };
+        return Ok(Some(Mode::BoxRun {
+            bundle: bundle.into(),
+            id,
+            state: state.into(),
+        }));
+    }
     if it.peek().map(String::as_str) == Some("hook") {
         is_hook = true;
         it.next();
@@ -105,8 +126,7 @@ fn load_or_create_token(dir: &Path) -> std::io::Result<String> {
     Ok(token)
 }
 
-#[tokio::main]
-async fn main() -> std::process::ExitCode {
+fn main() -> std::process::ExitCode {
     let mode = match parse_args() {
         Ok(Some(mode)) => mode,
         Ok(None) => return std::process::ExitCode::SUCCESS,
@@ -120,16 +140,54 @@ async fn main() -> std::process::ExitCode {
             hook::run(&addr, &session);
             return std::process::ExitCode::SUCCESS;
         }
+        // Avant tout runtime : `libcontainer` exige un processus mono-thread.
+        Mode::BoxRun { bundle, id, state } => return box_run(&bundle, &id, &state),
         Mode::Serve(config) => config,
     };
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .init();
-    if let Err(err) = serve(config).await {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("runtime : {e}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    if let Err(err) = runtime.block_on(serve(config)) {
         tracing::error!("{err}");
         return std::process::ExitCode::FAILURE;
     }
     std::process::ExitCode::SUCCESS
+}
+
+#[cfg(target_os = "linux")]
+fn box_run(bundle: &Path, id: &str, state: &Path) -> std::process::ExitCode {
+    // Détail de `libcontainer` sur demande (diagnostic) : KOUDMEN_BOX_LOG=debug.
+    if let Ok(level) = std::env::var("KOUDMEN_BOX_LOG")
+        && let Ok(level) = level.parse::<tracing::Level>()
+    {
+        tracing_subscriber::fmt()
+            .with_writer(std::io::stderr)
+            .with_max_level(level)
+            .init();
+    }
+    match koudmen_box::runner::run(bundle, id, state) {
+        Ok(code) => std::process::ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        Err(e) => {
+            eprintln!("koudmend box-run : {e}");
+            std::process::ExitCode::from(125)
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn box_run(_: &Path, _: &str, _: &Path) -> std::process::ExitCode {
+    eprintln!("koudmend box-run : conteneurs disponibles sous Linux (WSL2) seulement");
+    std::process::ExitCode::from(125)
 }
 
 async fn serve(config: Config) -> Result<(), String> {
