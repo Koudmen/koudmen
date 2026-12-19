@@ -410,6 +410,14 @@ pub struct Mods {
     pub platform: bool,
 }
 
+/// Touche qui tape du texte, à laisser à la plateforme plutôt qu'aux écouteurs de touches. Sous
+/// Windows, une touche traitée par un écouteur ne passe pas par `TranslateMessage` : une touche
+/// morte (^, ¨) ou une combinaison AltGr ne s'y compose jamais. Laissée passer, elle revient en
+/// caractère composé (`WM_CHAR`) au gestionnaire de saisie.
+pub fn is_typed_text(key_char: Option<&str>, m: Mods, prefer_character_input: bool) -> bool {
+    prefer_character_input || (key_char.is_some() && !m.ctrl && !m.alt && !m.platform)
+}
+
 /// Traduit une touche GPUI (`key`, `key_char`) en octets pour le PTY.
 pub fn key_to_bytes(
     key: &str,
@@ -493,6 +501,34 @@ pub fn paste_bytes(text: &str, mode: TermMode) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_text_is_left_to_the_platform() {
+        let none = Mods::default();
+        let ctrl = Mods {
+            ctrl: true,
+            ..Mods::default()
+        };
+        let shift = Mods {
+            shift: true,
+            ..Mods::default()
+        };
+        // Lettre, majuscule, espace : du texte.
+        assert!(is_typed_text(Some("e"), none, false));
+        assert!(is_typed_text(Some("E"), shift, false));
+        assert!(is_typed_text(Some(" "), none, false));
+        // Touche morte ou AltGr (Ctrl+Alt sous Windows) : GPUI demande la saisie de caractères.
+        assert!(is_typed_text(Some("^"), none, true));
+        let altgr = Mods {
+            ctrl: true,
+            alt: true,
+            ..Mods::default()
+        };
+        assert!(is_typed_text(Some("@"), altgr, true));
+        // Raccourcis et touches sans caractère : pour les écouteurs.
+        assert!(!is_typed_text(Some("c"), ctrl, false));
+        assert!(!is_typed_text(None, none, false));
+    }
 
     #[test]
     fn plain_text_and_newlines() {
