@@ -135,12 +135,16 @@ pub struct Koudmen {
     /// Fichiers du worktree, et celui affiché.
     files: Option<Result<Vec<String>, String>>,
     file_view: Option<(String, Result<String, String>)>,
+    /// Version plus récente publiée, et mise à jour en cours.
+    update: Option<koudmen_update::Release>,
+    updating: bool,
 }
 
 impl Koudmen {
     pub fn new(addr: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let this = Self::empty(addr, window, cx);
         this.start_events(cx);
+        this.check_update(cx);
         // Clic sur une notification « attend ton action » : on ouvre la session.
         let weak = cx.entity().downgrade();
         cx.on_system_notification_response(move |response, cx| {
@@ -190,12 +194,61 @@ impl Koudmen {
             term_tab: None,
             files: None,
             file_view: None,
+            update: None,
+            updating: false,
         }
     }
 
     // ---- Connexion au daemon ----
 
     /// Abonnement aux événements, sur un thread : reconnexion chaque seconde si besoin.
+    /// Cherche une version plus récente (au lancement), sans gêner si GitHub est injoignable.
+    fn check_update(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async { koudmen_update::latest() })
+                .await;
+            if let Ok(release) = found
+                && koudmen_update::is_newer(&release, env!("CARGO_PKG_VERSION"))
+            {
+                let _ = this.update(cx, |this, cx| {
+                    this.update = Some(release);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn install_update(&mut self, cx: &mut Context<Self>) {
+        let Some(release) = self.update.clone().filter(|_| !self.updating) else {
+            return;
+        };
+        self.updating = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let r = release.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { crate::update::install(&r) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.updating = false;
+                match result {
+                    Ok(crate::update::Next::Launch(mut cmd)) => match cmd.spawn() {
+                        Ok(_) => cx.quit(),
+                        Err(e) => this.notice = Some(format!("mise à jour : {e}")),
+                    },
+                    Ok(crate::update::Next::OpenPage) => cx.open_url(&release.url),
+                    Err(e) => this.notice = Some(format!("mise à jour : {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn start_events(&self, cx: &mut Context<Self>) {
         let (tx, rx) = async_channel::unbounded::<Msg>();
         let client = self.client.clone();
@@ -3311,7 +3364,7 @@ impl Koudmen {
             )
     }
 
-    fn render_status(&self) -> impl IntoElement {
+    fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (dot, label) = match &self.conn {
             ConnState::Connecting => (MUTED, "● connexion à koudmend…".to_owned()),
             ConnState::Connected { version, .. } => {
@@ -3368,6 +3421,21 @@ impl Koudmen {
                         .whitespace_nowrap()
                         .text_color(rgb(RED))
                         .child(n),
+                )
+            })
+            .when_some(self.update.as_ref(), |d, r| {
+                d.child(
+                    div()
+                        .id("update")
+                        .ml_auto()
+                        .text_color(rgb(ACCENT))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| this.install_update(cx)))
+                        .child(if self.updating {
+                            format!("Mise à jour vers {}…", r.version)
+                        } else {
+                            format!("↑ Koudmen {} disponible : mettre à jour", r.version)
+                        }),
                 )
             })
     }
@@ -3704,7 +3772,7 @@ impl Render for Koudmen {
                     .child(self.render_sidebar(cx))
                     .child(main),
             )
-            .child(self.render_status())
+            .child(self.render_status(cx))
             .when_some(self.form.as_ref(), |d, form| {
                 d.child(self.render_form(form, cx))
             })

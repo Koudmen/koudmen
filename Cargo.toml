@@ -10,6 +10,7 @@ members = [
   "crates/koudmen-box",
   "crates/koudmen-daemon",
   "crates/koudmen-app",
+  "crates/koudmen-update",
 ]
 
 [workspace.package]
@@ -26,6 +27,7 @@ koudmen-store = { path = "crates/koudmen-store" }
 koudmen-agents = { path = "crates/koudmen-agents" }
 koudmen-git = { path = "crates/koudmen-git" }
 koudmen-scm = { path = "crates/koudmen-scm" }
+koudmen-update = { path = "crates/koudmen-update" }
 koudmen-orchestrator = { path = "crates/koudmen-orchestrator" }
 koudmen-box = { path = "crates/koudmen-box" }
 serde = { version = "1", features = ["derive"] }
