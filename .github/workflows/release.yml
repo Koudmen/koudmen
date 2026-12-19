@@ -43,7 +43,9 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - name: Installer cargo-packager
-        run: cargo install cargo-packager --locked
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager
       - name: Construire et empaqueter
         shell: bash
         run: |
@@ -54,10 +56,24 @@ jobs:
             cargo packager --release -p koudmen-app --target ${{ matrix.target }} --formats ${{ matrix.formats }} || true
             chmod 755 ~/.cache/.cargo-packager/AppImage/AppRun-* || true
           fi
-          cargo packager --release -p koudmen-app --target ${{ matrix.target }} --formats ${{ matrix.formats }}
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cargo packager --release -p koudmen-app --target ${{ matrix.target }} --formats nsis
+            # WiX n'accepte qu'une version numérique : le .msi d'une préversion (0.1.0-alpha.1)
+            # est construit en 0.1.0, puis renommé avec la vraie version.
+            VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+            sed -i "0,/^version = \".*\"/s//version = \"${VERSION%%-*}\"/" Cargo.toml
+            cargo packager --release -p koudmen-app --target ${{ matrix.target }} --formats wix
+            git checkout Cargo.toml
+            for f in $(find target -name "*_${VERSION%%-*}_*.msi"); do mv "$f" "${f/_${VERSION%%-*}_/_${VERSION}_}"; done
+          else
+            cargo packager --release -p koudmen-app --target ${{ matrix.target }} --formats ${{ matrix.formats }}
+          fi
       - name: Archiver le daemon (Linux, à installer dans WSL2 sous Windows)
         if: runner.os == 'Linux'
-        run: tar -czf koudmend-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release koudmend
+        run: |
+          target/${{ matrix.target }}/release/koudmend --version
+          readelf -d target/${{ matrix.target }}/release/koudmen | grep NEEDED
+          tar -czf koudmend-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release koudmend
       - name: Rassembler les fichiers
         shell: bash
         run: |

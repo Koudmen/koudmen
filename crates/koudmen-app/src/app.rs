@@ -110,6 +110,7 @@ pub struct Koudmen {
     focus: FocusHandle,
     form_focus: FocusHandle,
     cell_width: Option<Pixels>,
+    tried_bundled_daemon: bool,
 }
 
 impl Koudmen {
@@ -127,6 +128,7 @@ impl Koudmen {
             focus,
             form_focus: cx.focus_handle(),
             cell_width: None,
+            tried_bundled_daemon: false,
         };
         this.start_polling(cx);
         this
@@ -158,6 +160,13 @@ impl Koudmen {
     fn on_poll(&mut self, conn: ConnState, sessions: Vec<SessionSummary>, cx: &mut Context<Self>) {
         let reconnected = !matches!(self.conn, ConnState::Connected { .. })
             && matches!(conn, ConnState::Connected { .. });
+        if matches!(conn, ConnState::Unreachable { .. }) && !self.tried_bundled_daemon {
+            self.tried_bundled_daemon = true;
+            let addr = self.addr.clone();
+            cx.background_executor()
+                .spawn(async move { client::spawn_bundled_daemon(&addr) })
+                .detach();
+        }
         self.conn = conn;
         self.sessions = sessions;
         let selected_exists = self
