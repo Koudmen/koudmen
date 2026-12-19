@@ -235,3 +235,11 @@
   pas signalée (session « en cours »). La position de lecture de la veille restait celle de la
   sortie de `claude`, plus longue : le début de la nouvelle sortie était sauté. Remise à zéro à
   chaque lancement ; test `dialog_is_seen_after_switching_agent`.
+
+## 2026-12-19 (nuit) — test de la 1.1 : Gemini CLI
+
+- Gemini CLI 0.74.1 installé dans WSL2 avec l'accord de Jessie (Node.js 22 dans
+  `~/.local/opt/node`, sans sudo). `ListAgents` le voit sans redémarrer le daemon.
+- `SwitchAgent` de `claude` vers `gemini` : consigne de reprise passée par `-i`, question de
+  confiance de Gemini signalée et maintenue. Défaut : son choix suivant (méthode de connexion,
+  « (Use Enter to select) ») repassait la session « en cours ». Reconnu par `pending_choice`.

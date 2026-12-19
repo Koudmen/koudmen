@@ -28,6 +28,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - Après « Changer d'agent » ou une reprise, la question de confiance ou l'annonce de quota du
   nouvel agent est signalée : la veille ne repart plus de la position atteinte dans la sortie de
   l'agent précédent.
+- Les choix de Gemini CLI (« (Use Enter to select) », par exemple la méthode de connexion)
+  gardent la session « Attend ton action », comme ceux de Claude Code.
 
 ### Limites
 
