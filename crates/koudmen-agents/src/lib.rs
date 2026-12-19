@@ -340,6 +340,16 @@ pub fn strip_ansi(bytes: &[u8]) -> String {
     out
 }
 
+/// Question de confiance de Claude Code sur un dossier jamais ouvert : elle bloque l'agent tant
+/// que personne n'y répond (une fois par dépôt).
+pub fn trust_prompt(screen: &str) -> Option<String> {
+    let l = screen.to_lowercase();
+    (l.contains("do you trust") || l.contains("one you trust") || l.contains("trust this folder"))
+        .then(|| {
+            "Claude Code demande si tu fais confiance à ce dépôt (une fois par dépôt)".to_owned()
+        })
+}
+
 /// Annonce de limite d'usage de l'abonnement dans la sortie de Claude Code, s'il y en a une.
 pub fn quota_notice(screen: &str) -> Option<String> {
     screen
@@ -393,5 +403,11 @@ pas du json"#;
         assert!(quota_notice("Approaching usage limit · resets at 5:30pm").is_some());
         assert_eq!(quota_notice("Read src/limit.rs\nTout va bien"), None);
         assert_eq!(strip_ansi(b"\x1b]0;titre\x07ok"), "ok");
+        assert!(
+            trust_prompt("Quick safety check: Is this a project you created or one you trust?")
+                .is_some()
+        );
+        assert!(trust_prompt("Do you trust the files in this folder?").is_some());
+        assert_eq!(trust_prompt("Read src/trust.rs"), None);
     }
 }

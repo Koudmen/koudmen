@@ -3,6 +3,16 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié] — essais réels sur macOS
+
+### Corrigé
+
+- Premier lancement dans un dépôt : la question de confiance de Claude Code passe la session en
+  « Attend ton action » (avant, rien ne la signalait et l'agent finissait en échec si on
+  refusait).
+- Les tokens de la dernière réponse sont comptés (Claude Code l'écrit juste après le hook de fin
+  de tour : second relevé 3 s plus tard).
+
 ## [Non publié] — étape 2d-2 : bac à sable de l'agent
 
 ### Ajouté

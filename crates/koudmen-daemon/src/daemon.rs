@@ -875,6 +875,12 @@ impl Daemon {
         }
         if matches!(event, "Stop" | "Notification") {
             self.refresh_usage(id).await;
+            // Claude Code écrit la ligne finale de la réponse juste après le hook : second relevé.
+            let (d, sid) = (self.clone(), id.to_owned());
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                d.refresh_usage(&sid).await;
+            });
         }
         let content = serde_json::json!({ "event": event, "message": message });
         if let Err(e) = self.store.add_event(id, "hook", &content, now()).await {
@@ -957,8 +963,9 @@ impl Daemon {
                     if fresh.is_empty() {
                         continue;
                     }
-                    if let Some(notice) =
-                        koudmen_agents::quota_notice(&koudmen_agents::strip_ansi(&fresh))
+                    let screen = koudmen_agents::strip_ansi(&fresh);
+                    if let Some(notice) = koudmen_agents::quota_notice(&screen)
+                        .or_else(|| koudmen_agents::trust_prompt(&screen))
                         && e.record.summary.attention.as_deref() != Some(notice.as_str())
                     {
                         changes.push((id.clone(), (SessionState::WaitingForUser, Some(notice))));
