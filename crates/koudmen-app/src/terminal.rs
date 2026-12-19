@@ -248,10 +248,7 @@ impl TerminalModel {
             .unwrap_or_default()
     }
 
-    pub fn cols(&self) -> u16 {
-        self.size.cols as u16
-    }
-
+    #[cfg(test)]
     pub fn rows(&self) -> u16 {
         self.size.rows as u16
     }

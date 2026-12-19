@@ -3,6 +3,32 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié] — étape 1 (MVP)
+
+### Ajouté
+
+- **Kanban** (`docs/maquette/index.html`) : colonnes En cours, Attend ton action, À corriger,
+  En revue, Prêt à merger, Terminé ; cartes avec agent, branche, durée ; actions Ouvrir,
+  Arrêter, Reprendre, Retirer.
+- **Projets** : un dépôt Git par projet, branche de base détectée ; filtre par projet.
+- **N sessions en parallèle**, au plus 4 actives par défaut (`koudmend --max-sessions N`).
+- **Hooks de Claude Code → états** : la session passe en « Attend ton action » sur une demande
+  de permission ou en fin de tour, avec le message de l'agent ; retour à « En cours » dès qu'il
+  reprend. Agents sans hooks : inactivité de 30 s.
+- **Notifications système** quand une session attend ton action ; un clic l'ouvre.
+- **Palette de commandes** (`⌘K` / `Ctrl+K`) : nouvelle session, projets, ouvrir, arrêter,
+  reprendre, retirer.
+- **Consigne initiale** transmise à l'agent à la création d'une session.
+- **Persistance** (SQLite, `koudmen-store`) : projets et sessions survivent au redémarrage du
+  daemon ; les sessions interrompues se reprennent (`claude --resume`).
+- **Jeton de session** : le daemon refuse toute connexion sans le jeton de son dossier de données.
+
+### Modifié
+
+- Protocole v3 : l'interface est notifiée par un flux d'événements (fini le sondage).
+- Retirer une session supprime son worktree mais garde sa branche, et refuse s'il reste des
+  modifications non commitées.
+
 ## [0.1.0-alpha.1] — 2026-12-19
 
 Première préversion : l'étape 0, une session Claude Code pilotée dans un terminal intégré.
