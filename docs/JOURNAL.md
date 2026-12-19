@@ -22,3 +22,21 @@
   Corrigé : PATH des agents complété.
 - Reste : test manuel sous Windows (installeur + daemon dans WSL2 + vraie session), à faire
   par Jessie, l'agent tournant sur Mac.
+- PR #4 : paquets (daemon embarqué, dépendances du `.deb`, `.msi` d'une préversion construit en
+  version numérique 0.1.0 puis renommé : WiX refuse `alpha.1`), version 0.1.0-alpha.1,
+  CHANGELOG, README.
+- Workflow Release lancé à la main sur la branche puis sur `main` : 4 jobs verts. Tag
+  `v0.1.0-alpha.1` poussé : release publiée, marquée préversion, 8 fichiers (setup.exe, msi,
+  deb, AppImage, tarball du daemon, 2 dmg, SHA256SUMS.txt).
+- Vérifié : `.dmg` arm64 contient `koudmen` et `koudmend` (0.1.0-alpha.1) ; le daemon livré,
+  lancé avec un PATH minimal, trouve `claude` et crée une session ; `.deb` inspecté (control,
+  dépendances, `/usr/bin/koudmen` et `/usr/bin/koudmend`) ; `koudmend --version` exécuté sur le
+  runner Linux.
+- Page `koudmen.github.io` : liens directs vers la préversion, mis à jour par l'API GitHub
+  (préversions comprises). Les 8 liens répondent 200 avec une taille non nulle.
+
+### Reste à faire
+
+- **Test réel sous Windows** (installeur, daemon dans WSL2, vraie session Claude Code, fermeture
+  et réouverture de l'interface) : à faire par Jessie, la session de développement tournant sur
+  Mac. Procédure : section « Installer la préversion » du README.
