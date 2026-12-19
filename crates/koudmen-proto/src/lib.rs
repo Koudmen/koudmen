@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 /// Version du protocole, vérifiée à la connexion.
-pub const PROTOCOL_VERSION: u32 = 8;
+pub const PROTOCOL_VERSION: u32 = 9;
 
 /// Projet réservé des sessions hors projet : chacune dans son propre dossier, sans Git.
 pub const FREE_PROJECT: &str = "_libre";
@@ -152,6 +152,15 @@ pub enum Request {
     CloseShell {
         id: String,
     },
+    /// Conversation de l'agent, lue dans son transcript (Claude Code).
+    GetConversation {
+        id: String,
+    },
+    /// Capture d'une adresse locale par un navigateur sans fenêtre, côté daemon.
+    Screenshot {
+        id: String,
+        url: String,
+    },
     /// Épingle (ou désépingle) un projet.
     PinProject {
         id: String,
@@ -234,6 +243,13 @@ pub enum Response {
     },
     Files {
         files: Vec<String>,
+    },
+    Conversation {
+        messages: Vec<ChatMessage>,
+    },
+    /// Image PNG, en base64.
+    Image {
+        png: String,
     },
     Error {
         message: String,
@@ -387,6 +403,16 @@ pub struct SessionSummary {
     /// Gardée en haut de la colonne latérale.
     #[serde(default)]
     pub pinned: bool,
+    /// Adresses locales vues dans ses terminaux (serveur de dev à prévisualiser).
+    #[serde(default)]
+    pub previews: Vec<String>,
+}
+
+/// Un message de la conversation de l'agent : `user`, `assistant` ou `tool`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatMessage {
+    pub role: String,
+    pub text: String,
 }
 
 /// Un agent du catalogue (`agents.toml`).
@@ -690,6 +716,7 @@ mod tests {
             prompt: None,
             shells: Vec::new(),
             pinned: false,
+            previews: Vec::new(),
         }
     }
 

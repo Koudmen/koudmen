@@ -3,6 +3,23 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié] — 1.5 : aperçu et conversation
+
+### Ajouté
+
+- **Aperçu** : quand l'agent (ou un terminal) lance un serveur de dev, son adresse locale
+  apparaît dans l'onglet « Aperçu » ; « Ouvrir ↗ » l'ouvre dans ton navigateur, « Capture » en
+  montre une image (Chromium ou Chrome sans fenêtre, là où tourne koudmend).
+- **Conversation** : onglet à côté du terminal de l'agent, qui montre tes messages, ses réponses
+  et ses appels d'outils, lus dans le transcript de Claude Code ; Claude Code reste en mode
+  interactif (abonnement), tu lui réponds par le champ de message ou dans le terminal.
+
+### Limites
+
+- La conversation n'existe que pour Claude Code (les autres agents n'ont pas de transcript lu).
+- Sur une machine distante, « Ouvrir ↗ » vise localhost de ton poste : passe par la capture, ou
+  un tunnel SSH vers le port.
+
 ## [Non publié] — 1.4 : machines distantes
 
 ### Ajouté

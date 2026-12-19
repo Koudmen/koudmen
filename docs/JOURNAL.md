@@ -291,3 +291,10 @@
   `KOUDMEN_SSH_CONFIG`) : abonnement, requêtes, tunnel fermé avec le client, hôte injoignable
   signalé. Test ignoré `remote_daemon_over_ssh`.
 - `koudmend service install` : unité écrite ; `systemctl` absent du labo, à vérifier sous WSL2.
+
+## 2026-12-20 — 1.5 : aperçu et conversation
+
+- Pas de mode chat headless (le brief impose `claude` interactif dans un PTY) : la vue
+  « Conversation » lit le transcript, seulement les lignes `user` et `assistant`.
+- Vérifié : adresse locale repérée dans la sortie d'un faux agent (test d'intégration), capture
+  réelle d'une page locale par Chrome sur le Mac. Pas vérifié : Chromium dans WSL2.

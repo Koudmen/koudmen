@@ -276,6 +276,7 @@ mod tests {
             prompt: None,
             shells: Vec::new(),
             pinned: false,
+            previews: Vec::new(),
         }
     }
 

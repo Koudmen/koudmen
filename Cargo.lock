@@ -3227,6 +3227,7 @@ version = "1.1.0"
 dependencies = [
  "alacritty_terminal",
  "async-channel",
+ "base64 0.22.1",
  "gpui",
  "gpui_platform",
  "gpui_platform_apple",
@@ -3257,6 +3258,7 @@ dependencies = [
 name = "koudmen-daemon"
 version = "1.1.0"
 dependencies = [
+ "base64 0.22.1",
  "koudmen-agents",
  "koudmen-box",
  "koudmen-git",

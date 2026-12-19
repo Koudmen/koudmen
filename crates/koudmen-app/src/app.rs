@@ -14,9 +14,9 @@ use gpui::{
     font, prelude::*, px, rgb,
 };
 use koudmen_proto::{
-    AgentInfo, Checks, DiffFile, Event, FREE_PROJECT, Goal, GoalStatus, JournalEntry, LineKind,
-    Project, Request, Response, Review, ReviewStatus, ServiceInfo, ServiceState, SessionState,
-    SessionSummary, Task,
+    AgentInfo, ChatMessage, Checks, DiffFile, Event, FREE_PROJECT, Goal, GoalStatus, JournalEntry,
+    LineKind, Project, Request, Response, Review, ReviewStatus, ServiceInfo, ServiceState,
+    SessionState, SessionSummary, Task,
 };
 
 use crate::board::{self, Column};
@@ -77,6 +77,7 @@ enum Side {
     Summary,
     Diff,
     Files,
+    Preview,
     Journal,
 }
 
@@ -143,6 +144,11 @@ pub struct Koudmen {
     hosts: Vec<String>,
     /// Arrête le fil d'événements de la machine précédente.
     events_stop: Arc<std::sync::atomic::AtomicBool>,
+    /// Onglet « Conversation » (transcript de l'agent) à la place du terminal.
+    show_chat: bool,
+    conversation: Option<Result<Vec<ChatMessage>, String>>,
+    /// Capture de l'adresse locale choisie dans « Aperçu ».
+    preview: Option<(String, Result<Arc<gpui::Image>, String>)>,
 }
 
 impl Koudmen {
@@ -210,6 +216,9 @@ impl Koudmen {
             local_addr: String::new(),
             hosts: Vec::new(),
             events_stop: Default::default(),
+            show_chat: false,
+            conversation: None,
+            preview: None,
         }
     }
 
@@ -413,7 +422,58 @@ impl Koudmen {
         cx.notify();
     }
 
+    fn fetch_conversation(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.selected.clone() else {
+            return;
+        };
+        self.send(
+            Request::GetConversation { id: id.clone() },
+            cx,
+            move |this, result, _| {
+                if this.selected.as_deref() == Some(id.as_str()) {
+                    this.conversation = Some(match result {
+                        Ok(Response::Conversation { messages }) => Ok(messages),
+                        Ok(other) => Err(format!("réponse inattendue : {other:?}")),
+                        Err(e) => Err(e),
+                    });
+                }
+            },
+        );
+    }
+
+    fn capture(&mut self, url: String, cx: &mut Context<Self>) {
+        let Some(id) = self.selected.clone() else {
+            return;
+        };
+        self.preview = Some((url.clone(), Err("Capture en cours…".into())));
+        let request = Request::Screenshot {
+            id,
+            url: url.clone(),
+        };
+        self.send(request, cx, move |this, result, _| {
+            let image = match result {
+                Ok(Response::Image { png }) => {
+                    use base64::Engine;
+                    base64::engine::general_purpose::STANDARD
+                        .decode(png)
+                        .map(|bytes| {
+                            Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes))
+                        })
+                        .map_err(|e| e.to_string())
+                }
+                Ok(other) => Err(format!("réponse inattendue : {other:?}")),
+                Err(e) => Err(e),
+            };
+            this.preview = Some((url, image));
+        });
+        cx.notify();
+    }
+
     fn on_session(&mut self, session: SessionSummary, cx: &mut Context<Self>) {
+        // La conversation affichée suit les tours de l'agent.
+        if self.show_chat && self.selected.as_deref() == Some(session.id.as_str()) {
+            self.fetch_conversation(cx);
+        }
         let previous = self
             .sessions
             .iter()
@@ -533,6 +593,9 @@ impl Koudmen {
             self.files = None;
             self.file_view = None;
             self.term_tab = None;
+            self.show_chat = false;
+            self.conversation = None;
+            self.preview = None;
         }
         self.fetch_side(id.clone(), cx);
         self.view = View::Session;
@@ -2771,7 +2834,7 @@ impl Koudmen {
         // Onglets : l'agent, les terminaux ouverts dans le worktree, et « + Terminal ».
         let strip = self.selected_session().map(|s| {
             let tab = |key: String, label: String, target: Option<String>| {
-                let selected = self.term_tab == target;
+                let selected = self.term_tab == target && !self.show_chat;
                 div()
                     .id(SharedString::from(key))
                     .h_full()
@@ -2785,12 +2848,14 @@ impl Koudmen {
                     .cursor_pointer()
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        this.show_chat = false;
                         if this.term_tab != target
                             && let Some(id) = this.selected.clone()
                         {
                             this.term_tab = target.clone();
                             this.attach(id, cx);
                         }
+                        cx.notify();
                     }))
             };
             let mut strip = div()
@@ -2804,7 +2869,25 @@ impl Koudmen {
                 .text_size(px(12.))
                 .whitespace_nowrap()
                 .overflow_hidden()
-                .child(tab("tab-agent".into(), "Agent".into(), None));
+                .child(tab("tab-agent".into(), "Agent".into(), None))
+                .child(
+                    div()
+                        .id("tab-chat")
+                        .h_full()
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .border_b_2()
+                        .border_color(rgb(if self.show_chat { ACCENT } else { TERM_BG }))
+                        .text_color(rgb(if self.show_chat { TEXT } else { MUTED }))
+                        .cursor_pointer()
+                        .child("Conversation")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_chat = true;
+                            this.fetch_conversation(cx);
+                            cx.notify();
+                        })),
+                );
             for shell in &s.shells {
                 let n = shell.rsplit(':').next().unwrap_or("").to_owned();
                 let close = {
@@ -2861,6 +2944,7 @@ impl Koudmen {
             .line_height(px(LINE_H))
             .text_color(rgb(TERM_TEXT));
         let body = match (self.terminal.as_ref(), &self.attach_error) {
+            _ if self.show_chat => body.child(self.render_conversation()),
             (Some(t), _) => {
                 // Repère pour la souris, et saisie de texte composé (touches mortes, IME).
                 let (origin, focus, entity) =
@@ -3010,12 +3094,14 @@ impl Koudmen {
             .child(tab("tab-summary", "Résumé".into(), Side::Summary, cx))
             .child(tab("tab-diff", format!("Diff · {n}"), Side::Diff, cx))
             .child(tab("tab-files", "Fichiers".into(), Side::Files, cx))
+            .child(tab("tab-preview", "Aperçu".into(), Side::Preview, cx))
             .child(tab("tab-journal", "Journal".into(), Side::Journal, cx))
             .child(refresh);
         let body = match self.side {
             Side::Summary => self.render_summary().into_any_element(),
             Side::Diff => self.render_diff(cx).into_any_element(),
             Side::Files => self.render_files(cx).into_any_element(),
+            Side::Preview => self.render_preview(cx).into_any_element(),
             Side::Journal => self.render_journal().into_any_element(),
         };
         div()
@@ -3264,6 +3350,99 @@ impl Koudmen {
                 })
                 .collect();
             list = list.child(row("Services", services.join(", ")));
+        }
+        list
+    }
+
+    /// Conversation de l'agent (transcript) : tes messages, ses réponses, ses outils.
+    fn render_conversation(&self) -> impl IntoElement {
+        let mut list = div()
+            .id("conversation")
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .overflow_y_scroll()
+            .text_size(px(13.));
+        match &self.conversation {
+            None => list = list.child(div().text_color(rgb(MUTED)).child("Chargement…")),
+            Some(Err(e)) => list = list.child(div().text_color(rgb(MUTED)).child(e.clone())),
+            Some(Ok(messages)) => {
+                for m in messages {
+                    let (label, color) = match m.role.as_str() {
+                        "user" => ("Toi", ACCENT),
+                        "tool" => ("Outil", MUTED),
+                        _ => ("Agent", BLUE),
+                    };
+                    list = list.child(
+                        div()
+                            .flex()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .w(px(48.))
+                                    .flex_none()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(color))
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_color(rgb(if m.role == "tool" { MUTED } else { TEXT }))
+                                    .child(m.text.clone()),
+                            ),
+                    );
+                }
+            }
+        }
+        list
+    }
+
+    /// Adresses locales vues dans les terminaux de la session : ouverture et capture.
+    fn render_preview(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut list = div()
+            .id("preview")
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .overflow_y_scroll()
+            .text_size(px(12.5));
+        let previews = self
+            .selected_session()
+            .map(|s| s.previews.clone())
+            .unwrap_or_default();
+        if previews.is_empty() {
+            return list.child(div().text_color(rgb(MUTED)).child(
+                "Aucune adresse locale pour l'instant. Quand l'agent (ou un terminal) lance un \
+                 serveur de dev, son adresse apparaît ici.",
+            ));
+        }
+        for (i, url) in previews.into_iter().enumerate() {
+            let (open, shot) = (url.clone(), url.clone());
+            list = list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().font_family(MONO).child(url.clone()))
+                    .child(
+                        button(("open-preview", i), "Ouvrir ↗", false)
+                            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&open))),
+                    )
+                    .child(button(("shot-preview", i), "Capture", false).on_click(
+                        cx.listener(move |this, _, _, cx| this.capture(shot.clone(), cx)),
+                    )),
+            );
+        }
+        if let Some((url, image)) = &self.preview {
+            list = list.child(div().mt_2().text_color(rgb(MUTED)).child(url.clone()));
+            list = match image {
+                Ok(image) => list.child(gpui::img(image.clone()).w_full().rounded(px(6.))),
+                Err(e) => list.child(div().text_color(rgb(MUTED)).child(e.clone())),
+            };
         }
         list
     }
