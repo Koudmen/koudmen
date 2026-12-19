@@ -17,6 +17,12 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - **Sessions hors projet** : « Hors projet » dans la nouvelle session ; l'agent travaille dans un
   dossier vide, sans Git ni PR.
 
+### Corrigé
+
+- Session hors projet : l'onglet Diff affichait l'erreur brute de Git (« not a git repository »),
+  il est maintenant vide ; « Ouvrir la PR » par le protocole donne un refus clair ; plus de
+  pastille de branche vide ni de ligne « Branche ← » dans le résumé.
+
 ### Limites
 
 - Les terminaux ajoutés tournent sur l'hôte, même quand l'agent est dans un bac à sable.
