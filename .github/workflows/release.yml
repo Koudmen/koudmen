@@ -1,0 +1,86 @@
+name: Release
+
+# Publie les installeurs quand on pousse un tag vX.Y.Z :
+#   git tag v0.1.0 && git push origin v0.1.0
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    name: Paquets ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64 (.deb, AppImage)
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            formats: deb,appimage
+          - name: Windows x86_64 (setup.exe, .msi)
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            formats: nsis,wix
+          - name: macOS Apple Silicon (.dmg)
+            os: macos-14
+            target: aarch64-apple-darwin
+            formats: dmg
+          - name: macOS Intel (.dmg)
+            os: macos-14
+            target: x86_64-apple-darwin
+            formats: dmg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Installer cargo-packager
+        run: cargo install cargo-packager --locked
+      - name: Construire et empaqueter
+        shell: bash
+        run: |
+          cargo build --release --target ${{ matrix.target }} -p koudmen-app -p koudmen-daemon
+          cargo packager --release -p koudmen-app --target ${{ matrix.target }} --formats ${{ matrix.formats }}
+      - name: Archiver le daemon (Linux, à installer dans WSL2 sous Windows)
+        if: runner.os == 'Linux'
+        run: tar -czf koudmend-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release koudmend
+      - name: Rassembler les fichiers
+        shell: bash
+        run: |
+          mkdir -p dist
+          find target -maxdepth 4 -type f \( -name '*.deb' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \) -exec cp {} dist/ \;
+          cp koudmend-*.tar.gz dist/ 2>/dev/null || true
+          ls -la dist
+          test -n "$(ls -A dist)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: koudmen-${{ matrix.target }}
+          path: dist/*
+
+  publish:
+    name: Publier la release GitHub
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Sommes de contrôle
+        run: cd dist && sha256sum * > SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

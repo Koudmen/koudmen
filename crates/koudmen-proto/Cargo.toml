@@ -1,0 +1,10 @@
+[package]
+name = "koudmen-proto"
+description = "Messages échangés entre l'interface Koudmen et le daemon koudmend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
