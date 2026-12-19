@@ -832,6 +832,91 @@ prompt = []
 }
 
 #[test]
+fn prompt_waits_for_the_answer_to_a_dialog() {
+    // Agent du catalogue sans hooks ni argument de consigne : Koudmen la tape quand il est prêt.
+    // Il commence par une question de confiance, à laquelle la consigne ne doit pas répondre.
+    let data = std::env::temp_dir().join(format!("koudmen-it-dialog-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&data).expect("dossier de données");
+    let typed = data.join("typed.log");
+    let script = format!(
+        "printf 'Do you trust the files in this folder?\\n> 1. Yes\\n  2. No\\nenter to confirm\\n'; \
+         while read -r l; do echo \"$l\" >> '{}'; echo \"vu:$l\"; done",
+        typed.display()
+    );
+    std::fs::write(
+        data.join("agents.toml"),
+        format!(
+            "[faux]\nname = \"Faux\"\nprogram = \"bash\"\nargs = [\"-c\", {}]\n",
+            toml_string(&script)
+        ),
+    )
+    .expect("agents.toml");
+    let d = Daemon::start_in(data, &[]);
+    let repo = temp_repo("dialog");
+    let mut cmd = d.connect();
+    let mut events = subscribe(&d);
+    let project = add_project(&mut cmd, &repo);
+    let req = Request::CreateSession {
+        project_id: project,
+        title: "Dialogue".into(),
+        prompt: Some("la-consigne".into()),
+        base_branch: None,
+        agent: Some("faux".into()),
+        model: None,
+        effort: None,
+        cols: 80,
+        rows: 24,
+    };
+    let Response::SessionCreated { session } = call(&mut cmd, &req) else {
+        panic!("création refusée");
+    };
+    let waiting = wait_state(&mut events, &session.id, SessionState::WaitingForUser);
+    assert!(
+        waiting
+            .attention
+            .as_deref()
+            .unwrap_or("")
+            .contains("confiance"),
+        "{:?}",
+        waiting.attention
+    );
+
+    // Le silence ne suffit pas : personne n'a répondu, rien n'est tapé.
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!typed.exists(), "consigne tapée dans le dialogue");
+
+    // L'utilisateur répond ; la consigne part ensuite, sur sa propre ligne.
+    let mut term = d.connect();
+    call(&mut term, &Request::AttachTerminal { id: session.id });
+    line(
+        term.get_mut(),
+        &TerminalInput::Input {
+            data: b"1\r".to_vec(),
+        },
+    );
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let lines = loop {
+        let text = std::fs::read_to_string(&typed).unwrap_or_default();
+        if text.lines().count() >= 2 || Instant::now() > deadline {
+            break text;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let lines: Vec<_> = lines.lines().collect();
+    // La consigne est collée (marqueurs de collage autour).
+    assert!(
+        lines.len() == 2 && lines[0] == "1" && lines[1].contains("la-consigne"),
+        "{lines:?}"
+    );
+}
+
+/// Chaîne TOML littérale de base (guillemets et barres obliques inverses échappés).
+fn toml_string(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+#[test]
 fn orchestrator_plans_and_schedules_tasks() {
     use koudmen_proto::GoalStatus;
     let root = std::env::temp_dir().join(format!("koudmen-it-goal-bin-{}", std::process::id()));

@@ -214,6 +214,21 @@
   « en cours » pendant un dialogue (Gemini redessine son écran) ; un dialogue attend maintenant
   une saisie.
 
+## 2026-12-19 (nuit) — test de la 1.1 sous Windows + WSL2
+
+- Environnement : `uidmap`, `gh` et `claude` connectés, systemd utilisateur actif. Seul `claude`
+  est installé parmi les agents du catalogue.
+- Paquets du run Release 50544242267 (sur `cead10e`) installés : interface Windows, `koudmend`
+  dans `~/.local/bin` (glibc 2.34 au plus : passe dans `debian:bookworm`).
+- fmt, clippy, `cargo test --workspace`, tests de vrais conteneurs : OK.
+- Par le protocole : `ListAgents` (seul `claude` installé), session `claude` en `haiku`/`low`
+  (`--model haiku --effort low`, « Haiku 5.5 with low effort »), `SwitchAgent` vers `sonnet` :
+  `--resume` du même identifiant, la conversation se souvient de son travail.
+- Pas d'autre agent installé : passage à un faux agent sans hooks déclaré dans
+  `<data_dir>/agents.toml`, qui pose une question de confiance. Défaut : la consigne de reprise,
+  tapée après 1,5 s de silence, répondait à la question de confiance (et la session repassait
+  « en cours »). Corrigé : si l'écran montre un dialogue, la consigne attend ta réponse. Test
+  d'intégration `prompt_waits_for_the_answer_to_a_dialog`.
 ## 2026-12-19 (nuit) — test de la 1.1 : veille après relance
 
 - Passage de `claude` à un agent sans hooks dans le même daemon : sa question de confiance n'était
