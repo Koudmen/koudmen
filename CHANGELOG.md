@@ -22,6 +22,9 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 - Les questions de confiance et les choix des agents sans hooks (Gemini CLI…) gardent la
   session « Attend ton action » jusqu'à ta réponse.
+- La consigne d'un agent qui la reçoit au clavier (Aider, opencode…, ou l'agent repreneur après
+  « Changer d'agent ») n'est plus tapée dans sa question de confiance : elle part une fois que
+  tu y as répondu.
 - Après plusieurs « Changer d'agent », la consigne de reprise cite la consigne d'origine, et non
   la consigne de reprise précédente, enveloppée une fois de plus à chaque changement.
 
