@@ -509,6 +509,12 @@ impl Daemon {
         let binary = (adapter.name() == "claude")
             .then(|| program.canonicalize().unwrap_or(program.to_path_buf()));
         let data = koudmen_proto::data_dir().ok_or("dossier de données introuvable")?;
+        // Le binaire monté est en lecture seule : Claude Code ne doit pas tenter de se mettre à
+        // jour (« Auto-update failed » à chaque lancement). L'hôte s'en charge.
+        let mut env = env.to_vec();
+        if binary.is_some() {
+            env.push(("DISABLE_AUTOUPDATER".into(), "1".into()));
+        }
         let ctx = koudmen_box::sandbox::Context {
             worktree: wt,
             git_dir: std::path::Path::new(&git_dir),
@@ -518,7 +524,7 @@ impl Daemon {
             token: &data.join("token"),
             program: adapter.program(),
             args,
-            env,
+            env: &env,
         };
         let spec = koudmen_box::sandbox::plan(sandbox, image, &host, &ctx);
         let container = format!("agent-{id}");
@@ -966,6 +972,7 @@ impl Daemon {
                     let screen = koudmen_agents::strip_ansi(&fresh);
                     if let Some(notice) = koudmen_agents::quota_notice(&screen)
                         .or_else(|| koudmen_agents::trust_prompt(&screen))
+                        .or_else(|| koudmen_agents::pending_choice(&screen))
                         && e.record.summary.attention.as_deref() != Some(notice.as_str())
                     {
                         changes.push((id.clone(), (SessionState::WaitingForUser, Some(notice))));

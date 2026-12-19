@@ -343,11 +343,34 @@ pub fn strip_ansi(bytes: &[u8]) -> String {
 /// Question de confiance de Claude Code sur un dossier jamais ouvert : elle bloque l'agent tant
 /// que personne n'y répond (une fois par dépôt).
 pub fn trust_prompt(screen: &str) -> Option<String> {
-    let l = screen.to_lowercase();
-    (l.contains("do you trust") || l.contains("one you trust") || l.contains("trust this folder"))
-        .then(|| {
-            "Claude Code demande si tu fais confiance à ce dépôt (une fois par dépôt)".to_owned()
-        })
+    let l = compact(screen);
+    [
+        "doyoutrust",
+        "oneyoutrust",
+        "trustthisfolder",
+        "trustthisrepository",
+    ]
+    .iter()
+    .any(|k| l.contains(k))
+    .then(|| "Claude Code demande si tu fais confiance à ce dépôt (une fois par dépôt)".to_owned())
+}
+
+/// Dialogue de Claude Code qui attend un choix (« enter to confirm · esc to cancel ») : il bloque
+/// l'agent, quel qu'il soit (nouveauté annoncée, réglage proposé…), sans passer par un hook.
+pub fn pending_choice(screen: &str) -> Option<String> {
+    compact(screen)
+        .contains("entertoconfirm")
+        .then(|| "Claude Code attend un choix dans son terminal".to_owned())
+}
+
+/// Texte en minuscules sans blancs : Claude Code remplace parfois les espaces par des
+/// déplacements du curseur, qui n'en laissent pas toujours une.
+fn compact(screen: &str) -> String {
+    screen
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// Annonce de limite d'usage de l'abonnement dans la sortie de Claude Code, s'il y en a une.
@@ -409,5 +432,12 @@ pas du json"#;
         );
         assert!(trust_prompt("Do you trust the files in this folder?").is_some());
         assert_eq!(trust_prompt("Read src/trust.rs"), None);
+        // Claude Code 2.1.353, tel que relevé dans le PTY (espaces perdues).
+        assert!(trust_prompt("Trustthisrepository?\n/home/u/repo").is_some());
+        assert!(
+            pending_choice("❯ 1. Yes, try it\n  2. Not now\nentertoconfirm·esctocancel").is_some()
+        );
+        assert!(pending_choice("enter to confirm · esc to cancel").is_some());
+        assert_eq!(pending_choice("Press enter to continue"), None);
     }
 }

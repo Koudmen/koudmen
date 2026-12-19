@@ -168,3 +168,30 @@
 - Vrai découpage d'objectif (`claude -p --permission-mode plan`) : brouillon avec ses tâches, OK.
 - `.dmg` arm64 de la CI : l'app démarre son `koudmend` embarqué, base et jeton (0600) créés.
 - Pas vérifié à l'œil : l'écran du Mac n'était pas accessible (captures hors écran à la place).
+
+## 2026-12-19 (nuit) — test de la v1 sur Windows + WSL2
+
+- `dist/v1-test/TESTER-LA-V1.md` absent de ce poste (`dist/` ignoré par Git, resté sur le Mac) :
+  parcours reconstitué d'après le README et les points « pas testé » de ce journal.
+- Environnement : userns, `/etc/subuid`, cgroup délégué (`systemd-run --user --scope`), `gh`
+  connecté, `claude` 2.1.353, `koudmend` identique à l'archive du run 50530518080.
+- Installeur NSIS du run : installé dans `%LOCALAPPDATA%\koudmen`, l'interface se lance ;
+  port 47321 de WSL2 joignable depuis Windows. Il embarque un `koudmend.exe` jamais lancé.
+- Vérifié par le protocole : projet, session `claude` réelle (hooks, tokens, message, diff,
+  journal, arrêt, reprise), Postgres rootless (`DATABASE_URL`, réponse du serveur), découpage
+  d'objectif par `claude -p`, agent dans le bac à sable (`debian:bookworm-slim`, hôte `koudmen`,
+  uid de l'hôte, dossier de données invisible).
+- Défauts trouvés et corrigés :
+  - Claude Code 2.1.353 demande « Trust this repository? » : non reconnue, session affichée en
+    cours alors qu'elle attendait. Formulation ajoutée, comparaison sans blancs ;
+  - dialogue « Try the new fullscreen renderer? » au lancement et à la reprise, qui bloque
+    l'agent sans hook : tout dialogue « enter to confirm » passe maintenant la session en attente ;
+  - dans le bac à sable, « Auto-update failed » à chaque lancement : `DISABLE_AUTOUPDATER=1`.
+- Vérifié avec le daemon corrigé : la question de confiance passe la session en attente ;
+  `DISABLE_AUTOUPDATER=1` est dans le bundle de l'agent. Le dialogue du rendu plein écran ne
+  s'est pas représenté (Claude Code ne le montre qu'un nombre limité de fois) : sa détection
+  n'est couverte que par un test unitaire.
+- Limite constatée : le `koudmend` monté dans le bac à sable doit pouvoir tourner avec la glibc
+  de l'image. Compilé sur Ubuntu (glibc 2.43), ses hooks échouent dans `debian:bookworm-slim`
+  (2.36) ; celui de la release passe. À documenter, ou à lier statiquement (musl) plus tard.
+- Pas vérifié : contrôle visuel de l'interface, PR et CI (dépôt de test sans remote GitHub).
