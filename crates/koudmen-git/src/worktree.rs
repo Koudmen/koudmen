@@ -4,6 +4,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::git;
+
 /// Transforme un titre en identifiant de branche : `Corrige le bug #12` → `corrige-le-bug-12`.
 pub fn slugify(title: &str) -> String {
     let mut slug = String::new();
@@ -29,23 +31,6 @@ pub fn slugify(title: &str) -> String {
         "session".to_owned()
     } else {
         slug
-    }
-}
-
-fn git(repo: &Path, args: &[&str]) -> io::Result<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
-    } else {
-        Err(io::Error::other(format!(
-            "git {} : {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
-        )))
     }
 }
 
@@ -143,7 +128,7 @@ pub fn discard(repo: &Path, wt: &Worktree) -> io::Result<()> {
 }
 
 /// Dépôt Git jetable pour les tests (dans un dossier temporaire unique).
-#[cfg(test)]
+#[doc(hidden)]
 pub fn temp_repo(name: &str) -> PathBuf {
     let dir = std::env::temp_dir()
         .join(format!("koudmen-test-{name}-{}", std::process::id()))

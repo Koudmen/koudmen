@@ -219,6 +219,11 @@ pub struct TerminalStream {
 pub struct TerminalWriter(TcpStream);
 
 impl TerminalWriter {
+    #[cfg(all(test, target_os = "macos"))]
+    pub fn for_test(stream: TcpStream) -> Self {
+        Self(stream)
+    }
+
     pub fn input(&mut self, data: &[u8]) -> io::Result<()> {
         send_line(
             &mut self.0,

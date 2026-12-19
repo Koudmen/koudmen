@@ -4,6 +4,8 @@ members = [
   "crates/koudmen-proto",
   "crates/koudmen-store",
   "crates/koudmen-agents",
+  "crates/koudmen-git",
+  "crates/koudmen-scm",
   "crates/koudmen-daemon",
   "crates/koudmen-app",
 ]
@@ -20,6 +22,8 @@ authors = ["Jessie Ugolin"]
 koudmen-proto = { path = "crates/koudmen-proto" }
 koudmen-store = { path = "crates/koudmen-store" }
 koudmen-agents = { path = "crates/koudmen-agents" }
+koudmen-git = { path = "crates/koudmen-git" }
+koudmen-scm = { path = "crates/koudmen-scm" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "signal", "sync"] }

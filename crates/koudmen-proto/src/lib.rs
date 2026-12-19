@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 /// Version du protocole, vérifiée à la connexion.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// Adresse TCP locale par défaut du daemon (Windows → WSL2).
 pub const DEFAULT_ADDR: &str = "127.0.0.1:47321";
@@ -65,6 +65,27 @@ pub enum Request {
     },
     /// Fait de cette connexion un flux d'événements ([`Event::Snapshot`] d'abord).
     Subscribe,
+    /// Diff du worktree par rapport à sa branche de base (fichiers non suivis compris).
+    GetDiff {
+        id: String,
+    },
+    /// Tape un message dans le terminal de l'agent, puis Entrée (commentaire de revue…).
+    SendMessage {
+        id: String,
+        text: String,
+    },
+    /// Pousse la branche et ouvre la PR (GitHub, par `gh`).
+    OpenPr {
+        id: String,
+    },
+    /// Merge la PR (squash), puis nettoie le worktree et la branche.
+    MergePr {
+        id: String,
+    },
+    /// Journal de la session : hooks, changements d'état, messages, PR.
+    GetJournal {
+        id: String,
+    },
     /// Envoyé par un hook de l'agent (`koudmend hook`).
     Hook {
         session_id: String,
@@ -102,6 +123,12 @@ pub enum Response {
     },
     /// Suivie des [`Event`] sur la même connexion.
     Subscribed,
+    Diff {
+        files: Vec<DiffFile>,
+    },
+    Journal {
+        entries: Vec<JournalEntry>,
+    },
     Error {
         message: String,
     },
@@ -120,7 +147,7 @@ pub enum Event {
         projects: Vec<Project>,
     },
     Session {
-        session: SessionSummary,
+        session: Box<SessionSummary>,
     },
     SessionRemoved {
         id: String,
@@ -163,6 +190,92 @@ pub struct SessionSummary {
     /// Ce que l'agent attend (permission, question) ou la cause d'un arrêt.
     #[serde(default)]
     pub attention: Option<String>,
+    /// Branche de départ du worktree.
+    #[serde(default)]
+    pub base_branch: String,
+    #[serde(default)]
+    pub pr: Option<PullRequest>,
+}
+
+/// État de la CI d'une PR.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Checks {
+    /// Aucune vérification déclarée.
+    #[default]
+    None,
+    Pending,
+    Passing,
+    Failing,
+}
+
+/// La PR d'une session, telle que la forge la décrit au dernier relevé.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PullRequest {
+    pub number: u64,
+    pub url: String,
+    #[serde(default)]
+    pub merged: bool,
+    #[serde(default)]
+    pub closed: bool,
+    #[serde(default)]
+    pub checks: Checks,
+    /// Vérifications en échec.
+    #[serde(default)]
+    pub failed: Vec<String>,
+    #[serde(default)]
+    pub approved: bool,
+    #[serde(default)]
+    pub changes_requested: bool,
+    /// Commentaires et revues (hors celles de Koudmen).
+    #[serde(default)]
+    pub comments: u32,
+    #[serde(default)]
+    pub conflicts: bool,
+    /// Commit de tête de la branche.
+    #[serde(default)]
+    pub head: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineKind {
+    Context,
+    Added,
+    Removed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffLine {
+    pub kind: LineKind,
+    /// Numéro dans l'ancienne version (absent pour une ligne ajoutée).
+    pub old: Option<u32>,
+    /// Numéro dans la nouvelle version (absent pour une ligne supprimée).
+    pub new: Option<u32>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hunk {
+    pub header: String,
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffFile {
+    pub path: String,
+    pub added: u32,
+    pub removed: u32,
+    #[serde(default)]
+    pub binary: bool,
+    pub hunks: Vec<Hunk>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JournalEntry {
+    pub kind: String,
+    pub text: String,
+    pub at: u64,
 }
 
 /// Machine à états d'une session.
@@ -195,25 +308,25 @@ impl SessionState {
         matches!(self, Self::Stopped | Self::Failed)
     }
 
+    /// Transitions permises. Avant la PR, le chemin est linéaire ; ensuite, la CI, la revue et
+    /// l'agent font aller et venir la session entre les états actifs.
     pub fn can_transition_to(self, next: Self) -> bool {
         use SessionState::*;
         if self.can_resume() && next == Running {
             return true;
         }
-        if self.is_terminal() {
+        if self.is_terminal() || self == next {
             return false;
         }
-        matches!(
-            (self, next),
-            (_, Stopped | Failed)
-                | (Created, Preparing)
-                | (Preparing, Running)
-                | (Running, WaitingForUser | PrOpen | Done)
-                | (WaitingForUser, Running | Done)
-                | (PrOpen, NeedsFix | ReadyToMerge)
-                | (NeedsFix, Running)
-                | (ReadyToMerge, Done)
-        )
+        match (self, next) {
+            (_, Created) => false,
+            (Created, Preparing) => true,
+            (_, Preparing) => false,
+            (_, Stopped | Failed) => true,
+            (Created, _) => false,
+            (Preparing, next) => next == Running,
+            _ => true,
+        }
     }
 }
 
@@ -273,6 +386,16 @@ mod tests {
             started_at: 1_766_150_000,
             updated_at: 1_766_150_100,
             attention: Some("Claude needs your permission to use Bash".into()),
+            base_branch: "main".into(),
+            pr: Some(PullRequest {
+                number: 414,
+                url: "https://github.com/o/r/pull/414".into(),
+                checks: Checks::Failing,
+                failed: vec!["phpunit".into()],
+                comments: 2,
+                head: "abc".into(),
+                ..Default::default()
+            }),
         }
     }
 
@@ -314,6 +437,14 @@ mod tests {
             Request::RemoveSession { id: "a".into() },
             Request::AttachTerminal { id: "a".into() },
             Request::Subscribe,
+            Request::GetDiff { id: "a".into() },
+            Request::SendMessage {
+                id: "a".into(),
+                text: "Corrige\nça".into(),
+            },
+            Request::OpenPr { id: "a".into() },
+            Request::MergePr { id: "a".into() },
+            Request::GetJournal { id: "a".into() },
             Request::Hook {
                 session_id: "a".into(),
                 event: "Notification".into(),
@@ -338,6 +469,30 @@ mod tests {
             Response::Ok,
             Response::Attached { id: "a".into() },
             Response::Subscribed,
+            Response::Diff {
+                files: vec![DiffFile {
+                    path: "src/a.rs".into(),
+                    added: 1,
+                    removed: 1,
+                    binary: false,
+                    hunks: vec![Hunk {
+                        header: "@@ -1 +1 @@".into(),
+                        lines: vec![DiffLine {
+                            kind: LineKind::Added,
+                            old: None,
+                            new: Some(1),
+                            text: "fn a() {}".into(),
+                        }],
+                    }],
+                }],
+            },
+            Response::Journal {
+                entries: vec![JournalEntry {
+                    kind: "hook".into(),
+                    text: "Stop".into(),
+                    at: 3,
+                }],
+            },
             Response::Error {
                 message: "non\nmais".into(),
             },
@@ -349,7 +504,9 @@ mod tests {
                 sessions: vec![summary()],
             },
             Event::Projects { projects: vec![] },
-            Event::Session { session: summary() },
+            Event::Session {
+                session: Box::new(summary()),
+            },
             Event::SessionRemoved { id: "a".into() },
         ];
         events.into_iter().for_each(round_trip);
@@ -413,10 +570,38 @@ mod tests {
     #[test]
     fn invalid_transitions_are_refused() {
         assert!(!Created.can_transition_to(Running));
-        assert!(!Running.can_transition_to(ReadyToMerge));
+        assert!(!Running.can_transition_to(Created));
+        assert!(!Running.can_transition_to(Preparing));
+        assert!(!Preparing.can_transition_to(PrOpen));
         assert!(!Done.can_transition_to(Running));
         assert!(!Stopped.can_transition_to(Failed));
         assert!(!Failed.can_transition_to(Stopped));
+        assert!(!Running.can_transition_to(Running));
+    }
+
+    #[test]
+    fn pr_loop_transitions() {
+        // CI rouge → relance → poussée → CI verte → merge.
+        for (a, b) in [
+            (WaitingForUser, PrOpen),
+            (PrOpen, NeedsFix),
+            (NeedsFix, Running),
+            (Running, PrOpen),
+            (PrOpen, ReadyToMerge),
+            (ReadyToMerge, NeedsFix),
+            (ReadyToMerge, Done),
+            (PrOpen, WaitingForUser),
+        ] {
+            assert!(a.can_transition_to(b), "{a:?} → {b:?}");
+        }
+    }
+
+    #[test]
+    fn summary_from_older_daemon_still_parses() {
+        let old = r#"{"id":"a","project_id":"p","title":"A","branch":"koudmen/a","worktree":"/w",
+            "state":"running","agent":"claude","started_at":1}"#;
+        let s: SessionSummary = serde_json::from_str(old).expect("ancien format");
+        assert_eq!((s.pr, s.base_branch.as_str()), (None, ""));
     }
 
     #[test]

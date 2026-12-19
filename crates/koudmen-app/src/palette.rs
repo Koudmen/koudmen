@@ -13,6 +13,8 @@ pub enum Action {
     Stop(String),
     Resume(String),
     Remove(String),
+    OpenPr(String),
+    MergePr(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +68,20 @@ pub fn items(projects: &[Project], sessions: &[SessionSummary]) -> Vec<Item> {
                 Action::Resume(s.id.clone()),
             ));
         }
+        if s.pr.is_none() && !s.state.is_terminal() {
+            items.push(item(
+                format!("Ouvrir la PR : {}", s.title),
+                "pousse la branche",
+                Action::OpenPr(s.id.clone()),
+            ));
+        }
+        if s.state == koudmen_proto::SessionState::ReadyToMerge {
+            items.push(item(
+                format!("Merger : {}", s.title),
+                "squash, puis nettoyage",
+                Action::MergePr(s.id.clone()),
+            ));
+        }
         if s.state.is_terminal() {
             items.push(item(
                 format!("Retirer : {}", s.title),
@@ -104,22 +120,40 @@ pub fn score(query: &str, label: &str) -> Option<(usize, usize)> {
         return Some((0, 0));
     }
     let l = fold(label);
+    // Initiales des mots : « ns » trouve « Nouvelle session ».
+    let initials: Vec<char> = label
+        .split(|c: char| !c.is_alphanumeric())
+        .filter_map(|w| fold(w).first().copied())
+        .collect();
+    let mut it = initials.iter();
+    let by_initials = q.iter().all(|c| it.any(|i| i == c));
+    // Débuts de mots (après un séparateur, ou majuscule en camelCase) : on y commence la
+    // recherche, pour que « rep » trouve « Reprendre » et « DevisRepository » mais pas « filtre API ».
+    let chars: Vec<char> = label.chars().collect();
+    let word_start = |i: usize| {
+        i == 0
+            || !chars[i - 1].is_alphanumeric()
+            || (chars[i].is_uppercase() && chars[i - 1].is_lowercase())
+    };
     // Meilleure fenêtre : on essaie chaque départ possible.
-    (0..l.len())
-        .filter(|&start| l[start] == q[0])
+    let window = (0..l.len().min(chars.len()))
+        .filter(|&start| l[start] == q[0] && word_start(start))
         .filter_map(|start| {
             let mut qi = 0;
             for (i, &c) in l.iter().enumerate().skip(start) {
                 if c == q[qi] {
                     qi += 1;
                     if qi == q.len() {
-                        return Some((i + 1 - start, start));
+                        let span = i + 1 - start;
+                        // Lettres trop éparpillées : ce n'est pas ce qu'on cherchait.
+                        return (span <= 3 * q.len()).then_some((span, start));
                     }
                 }
             }
             None
         })
-        .min()
+        .min();
+    window.or(by_initials.then_some((3 * q.len(), 0)))
 }
 
 /// Les actions qui correspondent, les meilleures d'abord (12 au plus).
@@ -154,6 +188,8 @@ mod tests {
             started_at: 0,
             updated_at: 0,
             attention: None,
+            base_branch: "main".into(),
+            pr: None,
         }
     }
 
@@ -162,9 +198,17 @@ mod tests {
         assert!(score("ns", "Nouvelle session").is_some());
         assert!(score("ecran", "Ouvrir : Écran a").is_some());
         assert!(score("xyz", "Nouvelle session").is_none());
+        assert!(
+            score("rep", "Ouvrir : Filtre API Platform par centre").is_none(),
+            "trop éparpillé"
+        );
+        assert!(score("rep", "Ouvrir : Refacto DevisRepository").is_some());
         assert_eq!(score("", "tout"), Some((0, 0)));
-        // Une correspondance serrée passe devant une correspondance étalée.
-        assert!(score("kan", "Afficher le Kanban") < score("kan", "Ok, avec un n"));
+        // Une correspondance en début de mot passe ; des lettres éparpillées, non.
+        assert!(score("kan", "Afficher le Kanban").is_some());
+        assert!(score("kan", "Ok, avec un n").is_none());
+        // À départ égal, la fenêtre la plus serrée gagne.
+        assert!(score("dev", "devis") < score("dev", "d e v"));
     }
 
     #[test]
@@ -189,6 +233,17 @@ mod tests {
         );
         assert!(has(Action::Remove("c".into())));
         assert!(!has(Action::Remove("a".into())));
+        assert!(has(Action::OpenPr("a".into())));
+        assert!(
+            !has(Action::OpenPr("b".into())),
+            "session arrêtée : reprendre d'abord"
+        );
+        let ready = items(&[], &[session("r", ReadyToMerge)]);
+        assert!(
+            ready
+                .iter()
+                .any(|i| i.action == Action::MergePr("r".into()))
+        );
     }
 
     #[test]

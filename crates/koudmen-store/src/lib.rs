@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::str::FromStr;
 
-use koudmen_proto::{Project, SessionState, SessionSummary};
+use koudmen_proto::{Project, PullRequest, SessionState, SessionSummary};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions, SqliteRow};
 use sqlx::{AssertSqlSafe, Row};
 
@@ -13,7 +13,8 @@ pub use sqlx::Error;
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Migrations, dans l'ordre : l'indice + 1 est la `user_version` atteinte.
-const MIGRATIONS: &[&str] = &[r#"
+const MIGRATIONS: &[&str] = &[
+    r#"
 CREATE TABLE project (
     id          TEXT PRIMARY KEY,
     name        TEXT NOT NULL,
@@ -43,7 +44,12 @@ CREATE TABLE event (
     at         INTEGER NOT NULL
 );
 CREATE INDEX event_session ON event(session_id, id);
-"#];
+"#,
+    r#"
+ALTER TABLE session ADD COLUMN base_branch TEXT NOT NULL DEFAULT '';
+ALTER TABLE session ADD COLUMN pr TEXT;
+"#,
+];
 
 /// Une session telle qu'elle est stockée : le résumé, plus ce qu'il faut pour la reprendre.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +70,10 @@ fn state_to_str(state: SessionState) -> String {
 
 fn state_from_str(s: &str) -> SessionState {
     serde_json::from_value(serde_json::Value::String(s.to_owned())).unwrap_or(SessionState::Failed)
+}
+
+fn pr_json(pr: Option<&PullRequest>) -> Option<String> {
+    pr.and_then(|p| serde_json::to_string(p).ok())
 }
 
 fn project_from_row(r: &SqliteRow) -> Project {
@@ -89,6 +99,10 @@ fn session_from_row(r: &SqliteRow) -> SessionRecord {
             started_at: r.get::<i64, _>("started_at") as u64,
             updated_at: r.get::<i64, _>("updated_at") as u64,
             attention: r.get("attention"),
+            base_branch: r.get("base_branch"),
+            pr: r
+                .get::<Option<String>, _>("pr")
+                .and_then(|j| serde_json::from_str(&j).ok()),
         },
         prompt: r.get("prompt"),
         agent_session_id: r.get("agent_session_id"),
@@ -176,8 +190,8 @@ impl Store {
         let m = &s.summary;
         sqlx::query(
             "INSERT INTO session (id, project_id, title, branch, worktree, state, agent, \
-             started_at, updated_at, attention, prompt, agent_session_id) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             started_at, updated_at, attention, prompt, agent_session_id, base_branch, pr) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&m.id)
         .bind(&m.project_id)
@@ -191,6 +205,8 @@ impl Store {
         .bind(&m.attention)
         .bind(&s.prompt)
         .bind(&s.agent_session_id)
+        .bind(&m.base_branch)
+        .bind(pr_json(m.pr.as_ref()))
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -208,6 +224,16 @@ impl Store {
             .bind(state_to_str(state))
             .bind(attention)
             .bind(at as i64)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Enregistre le dernier relevé de la PR de la session.
+    pub async fn update_pr(&self, id: &str, pr: Option<&PullRequest>) -> Result<()> {
+        sqlx::query("UPDATE session SET pr = ? WHERE id = ?")
+            .bind(pr_json(pr))
             .bind(id)
             .execute(&self.pool)
             .await?;
@@ -307,6 +333,8 @@ mod tests {
                 started_at: 10,
                 updated_at: 10,
                 attention: None,
+                base_branch: "main".into(),
+                pr: None,
             },
             prompt: Some("Fais ceci".into()),
             agent_session_id: Some("0b5c…".into()),
@@ -336,6 +364,18 @@ mod tests {
         assert_eq!(got[0].summary.attention.as_deref(), Some("permission Bash"));
         assert_eq!(got[0].summary.updated_at, 20);
         assert_eq!(got[0].agent_session_id, record("a").agent_session_id);
+        assert_eq!(got[0].summary.base_branch, "main");
+
+        let pr = PullRequest {
+            number: 12,
+            url: "https://github.com/o/r/pull/12".into(),
+            ..Default::default()
+        };
+        store.update_pr("a", Some(&pr)).await.expect("pr");
+        assert_eq!(
+            store.sessions().await.expect("sessions")[0].summary.pr,
+            Some(pr)
+        );
     }
 
     #[tokio::test]
