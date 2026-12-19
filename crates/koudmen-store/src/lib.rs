@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::str::FromStr;
 
-use koudmen_proto::{Project, PullRequest, SessionState, SessionSummary};
+use koudmen_proto::{Project, PullRequest, SessionState, SessionSummary, Usage};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions, SqliteRow};
 use sqlx::{AssertSqlSafe, Row};
 
@@ -48,6 +48,17 @@ CREATE INDEX event_session ON event(session_id, id);
     r#"
 ALTER TABLE session ADD COLUMN base_branch TEXT NOT NULL DEFAULT '';
 ALTER TABLE session ADD COLUMN pr TEXT;
+"#,
+    r#"
+CREATE TABLE usage (
+    session_id  TEXT PRIMARY KEY REFERENCES session(id) ON DELETE CASCADE,
+    input       INTEGER NOT NULL,
+    output      INTEGER NOT NULL,
+    cache_read  INTEGER NOT NULL,
+    cache_write INTEGER NOT NULL,
+    counting    TEXT NOT NULL,
+    updated_at  INTEGER NOT NULL
+);
 "#,
 ];
 
@@ -103,6 +114,12 @@ fn session_from_row(r: &SqliteRow) -> SessionRecord {
             pr: r
                 .get::<Option<String>, _>("pr")
                 .and_then(|j| serde_json::from_str(&j).ok()),
+            usage: r.get::<Option<i64>, _>("u_input").map(|input| Usage {
+                input: input as u64,
+                output: r.get::<i64, _>("u_output") as u64,
+                cache_read: r.get::<i64, _>("u_cache_read") as u64,
+                cache_write: r.get::<i64, _>("u_cache_write") as u64,
+            }),
         },
         prompt: r.get("prompt"),
         agent_session_id: r.get("agent_session_id"),
@@ -241,14 +258,43 @@ impl Store {
     }
 
     pub async fn sessions(&self) -> Result<Vec<SessionRecord>> {
-        let rows = sqlx::query("SELECT * FROM session ORDER BY started_at, id")
-            .fetch_all(&self.pool)
-            .await?;
+        let rows = sqlx::query(
+            "SELECT session.*, usage.input AS u_input, usage.output AS u_output, \
+             usage.cache_read AS u_cache_read, usage.cache_write AS u_cache_write \
+             FROM session LEFT JOIN usage ON usage.session_id = session.id \
+             ORDER BY started_at, id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
         Ok(rows.iter().map(session_from_row).collect())
+    }
+
+    /// Enregistre les tokens consommés par la session (décompte : abonnement, mode interactif).
+    pub async fn set_usage(&self, id: &str, u: &Usage, at: u64) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO usage (session_id, input, output, cache_read, cache_write, counting, updated_at) \
+             VALUES (?, ?, ?, ?, ?, 'abonnement', ?) \
+             ON CONFLICT(session_id) DO UPDATE SET input = excluded.input, output = excluded.output, \
+             cache_read = excluded.cache_read, cache_write = excluded.cache_write, \
+             updated_at = excluded.updated_at",
+        )
+        .bind(id)
+        .bind(u.input as i64)
+        .bind(u.output as i64)
+        .bind(u.cache_read as i64)
+        .bind(u.cache_write as i64)
+        .bind(at as i64)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     pub async fn remove_session(&self, id: &str) -> Result<()> {
         let mut tx = self.pool.begin().await?;
+        sqlx::query("DELETE FROM usage WHERE session_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("DELETE FROM event WHERE session_id = ?")
             .bind(id)
             .execute(&mut *tx)
@@ -335,6 +381,7 @@ mod tests {
                 attention: None,
                 base_branch: "main".into(),
                 pr: None,
+                usage: None,
             },
             prompt: Some("Fais ceci".into()),
             agent_session_id: Some("0b5c…".into()),
@@ -376,6 +423,26 @@ mod tests {
             store.sessions().await.expect("sessions")[0].summary.pr,
             Some(pr)
         );
+
+        let u = Usage {
+            input: 1,
+            output: 2,
+            cache_read: 3,
+            cache_write: 4,
+        };
+        store.set_usage("a", &u, 30).await.expect("usage");
+        store
+            .set_usage("a", &Usage { output: 9, ..u }, 31)
+            .await
+            .expect("usage bis");
+        assert_eq!(
+            store.sessions().await.expect("sessions")[0].summary.usage,
+            Some(Usage { output: 9, ..u })
+        );
+        store
+            .remove_session("a")
+            .await
+            .expect("suppression avec usage");
     }
 
     #[tokio::test]

@@ -40,6 +40,10 @@ struct Entry {
     reports_state: bool,
     /// Dernier relevé de PR pris en compte : ce qui a déjà été signalé au worker.
     evaluated: Option<PullRequest>,
+    /// Transcript de la conversation, annoncé par les hooks de Claude Code.
+    transcript: Option<PathBuf>,
+    /// Sortie de l'agent déjà examinée par la veille du quota (octets).
+    output_seen: u64,
 }
 
 pub struct Daemon {
@@ -97,6 +101,8 @@ impl Daemon {
                     generation: 0,
                     reports_state,
                     evaluated: None,
+                    transcript: None,
+                    output_seen: 0,
                 },
             );
         }
@@ -295,6 +301,7 @@ impl Daemon {
                 attention: None,
                 base_branch: base.clone(),
                 pr: None,
+                usage: None,
             },
             prompt: prompt.filter(|p| !p.trim().is_empty()),
             agent_session_id: adapter
@@ -320,6 +327,8 @@ impl Daemon {
                 generation: 0,
                 reports_state: adapter.reports_state(),
                 evaluated: None,
+                transcript: None,
+                output_seen: 0,
             },
         );
         if let Err(e) = self.launch(&id, adapter.as_ref(), &program, false, cols, rows) {
@@ -534,12 +543,21 @@ impl Daemon {
         id: &str,
         event: &str,
         message: Option<&str>,
+        transcript: Option<&str>,
     ) -> Result<()> {
         let alive = lock(&self.sessions)
             .get(id)
             .is_some_and(|e| e.pty.is_some() && !e.record.summary.state.is_terminal());
         if !alive {
             return Ok(());
+        }
+        if let Some(t) = transcript
+            && let Some(e) = lock(&self.sessions).get_mut(id)
+        {
+            e.transcript = Some(PathBuf::from(t));
+        }
+        if matches!(event, "Stop" | "Notification") {
+            self.refresh_usage(id).await;
         }
         let content = serde_json::json!({ "event": event, "message": message });
         if let Err(e) = self.store.add_event(id, "hook", &content, now()).await {
@@ -566,7 +584,33 @@ impl Daemon {
         Ok(())
     }
 
-    /// Fait suivre l'inactivité des agents qui n'ont pas de hooks.
+    /// Recompte les tokens de la session dans son transcript.
+    async fn refresh_usage(&self, id: &str) {
+        let Some(path) = lock(&self.sessions)
+            .get(id)
+            .and_then(|e| e.transcript.clone())
+        else {
+            return;
+        };
+        let read = tokio::task::spawn_blocking(move || std::fs::read_to_string(path)).await;
+        let Ok(Ok(text)) = read else { return };
+        let usage = koudmen_agents::transcript_usage(&text);
+        let changed = match lock(&self.sessions).get_mut(id) {
+            Some(e) if e.record.summary.usage != Some(usage) => {
+                e.record.summary.usage = Some(usage);
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            if let Err(e) = self.store.set_usage(id, &usage, now()).await {
+                tracing::warn!(%id, "tokens : {e}");
+            }
+            self.publish_session(id);
+        }
+    }
+
+    /// Suit l'inactivité des agents sans hooks, et guette les annonces de limite d'usage.
     pub fn watch_idle(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
         tokio::spawn(async move {
@@ -574,7 +618,7 @@ impl Daemon {
             loop {
                 tick.tick().await;
                 let Some(d) = weak.upgrade() else { return };
-                let changes: Vec<_> = lock(&d.sessions)
+                let mut changes: Vec<_> = lock(&d.sessions)
                     .iter()
                     .filter(|(_, e)| !e.reports_state)
                     .filter_map(|(id, e)| {
@@ -582,6 +626,27 @@ impl Daemon {
                         idle_transition(e.record.summary.state, idle).map(|t| (id.clone(), t))
                     })
                     .collect();
+                // Limite d'usage de l'abonnement annoncée par l'agent : la session t'attend.
+                for (id, e) in lock(&d.sessions).iter_mut() {
+                    let Some(pty) = e
+                        .pty
+                        .as_ref()
+                        .filter(|_| !e.record.summary.state.is_terminal())
+                    else {
+                        continue;
+                    };
+                    let (fresh, seen) = pty.output_since(e.output_seen);
+                    e.output_seen = seen;
+                    if fresh.is_empty() {
+                        continue;
+                    }
+                    if let Some(notice) =
+                        koudmen_agents::quota_notice(&koudmen_agents::strip_ansi(&fresh))
+                        && e.record.summary.attention.as_deref() != Some(notice.as_str())
+                    {
+                        changes.push((id.clone(), (SessionState::WaitingForUser, Some(notice))));
+                    }
+                }
                 for (id, (state, why)) in changes {
                     d.set_state(&id, state, why).await;
                 }
@@ -1029,13 +1094,13 @@ mod tests {
         assert!(matches!(rx.recv().await, Ok(Event::Session { .. })));
 
         // Les hooks ne comptent que pour une session vivante.
-        d.hook(&s.id, "Notification", Some("permission"))
+        d.hook(&s.id, "Notification", Some("permission"), None)
             .await
             .expect("hook");
         assert_eq!(state(&d), SessionState::WaitingForUser);
         assert_eq!(d.sessions()[0].attention.as_deref(), Some("permission"));
         d.stop_session(&s.id, "test").await.expect("arrêt");
-        d.hook(&s.id, "PostToolUse", None)
+        d.hook(&s.id, "PostToolUse", None, None)
             .await
             .expect("hook tardif");
         assert_eq!(state(&d), SessionState::Stopped);

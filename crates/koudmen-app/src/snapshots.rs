@@ -45,6 +45,12 @@ fn session(
         attention: attention.map(str::to_owned),
         base_branch: "main".into(),
         pr,
+        usage: Some(koudmen_proto::Usage {
+            input: 4_100,
+            output: 36_900,
+            cache_read: 1_200_000,
+            cache_write: 0,
+        }),
     }
 }
 

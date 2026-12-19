@@ -12,11 +12,12 @@ use koudmen_proto::{PROTOCOL_VERSION, Request};
 const TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Extrait le nom de l'événement et le message d'une entrée de hook de Claude Code.
-pub fn parse(input: &str) -> Option<(String, Option<String>)> {
+/// Événement, message et chemin du transcript, d'après l'entrée JSON du hook.
+pub fn parse(input: &str) -> Option<(String, Option<String>, Option<String>)> {
     let v: serde_json::Value = serde_json::from_str(input).ok()?;
     let event = v.get("hook_event_name")?.as_str()?.to_owned();
-    let message = v.get("message").and_then(|m| m.as_str()).map(str::to_owned);
-    Some((event, message))
+    let s = |k: &str| v.get(k).and_then(|m| m.as_str()).map(str::to_owned);
+    Some((event, s("message"), s("transcript_path")))
 }
 
 fn send(addr: &str, token: String, request: &Request) -> std::io::Result<()> {
@@ -46,7 +47,7 @@ fn send(addr: &str, token: String, request: &Request) -> std::io::Result<()> {
 pub fn run(addr: &str, session_id: &str) {
     let mut input = String::new();
     let _ = std::io::stdin().take(1 << 20).read_to_string(&mut input);
-    let Some((event, message)) = parse(&input) else {
+    let Some((event, message, transcript)) = parse(&input) else {
         return;
     };
     let Some(token) = koudmen_proto::read_token() else {
@@ -57,6 +58,7 @@ pub fn run(addr: &str, session_id: &str) {
         session_id: session_id.to_owned(),
         event,
         message,
+        transcript,
     };
     if let Err(e) = send(addr, token, &request) {
         eprintln!("koudmend hook : {e}");
@@ -75,12 +77,13 @@ mod tests {
             parse(input),
             Some((
                 "Notification".into(),
-                Some("Claude needs your permission to use Bash".into())
+                Some("Claude needs your permission to use Bash".into()),
+                None
             ))
         );
         assert_eq!(
             parse(r#"{"hook_event_name":"Stop","stop_hook_active":false}"#),
-            Some(("Stop".into(), None))
+            Some(("Stop".into(), None, None))
         );
         assert_eq!(parse("pas du json"), None);
     }

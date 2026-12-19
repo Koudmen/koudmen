@@ -161,7 +161,7 @@ fn create(c: &mut BufReader<TcpStream>, project: &str, title: &str) -> SessionSu
         rows: 24,
     };
     match call(c, &req) {
-        Response::SessionCreated { session } => session,
+        Response::SessionCreated { session } => *session,
         other => panic!("création refusée : {other:?}"),
     }
 }
@@ -524,6 +524,7 @@ fn pull_request_loop() {
         session_id: s.id.clone(),
         event: "Stop".into(),
         message: None,
+        transcript: None,
     };
     assert_eq!(call(&mut cmd, &hook), Response::Ok);
     let fix = wait_state(&mut events, &s.id, SessionState::NeedsFix);
@@ -568,4 +569,59 @@ fn pull_request_loop() {
         "{text:?}"
     );
     assert!(text.iter().any(|t| t.contains("Merci")), "{text:?}");
+}
+
+#[test]
+fn tokens_and_quota_are_followed() {
+    let d = Daemon::start(
+        "quota",
+        &[
+            "bash",
+            "-c",
+            "sleep 1; printf '\\033[31mUsage limit reached\\033[0m · limit resets 5:30pm\\n'; sleep 30",
+        ],
+    );
+    let repo = temp_repo("quota");
+    let mut cmd = d.connect();
+    let mut events = subscribe(&d);
+    let project = add_project(&mut cmd, &repo);
+    let s = create(&mut cmd, &project, "Quota");
+
+    // Annonce de limite d'usage dans la sortie de l'agent.
+    let waiting = wait_state(&mut events, &s.id, SessionState::WaitingForUser);
+    assert!(
+        waiting
+            .attention
+            .as_deref()
+            .unwrap_or("")
+            .contains("Usage limit reached"),
+        "{:?}",
+        waiting.attention
+    );
+
+    // Fin de tour : les tokens du transcript remontent dans la session.
+    let transcript = d.data.join("transcript.jsonl");
+    std::fs::write(
+        &transcript,
+        r#"{"message":{"id":"m1","usage":{"input_tokens":100,"output_tokens":20,"cache_read_input_tokens":3000}}}
+{"message":{"id":"m1","usage":{"input_tokens":100,"output_tokens":40,"cache_read_input_tokens":3000}}}
+"#,
+    )
+    .expect("transcript");
+    let hook = Request::Hook {
+        session_id: s.id.clone(),
+        event: "Stop".into(),
+        message: None,
+        transcript: Some(transcript.to_string_lossy().into_owned()),
+    };
+    assert_eq!(call(&mut cmd, &hook), Response::Ok);
+    loop {
+        if let Event::Session { session } = read::<Event>(&mut events)
+            && session.id == s.id
+            && let Some(u) = session.usage
+        {
+            assert_eq!((u.input, u.output, u.cache_read), (100, 40, 3000));
+            break;
+        }
+    }
 }

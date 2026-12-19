@@ -84,6 +84,7 @@ mod tests {
             attention: None,
             base_branch: "main".into(),
             pr: None,
+            usage: None,
         }
     }
 

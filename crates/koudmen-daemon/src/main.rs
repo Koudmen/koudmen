@@ -356,7 +356,9 @@ async fn respond(request: Request, daemon: &Arc<Daemon>) -> Response {
             daemon
                 .create_session(&project_id, &title, prompt, base_branch, cols, rows)
                 .await,
-            |session| Response::SessionCreated { session },
+            |session| Response::SessionCreated {
+                session: Box::new(session),
+            },
         ),
         Request::StopSession { id } => reply(
             daemon.stop_session(&id, "Arrêtée à ta demande.").await,
@@ -364,7 +366,9 @@ async fn respond(request: Request, daemon: &Arc<Daemon>) -> Response {
         ),
         Request::ResumeSession { id, cols, rows } => {
             reply(daemon.resume_session(&id, cols, rows).await, |session| {
-                Response::SessionCreated { session }
+                Response::SessionCreated {
+                    session: Box::new(session),
+                }
             })
         }
         Request::RemoveSession { id } => reply(daemon.remove_session(&id).await, |()| Response::Ok),
@@ -372,8 +376,16 @@ async fn respond(request: Request, daemon: &Arc<Daemon>) -> Response {
             session_id,
             event,
             message,
+            transcript,
         } => reply(
-            daemon.hook(&session_id, &event, message.as_deref()).await,
+            daemon
+                .hook(
+                    &session_id,
+                    &event,
+                    message.as_deref(),
+                    transcript.as_deref(),
+                )
+                .await,
             |()| Response::Ok,
         ),
         Request::GetDiff { id } => reply(daemon.diff(&id).await, |files| Response::Diff { files }),
@@ -381,7 +393,9 @@ async fn respond(request: Request, daemon: &Arc<Daemon>) -> Response {
             reply(daemon.send_message(&id, &text).await, |()| Response::Ok)
         }
         Request::OpenPr { id } => reply(daemon.open_pr(&id).await, |session| {
-            Response::SessionCreated { session }
+            Response::SessionCreated {
+                session: Box::new(session),
+            }
         }),
         Request::MergePr { id } => reply(daemon.merge_pr(&id).await, |()| Response::Ok),
         Request::GetJournal { id } => reply(daemon.journal(&id).await, |entries| {

@@ -33,6 +33,8 @@ pub struct Attachment {
 
 struct Output {
     history: Vec<u8>,
+    /// Octets reçus depuis le lancement (l'historique n'en garde que la fin).
+    total: u64,
     /// `None` une fois le PTY fermé : les abonnés reçoivent alors `Closed`.
     tx: Option<broadcast::Sender<Arc<[u8]>>>,
 }
@@ -128,6 +130,7 @@ impl Pty {
             master: Mutex::new(pair.master),
             output: Mutex::new(Output {
                 history: Vec::new(),
+                total: 0,
                 tx: Some(broadcast::channel(1024).0),
             }),
             last_output: AtomicU64::new(now()),
@@ -154,6 +157,7 @@ impl Pty {
     fn push_output(&self, chunk: &[u8]) {
         self.last_output.store(now(), Ordering::Relaxed);
         let mut out = lock(&self.output);
+        out.total += chunk.len() as u64;
         out.history.extend_from_slice(chunk);
         if out.history.len() > HISTORY_LIMIT {
             let excess = out.history.len() - HISTORY_LIMIT;
@@ -170,6 +174,14 @@ impl Pty {
             history: out.history.clone(),
             live: out.tx.as_ref().map(broadcast::Sender::subscribe),
         }
+    }
+
+    /// Sortie reçue depuis la position `since` (octets depuis le lancement), et la nouvelle position.
+    pub fn output_since(&self, since: u64) -> (Vec<u8>, u64) {
+        let out = lock(&self.output);
+        let start = out.total - out.history.len() as u64;
+        let from = since.clamp(start, out.total);
+        (out.history[(from - start) as usize..].to_vec(), out.total)
     }
 
     pub fn write(&self, data: &[u8]) -> io::Result<()> {

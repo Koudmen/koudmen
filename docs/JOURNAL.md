@@ -106,3 +106,13 @@
   deux défauts, corrigés : la 6e colonne du Kanban coupée à 1440 px, et une palette trop
   permissive (« rep » trouvait « filtre API Platform ») ; la recherche part maintenant d'un début
   de mot ou des initiales.
+
+## 2026-12-19 (suite) — étape 2b : coûts et quotas
+
+- Format du transcript vérifié sur un vrai fichier local (clés seulement) : `message.usage`
+  (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`),
+  jusqu'à 5 lignes par message : dédoublonnage par `message.id`.
+- Migration 3 : table `usage`. Hook : `transcript_path` transmis. PTY : position de lecture pour
+  la veille du quota (seule la nouvelle sortie est examinée, pas l'historique).
+- Tests d'intégration : un faux agent qui affiche « Usage limit reached » passe en attente ; un
+  faux transcript donne les bons totaux.

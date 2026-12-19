@@ -101,6 +101,24 @@ pub fn elapsed(since: u64) -> Option<String> {
     })
 }
 
+/// Tokens affichés : entrée, sortie et écriture de cache (les lectures de cache, nombreuses et
+/// peu coûteuses, gonfleraient le chiffre sans refléter le travail).
+pub fn tokens(u: &koudmen_proto::Usage) -> u64 {
+    u.input + u.output + u.cache_write
+}
+
+/// « 820 tokens », « 41 k tokens », « 1,2 M tokens ».
+pub fn format_tokens(n: u64) -> String {
+    if n < 1_000 {
+        format!("{n} tokens")
+    } else if n < 1_000_000 {
+        format!("{} k tokens", (n + 500) / 1_000)
+    } else {
+        let tenths = (n + 50_000) / 100_000;
+        format!("{},{} M tokens", tenths / 10, tenths % 10)
+    }
+}
+
 pub fn to_hsla(c: alacritty_terminal::vte::ansi::Rgb) -> Hsla {
     Rgba {
         r: c.r as f32 / 255.,
@@ -203,4 +221,14 @@ pub fn terminal_line(line: &[Run]) -> Div {
         .h(px(LINE_H))
         .whitespace_nowrap()
         .child(StyledText::new(text).with_highlights(highlights))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn token_counts_read_well() {
+        assert_eq!(super::format_tokens(820), "820 tokens");
+        assert_eq!(super::format_tokens(41_000), "41 k tokens");
+        assert_eq!(super::format_tokens(1_234_567), "1,2 M tokens");
+    }
 }

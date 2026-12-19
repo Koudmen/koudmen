@@ -3,6 +3,17 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié] — étape 2b : coûts et quotas
+
+### Ajouté
+
+- **Tokens par session**, lus dans le transcript local de Claude Code à chaque fin de tour :
+  sur les cartes, dans l'en-tête de session (« 7 min · 41 k tokens ») et en total dans la barre
+  d'état. Décompte : quota de l'abonnement (mode interactif). Table `usage` du document.
+- **Alerte de quota** : quand l'agent annonce une limite d'usage de l'abonnement (« You've hit
+  your 5-hour limit », « Usage limit reached », « Approaching usage limit »), la session passe
+  en « Attend ton action » avec ce message, et une notification système part.
+
 ## [Non publié] — étape 2a : PR, CI et revue
 
 ### Ajouté
