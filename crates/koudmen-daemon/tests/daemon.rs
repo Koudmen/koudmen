@@ -88,6 +88,14 @@ impl Drop for Daemon {
         if std::thread::panicking() {
             let log = std::fs::read_to_string(self.data.join("koudmend.log")).unwrap_or_default();
             eprintln!("--- journal de koudmend ({}) ---\n{log}", self.addr);
+            if let Ok(logs) = std::fs::read_dir(self.data.join("box/logs")) {
+                for f in logs.flatten() {
+                    let text = std::fs::read_to_string(f.path()).unwrap_or_default();
+                    let tail: Vec<&str> = text.lines().rev().take(15).collect();
+                    let tail: Vec<&str> = tail.into_iter().rev().collect();
+                    eprintln!("--- {} ---\n{}", f.path().display(), tail.join("\n"));
+                }
+            }
         }
     }
 }
