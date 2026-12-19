@@ -82,6 +82,8 @@ mod tests {
             started_at: 0,
             updated_at,
             attention: None,
+            base_branch: "main".into(),
+            pr: None,
         }
     }
 

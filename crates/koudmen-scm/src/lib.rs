@@ -1,0 +1,395 @@
+//! Boucle PR et CI (`docs/ARCHITECTURE.md`, « Boucle CI et PR ») : ouvrir une PR, relever sa CI,
+//! ses revues et ses conflits, décider de l'état de la session et de ce qu'on renvoie au worker.
+//!
+//! GitHub passe par le CLI `gh`, authentifié par l'utilisateur : Koudmen ne manipule aucun jeton
+//! de forge. ponytail: GitHub seulement ; Azure DevOps (`az repos pr`) quand un projet en aura
+//! besoin.
+
+use std::ffi::OsStr;
+use std::io;
+use std::path::Path;
+use std::process::Command;
+
+use koudmen_proto::{Checks, PullRequest, SessionState};
+
+/// Lance `gh <args>` dans `dir`, avec le PATH donné.
+pub fn gh(dir: &Path, path: &OsStr, args: &[&str]) -> io::Result<String> {
+    let out = Command::new("gh")
+        .args(args)
+        .current_dir(dir)
+        .env("PATH", path)
+        .env("GH_PROMPT_DISABLED", "1")
+        .output()
+        .map_err(|e| {
+            if e.kind() == io::ErrorKind::NotFound {
+                io::Error::other(
+                    "GitHub CLI (gh) introuvable : installe-le (https://cli.github.com) puis lance `gh auth login`.",
+                )
+            } else {
+                e
+            }
+        })?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    } else {
+        Err(io::Error::other(format!(
+            "gh {} : {}",
+            args.first().copied().unwrap_or(""),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )))
+    }
+}
+
+/// Numéro d'une PR à partir de son URL (`…/pull/414`).
+pub fn number_from_url(url: &str) -> Option<u64> {
+    url.trim().rsplit('/').next()?.parse().ok()
+}
+
+/// Crée la PR de `branch` vers `base` ; renvoie son numéro et son URL.
+pub fn open(
+    dir: &Path,
+    path: &OsStr,
+    base: &str,
+    branch: &str,
+    title: &str,
+    body: &str,
+) -> io::Result<(u64, String)> {
+    let url = gh(
+        dir,
+        path,
+        &[
+            "pr", "create", "--base", base, "--head", branch, "--title", title, "--body", body,
+        ],
+    )?;
+    let url = url.lines().last().unwrap_or_default().to_owned();
+    let number = number_from_url(&url)
+        .ok_or_else(|| io::Error::other(format!("URL de PR inattendue : {url}")))?;
+    Ok((number, url))
+}
+
+const VIEW_FIELDS: &str =
+    "number,url,state,mergeable,reviewDecision,statusCheckRollup,headRefOid,comments,reviews";
+
+/// Relève l'état de la PR.
+pub fn view(dir: &Path, path: &OsStr, number: u64) -> io::Result<PullRequest> {
+    let json = gh(
+        dir,
+        path,
+        &["pr", "view", &number.to_string(), "--json", VIEW_FIELDS],
+    )?;
+    parse(&json).ok_or_else(|| io::Error::other("réponse de gh illisible"))
+}
+
+/// Merge en squash et supprime la branche distante. Les règles du dépôt s'appliquent.
+pub fn merge(dir: &Path, path: &OsStr, number: u64) -> io::Result<()> {
+    gh(
+        dir,
+        path,
+        &[
+            "pr",
+            "merge",
+            &number.to_string(),
+            "--squash",
+            "--delete-branch",
+        ],
+    )
+    .map(drop)
+}
+
+fn checks(rollup: &[serde_json::Value]) -> (Checks, Vec<String>) {
+    if rollup.is_empty() {
+        return (Checks::None, Vec::new());
+    }
+    let mut failed = Vec::new();
+    let mut pending = false;
+    for c in rollup {
+        let s = |k: &str| c.get(k).and_then(|v| v.as_str()).unwrap_or("");
+        let name = if s("name").is_empty() {
+            s("context")
+        } else {
+            s("name")
+        };
+        // CheckRun : status + conclusion ; StatusContext : state.
+        let verdict = if s("__typename") == "StatusContext"
+            || !s("state").is_empty() && s("status").is_empty()
+        {
+            s("state")
+        } else if s("status") != "COMPLETED" {
+            "PENDING"
+        } else {
+            s("conclusion")
+        };
+        match verdict {
+            "SUCCESS" | "NEUTRAL" | "SKIPPED" => {}
+            "PENDING" | "EXPECTED" | "QUEUED" | "IN_PROGRESS" | "" => pending = true,
+            _ => failed.push(name.to_owned()),
+        }
+    }
+    let state = if !failed.is_empty() {
+        Checks::Failing
+    } else if pending {
+        Checks::Pending
+    } else {
+        Checks::Passing
+    };
+    (state, failed)
+}
+
+/// Lit la sortie JSON de `gh pr view`.
+pub fn parse(json: &str) -> Option<PullRequest> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_owned();
+    let list = |k: &str| {
+        v.get(k)
+            .and_then(|x| x.as_array())
+            .cloned()
+            .unwrap_or_default()
+    };
+    let (checks, failed) = checks(&list("statusCheckRollup"));
+    // Les revues sans texte (simple approbation) ne sont pas des commentaires à traiter.
+    let reviews = list("reviews")
+        .iter()
+        .filter(|r| {
+            r.get("body")
+                .and_then(|b| b.as_str())
+                .is_some_and(|b| !b.trim().is_empty())
+        })
+        .count();
+    Some(PullRequest {
+        number: v.get("number")?.as_u64()?,
+        url: s("url"),
+        merged: s("state") == "MERGED",
+        closed: s("state") == "CLOSED",
+        checks,
+        failed,
+        approved: s("reviewDecision") == "APPROVED",
+        changes_requested: s("reviewDecision") == "CHANGES_REQUESTED",
+        comments: (list("comments").len() + reviews) as u32,
+        conflicts: s("mergeable") == "CONFLICTING",
+        head: s("headRefOid"),
+    })
+}
+
+/// Ce que la boucle fait d'un relevé de PR.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decision {
+    pub state: SessionState,
+    pub attention: String,
+    /// Consigne à taper dans le terminal du worker (une seule fois par problème).
+    pub message: Option<String>,
+}
+
+/// Décide de l'état de la session à partir du relevé `pr` et du dernier relevé traité `last`.
+pub fn decide(pr: &PullRequest, last: Option<&PullRequest>, base: &str) -> Decision {
+    let n = pr.number;
+    let d = |state, attention: String, message: Option<String>| Decision {
+        state,
+        attention,
+        message,
+    };
+    if pr.merged {
+        return d(SessionState::Done, format!("PR #{n} mergée"), None);
+    }
+    if pr.closed {
+        return d(
+            SessionState::Stopped,
+            format!("PR #{n} fermée sans merge"),
+            None,
+        );
+    }
+    let failing = pr.checks == Checks::Failing;
+    let new_failure =
+        failing && last.is_none_or(|l| l.checks != Checks::Failing || l.head != pr.head);
+    let new_conflict = pr.conflicts && !last.is_some_and(|l| l.conflicts);
+    let new_comments = pr.comments > last.map_or(0, |l| l.comments)
+        || (pr.changes_requested && !last.is_some_and(|l| l.changes_requested));
+    let failed = pr.failed.join(", ");
+    if new_failure {
+        return d(
+            SessionState::NeedsFix,
+            format!("CI en échec : {failed}"),
+            Some(format!(
+                "La CI de la PR #{n} a échoué ({failed}). Lis les logs avec `gh pr checks {n}` puis \
+                 `gh run view --log-failed`, corrige, commite et pousse."
+            )),
+        );
+    }
+    if new_conflict {
+        return d(
+            SessionState::NeedsFix,
+            format!("Conflit avec {base}"),
+            Some(format!(
+                "La PR #{n} est en conflit avec {base}. Fais `git fetch origin` puis un rebase sur \
+                 origin/{base}, résous les conflits, et pousse avec `git push --force-with-lease`."
+            )),
+        );
+    }
+    if new_comments {
+        return d(
+            SessionState::NeedsFix,
+            "Nouveaux commentaires de revue".into(),
+            Some(format!(
+                "Il y a de nouveaux commentaires de revue sur la PR #{n}. Lis-les avec \
+                 `gh pr view {n} --comments`, traite-les, commite et pousse."
+            )),
+        );
+    }
+    if failing {
+        return d(
+            SessionState::NeedsFix,
+            format!("CI en échec : {failed}"),
+            None,
+        );
+    }
+    if pr.conflicts {
+        return d(SessionState::NeedsFix, format!("Conflit avec {base}"), None);
+    }
+    if pr.checks == Checks::Pending {
+        return d(SessionState::PrOpen, format!("PR #{n} · CI en cours"), None);
+    }
+    if pr.changes_requested {
+        return d(
+            SessionState::NeedsFix,
+            "Changements demandés en revue".into(),
+            None,
+        );
+    }
+    let ci = if pr.checks == Checks::Passing {
+        "CI verte"
+    } else {
+        "pas de CI"
+    };
+    let review = if pr.approved { ", approuvée" } else { "" };
+    d(
+        SessionState::ReadyToMerge,
+        format!("PR #{n} · {ci}{review}"),
+        None,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pr(checks: Checks) -> PullRequest {
+        PullRequest {
+            number: 7,
+            url: "u".into(),
+            checks,
+            failed: if checks == Checks::Failing {
+                vec!["tests".into()]
+            } else {
+                vec![]
+            },
+            head: "h1".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn parses_gh_json() {
+        let json = r#"{"number":7,"url":"https://github.com/o/r/pull/7","state":"OPEN","mergeable":"CONFLICTING",
+          "reviewDecision":"CHANGES_REQUESTED","headRefOid":"abc",
+          "comments":[{"body":"a"}],"reviews":[{"body":""},{"body":"À revoir"}],
+          "statusCheckRollup":[
+            {"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"SUCCESS"},
+            {"__typename":"CheckRun","name":"tests","status":"COMPLETED","conclusion":"FAILURE"},
+            {"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","conclusion":""},
+            {"__typename":"StatusContext","context":"ci/legacy","state":"PENDING"}]}"#;
+        let p = parse(json).expect("json");
+        assert_eq!(
+            (p.number, p.checks, p.failed.clone()),
+            (7, Checks::Failing, vec!["tests".to_owned()])
+        );
+        assert_eq!(
+            (p.conflicts, p.changes_requested, p.comments),
+            (true, true, 2)
+        );
+        assert!(!p.merged && !p.closed);
+        let pending = r#"{"number":1,"state":"OPEN","statusCheckRollup":[{"__typename":"StatusContext","context":"x","state":"PENDING"}]}"#;
+        assert_eq!(parse(pending).expect("json").checks, Checks::Pending);
+        let merged = r#"{"number":1,"state":"MERGED","statusCheckRollup":[]}"#;
+        let m = parse(merged).expect("json");
+        assert_eq!((m.merged, m.checks), (true, Checks::None));
+        assert_eq!(
+            number_from_url("https://github.com/o/r/pull/414\n"),
+            Some(414)
+        );
+    }
+
+    #[test]
+    fn ci_failure_is_reported_once_per_push() {
+        let red = pr(Checks::Failing);
+        let first = decide(&red, Some(&pr(Checks::Pending)), "main");
+        assert_eq!(first.state, SessionState::NeedsFix);
+        assert!(
+            first
+                .message
+                .as_deref()
+                .unwrap_or("")
+                .contains("gh run view --log-failed")
+        );
+        // Même échec, même commit : pas de nouveau message.
+        assert_eq!(decide(&red, Some(&red), "main").message, None);
+        // Nouveau commit encore rouge : nouveau message.
+        let red2 = PullRequest {
+            head: "h2".into(),
+            ..red.clone()
+        };
+        assert!(decide(&red2, Some(&red), "main").message.is_some());
+    }
+
+    #[test]
+    fn states_from_ci_and_review() {
+        let pending = decide(&pr(Checks::Pending), None, "main");
+        assert_eq!(
+            (pending.state, pending.message),
+            (SessionState::PrOpen, None)
+        );
+        let green = decide(&pr(Checks::Passing), Some(&pr(Checks::Pending)), "main");
+        assert_eq!(green.state, SessionState::ReadyToMerge);
+        assert_eq!(
+            decide(&pr(Checks::None), None, "main").state,
+            SessionState::ReadyToMerge
+        );
+
+        let conflict = PullRequest {
+            conflicts: true,
+            ..pr(Checks::Passing)
+        };
+        let c = decide(&conflict, Some(&pr(Checks::Passing)), "dev");
+        assert_eq!(c.state, SessionState::NeedsFix);
+        assert!(c.message.as_deref().unwrap_or("").contains("origin/dev"));
+        assert_eq!(decide(&conflict, Some(&conflict), "dev").message, None);
+
+        let commented = PullRequest {
+            comments: 3,
+            ..pr(Checks::Passing)
+        };
+        let r = decide(
+            &commented,
+            Some(&PullRequest {
+                comments: 1,
+                ..pr(Checks::Passing)
+            }),
+            "main",
+        );
+        assert!(
+            r.message
+                .as_deref()
+                .unwrap_or("")
+                .contains("gh pr view 7 --comments")
+        );
+
+        let merged = PullRequest {
+            merged: true,
+            ..pr(Checks::Passing)
+        };
+        assert_eq!(decide(&merged, None, "main").state, SessionState::Done);
+        let closed = PullRequest {
+            closed: true,
+            ..pr(Checks::Passing)
+        };
+        assert_eq!(decide(&closed, None, "main").state, SessionState::Stopped);
+    }
+}

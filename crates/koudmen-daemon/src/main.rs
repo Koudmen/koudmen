@@ -11,7 +11,6 @@
 mod daemon;
 mod hook;
 mod pty;
-mod worktree;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -145,6 +144,7 @@ async fn serve(config: Config) -> Result<(), String> {
         .await
         .map_err(|e| format!("écoute sur {addr} : {e}"))?;
     daemon.watch_idle();
+    daemon.watch_prs(std::time::Duration::from_secs(60));
     tracing::info!(
         "koudmend {} à l'écoute sur {addr}, données dans {} ({agent}, {} sessions actives au plus)",
         env!("CARGO_PKG_VERSION"),
@@ -376,6 +376,17 @@ async fn respond(request: Request, daemon: &Arc<Daemon>) -> Response {
             daemon.hook(&session_id, &event, message.as_deref()).await,
             |()| Response::Ok,
         ),
+        Request::GetDiff { id } => reply(daemon.diff(&id).await, |files| Response::Diff { files }),
+        Request::SendMessage { id, text } => {
+            reply(daemon.send_message(&id, &text).await, |()| Response::Ok)
+        }
+        Request::OpenPr { id } => reply(daemon.open_pr(&id).await, |session| {
+            Response::SessionCreated { session }
+        }),
+        Request::MergePr { id } => reply(daemon.merge_pr(&id).await, |()| Response::Ok),
+        Request::GetJournal { id } => reply(daemon.journal(&id).await, |entries| {
+            Response::Journal { entries }
+        }),
         Request::Hello { .. } | Request::AttachTerminal { .. } | Request::Subscribe => {
             Response::Error {
                 message: "requête traitée par la connexion".into(),

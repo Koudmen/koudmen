@@ -2551,7 +2551,9 @@ name = "koudmen-daemon"
 version = "0.1.0-alpha.1"
 dependencies = [
  "koudmen-agents",
+ "koudmen-git",
  "koudmen-proto",
+ "koudmen-scm",
  "koudmen-store",
  "portable-pty",
  "serde",
@@ -2563,10 +2565,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "koudmen-git"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "koudmen-proto",
+]
+
+[[package]]
 name = "koudmen-proto"
 version = "0.1.0-alpha.1"
 dependencies = [
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "koudmen-scm"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "koudmen-proto",
  "serde_json",
 ]
 

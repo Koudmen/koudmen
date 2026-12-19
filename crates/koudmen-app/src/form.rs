@@ -36,6 +36,10 @@ impl Field {
 pub enum FormKind {
     NewSession,
     AddProject,
+    /// Message libre au worker.
+    Message,
+    /// Commentaire sur une ligne du diff, renvoyé au worker.
+    Comment,
 }
 
 #[derive(Debug, Clone)]

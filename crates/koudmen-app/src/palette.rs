@@ -13,6 +13,8 @@ pub enum Action {
     Stop(String),
     Resume(String),
     Remove(String),
+    OpenPr(String),
+    MergePr(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +66,20 @@ pub fn items(projects: &[Project], sessions: &[SessionSummary]) -> Vec<Item> {
                 format!("Reprendre : {}", s.title),
                 "session",
                 Action::Resume(s.id.clone()),
+            ));
+        }
+        if s.pr.is_none() && !s.state.is_terminal() {
+            items.push(item(
+                format!("Ouvrir la PR : {}", s.title),
+                "pousse la branche",
+                Action::OpenPr(s.id.clone()),
+            ));
+        }
+        if s.state == koudmen_proto::SessionState::ReadyToMerge {
+            items.push(item(
+                format!("Merger : {}", s.title),
+                "squash, puis nettoyage",
+                Action::MergePr(s.id.clone()),
             ));
         }
         if s.state.is_terminal() {
@@ -154,6 +170,8 @@ mod tests {
             started_at: 0,
             updated_at: 0,
             attention: None,
+            base_branch: "main".into(),
+            pr: None,
         }
     }
 
@@ -189,6 +207,17 @@ mod tests {
         );
         assert!(has(Action::Remove("c".into())));
         assert!(!has(Action::Remove("a".into())));
+        assert!(has(Action::OpenPr("a".into())));
+        assert!(
+            !has(Action::OpenPr("b".into())),
+            "session arrêtée : reprendre d'abord"
+        );
+        let ready = items(&[], &[session("r", ReadyToMerge)]);
+        assert!(
+            ready
+                .iter()
+                .any(|i| i.action == Action::MergePr("r".into()))
+        );
     }
 
     #[test]

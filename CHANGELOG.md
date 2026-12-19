@@ -3,6 +3,28 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié] — étape 2a : PR, CI et revue
+
+### Ajouté
+
+- **Diff de la session** (panneau Diff de la maquette) : commits, modifications en cours et
+  nouveaux fichiers par rapport à la branche de base. Un clic sur une ligne la commente : le
+  commentaire part au worker.
+- **Message au worker** : la boîte sous le terminal tape le texte dans la session et valide.
+- **Ouvrir la PR** : vérifie qu'il y a des commits et rien de non commité, pousse la branche et
+  ouvre la PR avec le CLI GitHub (`gh`, déjà authentifié : Koudmen ne manipule aucun jeton).
+- **Boucle CI** : relevé de la PR toutes les minutes et à chaque fin de tour de l'agent. CI en
+  échec, conflit avec la base ou nouveaux commentaires de revue → « À corriger », et la consigne
+  (avec les commandes `gh` utiles) est renvoyée au worker ; CI verte → « Prêt à merger ».
+- **Merger et nettoyer** : merge en squash (les règles du dépôt s'appliquent), puis worktree et
+  branche locale supprimés, session « Terminé ».
+- **Journal** de la session : hooks, changements d'état, messages, PR.
+- Nouvelles crates `koudmen-git` (worktrees, diff) et `koudmen-scm` (PR, CI).
+
+### Limites
+
+- GitHub seulement (Azure DevOps à venir).
+
 ## [Non publié] — étape 1 (MVP)
 
 ### Ajouté

@@ -1,0 +1,11 @@
+[package]
+name = "koudmen-scm"
+description = "PR, CI et revues pour Koudmen (GitHub par le CLI gh)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+koudmen-proto.workspace = true
+serde_json.workspace = true

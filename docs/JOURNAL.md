@@ -88,3 +88,16 @@
   pour ne pas consommer son quota.
 - Interface : Kanban, projets, palette, formulaires, notifications système, reprise et retrait.
 - Problème : `sqlx` 0.9 exige `AssertSqlSafe` pour le SQL non littéral (migrations).
+
+## 2026-12-19 (suite) — étape 2a : PR, CI, revue
+
+- Test réel de l'étape 1 reporté par Jessie (paquet de test : `dist/Koudmen-etape1-test_aarch64.dmg`).
+- Découpage validé de l'étape 2 : 0.3.0 PR/CI/diff, 0.4.0 coûts et quotas, 0.5.0 orchestrateur,
+  1.0.0 koudmen-box.
+- PR Dependabot (actions de release en Node 24) reprises en une PR (#13) : leurs branches ne se
+  mettaient pas à jour sous la règle « branche à jour ».
+- Échec intermittent du test de redémarrage sur le runner macOS : le daemon écoute désormais
+  après avoir chargé son état ; les tests gardent le journal du daemon.
+- Étape 2a : `koudmen-git` (worktrees déplacés, diff), `koudmen-scm` (`gh`, décision), migration 2
+  du stockage (branche de base, PR), protocole v4. Test d'intégration de bout en bout avec un faux
+  `gh` et un `origin` nu.

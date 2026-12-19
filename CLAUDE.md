@@ -28,10 +28,12 @@ visuelle : [`docs/maquette/`](docs/maquette/) (HTML statique ; `session.html` po
 | `koudmen-proto` | Messages typés interface ↔ daemon (JSON, une ligne par message), dossier de données, jeton |
 | `koudmen-store` | SQLite (`sqlx`, sans macros) : projets, sessions, événements ; migrations par `PRAGMA user_version` |
 | `koudmen-agents` | Trait `AgentAdapter` : Claude Code (hooks via `--settings`), commande générique |
+| `koudmen-git` | Worktrees, diff (CLI `git` ; `gix` plus tard) |
+| `koudmen-scm` | PR et CI par le CLI `gh` (aucun jeton manipulé), décision d'état testée |
 | `koudmen-daemon` | binaire `koudmend` (tokio) : projets, sessions, worktrees, PTY, hooks, événements |
 | `koudmen-app` | binaire `koudmen` : interface GPUI (Kanban, palette, terminal `alacritty_terminal`) |
 
-Protocole v3, sur une seule adresse TCP locale. Chaque connexion commence par
+Protocole v4, sur une seule adresse TCP locale. Chaque connexion commence par
 `Hello { protocol, token }` : le jeton est dans `<data_dir>/token` (0600), créé par le daemon.
 `data_dir` : `KOUDMEN_DATA_DIR`, sinon `~/Library/Application Support/Koudmen` (macOS),
 `~/.local/share/koudmen` (Linux, WSL2). Sous Windows, l'interface lit le jeton par `wsl.exe`.
@@ -41,6 +43,12 @@ Protocole v3, sur une seule adresse TCP locale. Chaque connexion commence par
 - **Événements** (`Subscribe`) : `Snapshot`, puis `Session`, `SessionRemoved`, `Projects`.
 - **Terminal** (`AttachTerminal`) : octets bruts du PTY (historique rejoué d'abord) ;
   `TerminalInput` / `Resize` en retour. Plusieurs clients ; la session survit à l'interface.
+- **PR et CI** (`OpenPr`, `MergePr`, `GetDiff`, `SendMessage`, `GetJournal`) : la branche est
+  poussée et la PR ouverte par `gh` ; le daemon relève les PR ouvertes toutes les 60 s et à chaque
+  fin de tour, et applique `koudmen_scm::decide` : CI rouge, conflit ou nouveaux commentaires →
+  NeedsFix et consigne tapée dans le terminal du worker (une fois par problème) ; CI verte →
+  ReadyToMerge ; mergée → Done, worktree et branche locale nettoyés. Les consignes ne partent que
+  si l'agent est au repos (PrOpen, ReadyToMerge, NeedsFix).
 - **Hooks** : Claude Code est lancé avec `--settings` (hooks `UserPromptSubmit`, `PreToolUse`,
   `PostToolUse`, `Notification`, `Stop`) qui appellent `koudmend hook --addr A <session>` ; le
   daemon passe la session en Running ⇄ WaitingForUser. Agents sans hooks : inactivité > 30 s.
@@ -60,12 +68,12 @@ Paquets (cargo-packager, config dans `crates/koudmen-app/Cargo.toml`) : `koudmen
 tourne dans WSL2 (archive `koudmend-x86_64-unknown-linux-gnu.tar.gz`).
 
 À venir, d'après `docs/ARCHITECTURE.md` (ne pas implémenter avant l'étape concernée) :
-`koudmen-orchestrator` (`petgraph`), `koudmen-git` (`gix`), `koudmen-store` (`sqlx`, SQLite),
-`koudmen-box` (conteneurs rootless, `libcontainer` + `oci-client`), `koudmen-scm` (`octocrab`,
+`koudmen-orchestrator` (`petgraph`), `koudmen-box` (conteneurs rootless, `libcontainer` + `oci-client`), `koudmen-scm` (`octocrab`,
 Azure DevOps). Le document nomme la crate
 du daemon `koudmend` ; ici c'est `koudmen-daemon`, binaire `koudmend`.
 
 Écarts connus avec le document : TCP local avec jeton partout (pas de socket Unix sous Linux) ;
+GitHub par le CLI `gh` (pas `octocrab`), Azure DevOps pas encore pris en charge ;
 Inter et JetBrains Mono ne sont pas embarquées (polices du système) ; `koudmen-git` (`gix`) pas
 encore extrait, le CLI `git` suffit aux worktrees.
 

@@ -171,7 +171,7 @@ fn wait_state(events: &mut BufReader<TcpStream>, id: &str, state: SessionState) 
     loop {
         match read::<Event>(events) {
             Event::Session { session } if session.id == id && session.state == state => {
-                return session;
+                return *session;
             }
             Event::Snapshot { sessions, .. } => {
                 if let Some(s) = sessions
@@ -387,4 +387,185 @@ fn sessions_survive_a_daemon_restart_and_resume() {
     let mut term = d.connect();
     call(&mut term, &Request::AttachTerminal { id: session.id });
     read_until(&mut term, "démarré", &mut Vec::new());
+}
+
+/// Faux `gh` : `pr create` renvoie une URL ; `pr view` lit `pr.json` ; `pr merge` le passe à MERGED.
+fn fake_gh(dir: &Path) -> PathBuf {
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).expect("bin");
+    let state = dir.join("pr.json");
+    let script = format!(
+        r#"#!/bin/sh
+case "$1 $2" in
+  "pr create") echo "https://github.com/o/r/pull/41" ;;
+  "pr view") cat '{s}' ;;
+  "pr merge") sed -i.bak 's/"OPEN"/"MERGED"/' '{s}' ;;
+  *) echo "faux gh : $*" >&2; exit 1 ;;
+esac
+"#,
+        s = state.display()
+    );
+    let gh = bin.join("gh");
+    std::fs::write(&gh, script).expect("script");
+    let mut perms = std::fs::metadata(&gh).expect("meta").permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+    std::fs::set_permissions(&gh, perms).expect("chmod");
+    bin
+}
+
+fn set_pr(dir: &Path, checks: &str, conclusion: &str) {
+    let json = format!(
+        r#"{{"number":41,"url":"https://github.com/o/r/pull/41","state":"OPEN","mergeable":"MERGEABLE",
+        "reviewDecision":"","headRefOid":"h","comments":[],"reviews":[],
+        "statusCheckRollup":[{{"__typename":"CheckRun","name":"tests","status":"{checks}","conclusion":"{conclusion}"}}]}}"#
+    );
+    std::fs::write(dir.join("pr.json"), json).expect("pr.json");
+}
+
+#[test]
+fn pull_request_loop() {
+    let name = "pr-loop";
+    let root = std::env::temp_dir().join(format!("koudmen-it-{name}-gh-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("dossier");
+    let bin = fake_gh(&root);
+    set_pr(&root, "IN_PROGRESS", "");
+    // Dépôt avec un « origin » nu, pour que `git push` marche.
+    let repo = temp_repo(name);
+    let origin = root.join("origin.git");
+    let git = |dir: &Path, args: &[&str]| {
+        let ok = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .status()
+            .expect("git")
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    git(&root, &["init", "-q", "--bare", "origin.git"]);
+    git(
+        &repo,
+        &["remote", "add", "origin", &origin.to_string_lossy()],
+    );
+    git(&repo, &["push", "-q", "origin", "main"]);
+
+    // L'agent : un shell qui affiche ce qu'on lui tape.
+    let data = std::env::temp_dir().join(format!("koudmen-it-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let addr = TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .expect("port")
+        .to_string();
+    let child = Command::new(env!("CARGO_BIN_EXE_koudmend"))
+        .args([
+            "--addr",
+            &addr,
+            "--",
+            "bash",
+            "-c",
+            "while read l; do echo \"reçu: $l\"; done",
+        ])
+        .env("KOUDMEN_DATA_DIR", &data)
+        .env("PATH", &path)
+        .stderr(log_file(&data))
+        .spawn()
+        .expect("koudmend");
+    let d = Daemon { child, addr, data };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while TcpStream::connect(&d.addr).is_err() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mut cmd = d.connect();
+    let mut events = subscribe(&d);
+    let project = add_project(&mut cmd, &repo);
+    let s = create(&mut cmd, &project, "Export CSV");
+    assert_eq!(s.base_branch, "main");
+
+    // Rien à proposer, puis travail non commité : refus explicites.
+    let refused =
+        |cmd: &mut BufReader<TcpStream>| match call(cmd, &Request::OpenPr { id: s.id.clone() }) {
+            Response::Error { message } => message,
+            other => panic!("PR acceptée : {other:?}"),
+        };
+    assert!(refused(&mut cmd).contains("Aucun commit"));
+    std::fs::write(s.worktree.join("export.rs"), "fn export() {}\n").expect("écriture");
+    assert!(refused(&mut cmd).contains("pas commitées"));
+
+    // Le diff montre le nouveau fichier.
+    let Response::Diff { files } = call(&mut cmd, &Request::GetDiff { id: s.id.clone() }) else {
+        panic!("diff");
+    };
+    assert_eq!(files[0].path, "export.rs");
+
+    git(&s.worktree, &["add", "."]);
+    git(&s.worktree, &["commit", "-qm", "Export"]);
+    let Response::SessionCreated { session } =
+        call(&mut cmd, &Request::OpenPr { id: s.id.clone() })
+    else {
+        panic!("PR refusée");
+    };
+    assert_eq!(session.pr.as_ref().map(|p| p.number), Some(41));
+    wait_state(&mut events, &s.id, SessionState::PrOpen);
+
+    // CI rouge : la session passe « À corriger » et la consigne arrive dans le terminal.
+    let mut term = d.connect();
+    call(&mut term, &Request::AttachTerminal { id: s.id.clone() });
+    set_pr(&root, "COMPLETED", "FAILURE");
+    // Relevé immédiat : la fin de tour (hook Stop) le déclenche.
+    let hook = Request::Hook {
+        session_id: s.id.clone(),
+        event: "Stop".into(),
+        message: None,
+    };
+    assert_eq!(call(&mut cmd, &hook), Response::Ok);
+    let fix = wait_state(&mut events, &s.id, SessionState::NeedsFix);
+    assert!(fix.attention.as_deref().unwrap_or("").contains("tests"));
+    read_until(&mut term, "gh run view --log-failed", &mut Vec::new());
+
+    // Message libre au worker.
+    assert_eq!(
+        call(
+            &mut cmd,
+            &Request::SendMessage {
+                id: s.id.clone(),
+                text: "Merci".into()
+            }
+        ),
+        Response::Ok
+    );
+    read_until(&mut term, "Merci", &mut Vec::new());
+
+    // CI verte → prête à merger → merge → nettoyée.
+    set_pr(&root, "COMPLETED", "SUCCESS");
+    call(&mut cmd, &hook);
+    wait_state(&mut events, &s.id, SessionState::ReadyToMerge);
+    assert_eq!(
+        call(&mut cmd, &Request::MergePr { id: s.id.clone() }),
+        Response::Ok
+    );
+    wait_state(&mut events, &s.id, SessionState::Done);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while s.worktree.exists() {
+        assert!(Instant::now() < deadline, "worktree pas nettoyé");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let Response::Journal { entries } = call(&mut cmd, &Request::GetJournal { id: s.id.clone() })
+    else {
+        panic!("journal");
+    };
+    let text: Vec<_> = entries.iter().map(|e| e.text.as_str()).collect();
+    assert!(
+        text.iter().any(|t| t.contains("PR #41 ouverte")),
+        "{text:?}"
+    );
+    assert!(text.iter().any(|t| t.contains("Merci")), "{text:?}");
 }

@@ -11,7 +11,10 @@ use gpui::{
     App, Context, FocusHandle, Focusable, FontWeight, KeyDownEvent, Pixels, ScrollEvent,
     SharedString, SystemNotification, Window, div, font, prelude::*, px, rgb,
 };
-use koudmen_proto::{Event, Project, Request, Response, SessionState, SessionSummary};
+use koudmen_proto::{
+    Checks, DiffFile, Event, JournalEntry, LineKind, Project, Request, Response, SessionState,
+    SessionSummary,
+};
 
 use crate::board::{self, Column};
 use crate::client::{self, Client, ConnState, TerminalWriter};
@@ -29,6 +32,10 @@ const PTY_STRIP_H: f32 = 30.;
 const STATUS_H: f32 = 26.;
 const TERM_PAD_X: f32 = 16.;
 const TERM_PAD_Y: f32 = 12.;
+const MSG_BAR_H: f32 = 52.;
+/// Panneau Diff / Journal, affiché si la fenêtre est assez large.
+const ASIDE_W: f32 = 440.;
+const ASIDE_MIN_VIEWPORT: f32 = 1150.;
 
 /// Commande à afficher quand le daemon ne répond pas.
 fn daemon_hint() -> &'static str {
@@ -58,6 +65,12 @@ struct AttachedTerminal {
     model: TerminalModel,
     writer: TerminalWriter,
     ended: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Diff,
+    Journal,
 }
 
 struct PaletteState {
@@ -90,6 +103,13 @@ pub struct Koudmen {
     palette_focus: FocusHandle,
     cell_width: Option<Pixels>,
     term_size: (u16, u16),
+    diff: Option<Result<Vec<DiffFile>, String>>,
+    diff_file: usize,
+    journal: Vec<JournalEntry>,
+    side: Side,
+    show_aside: bool,
+    /// Ligne commentée : fichier, numéro, texte.
+    comment_target: Option<(String, u32, String)>,
 }
 
 impl Koudmen {
@@ -114,6 +134,12 @@ impl Koudmen {
             palette_focus: cx.focus_handle(),
             cell_width: None,
             term_size: (100, 30),
+            diff: None,
+            diff_file: 0,
+            journal: Vec::new(),
+            side: Side::Diff,
+            show_aside: true,
+            comment_target: None,
         };
         this.start_events(cx);
         // Clic sur une notification « attend ton action » : on ouvre la session.
@@ -203,7 +229,7 @@ impl Koudmen {
                 }
             }
             Msg::Event(Event::Projects { projects }) => self.projects = projects,
-            Msg::Event(Event::Session { session }) => self.on_session(session, cx),
+            Msg::Event(Event::Session { session }) => self.on_session(*session, cx),
             Msg::Event(Event::SessionRemoved { id }) => {
                 self.sessions.retain(|s| s.id != id);
                 if self.selected.as_deref() == Some(id.as_str()) {
@@ -242,6 +268,9 @@ impl Koudmen {
                 actions: Vec::new(),
             });
         }
+        if watching && was != Some(session.state) {
+            self.fetch_side(session.id.clone(), cx);
+        }
         // Reprise de la session affichée : on rattache le terminal.
         let relaunched = was.is_some_and(|w| w.is_terminal()) && !session.state.is_terminal();
         if watching && relaunched {
@@ -279,7 +308,45 @@ impl Koudmen {
 
     // ---- Navigation ----
 
+    /// Recharge le diff et le journal de la session affichée.
+    fn fetch_side(&mut self, id: String, cx: &mut Context<Self>) {
+        let req = Request::GetDiff { id: id.clone() };
+        let sid = id.clone();
+        self.send(req, cx, move |this, result, _| {
+            if this.selected.as_deref() == Some(sid.as_str()) {
+                this.diff = Some(match result {
+                    Ok(Response::Diff { files }) => Ok(files),
+                    Ok(other) => Err(format!("réponse inattendue : {other:?}")),
+                    Err(e) => Err(e),
+                });
+                let n = this
+                    .diff
+                    .as_ref()
+                    .and_then(|d| d.as_ref().ok())
+                    .map_or(0, Vec::len);
+                this.diff_file = this.diff_file.min(n.saturating_sub(1));
+            }
+        });
+        self.send(
+            Request::GetJournal { id: id.clone() },
+            cx,
+            move |this, result, _| {
+                if this.selected.as_deref() == Some(id.as_str())
+                    && let Ok(Response::Journal { entries }) = result
+                {
+                    this.journal = entries;
+                }
+            },
+        );
+    }
+
     fn open_session(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.selected.as_deref() != Some(id.as_str()) {
+            self.diff = None;
+            self.diff_file = 0;
+            self.journal.clear();
+        }
+        self.fetch_side(id.clone(), cx);
         self.view = View::Session;
         self.notice = None;
         if self.selected.as_deref() != Some(id.as_str()) || self.terminal.is_none() {
@@ -401,6 +468,18 @@ impl Koudmen {
                 });
             }
             Action::Remove(id) => self.send_simple(Request::RemoveSession { id }, cx),
+            Action::OpenPr(id) => {
+                self.notice = Some("Ouverture de la PR…".into());
+                self.send(Request::OpenPr { id }, cx, |this, result, _| {
+                    this.notice = result.err();
+                });
+            }
+            Action::MergePr(id) => {
+                self.notice = Some("Merge en cours…".into());
+                self.send(Request::MergePr { id }, cx, |this, result, _| {
+                    this.notice = result.err();
+                });
+            }
         }
         cx.notify();
     }
@@ -455,6 +534,43 @@ impl Koudmen {
         cx.notify();
     }
 
+    fn open_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.comment_target = None;
+        self.form = Some(Form::new(
+            FormKind::Message,
+            vec![Field::new(
+                "Message",
+                "tapé dans le terminal du worker, puis Entrée",
+                true,
+            )],
+            0,
+            0,
+        ));
+        window.focus(&self.form_focus, cx);
+        cx.notify();
+    }
+
+    fn open_comment(
+        &mut self,
+        target: (String, u32, String),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.comment_target = Some(target);
+        self.form = Some(Form::new(
+            FormKind::Comment,
+            vec![Field::new(
+                "Commentaire",
+                "ex. vérifier l'accès au centre avant l'export",
+                true,
+            )],
+            0,
+            0,
+        ));
+        window.focus(&self.form_focus, cx);
+        cx.notify();
+    }
+
     fn close_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.form = None;
         window.focus(&self.focus, cx);
@@ -481,6 +597,21 @@ impl Koudmen {
                 };
                 Request::AddProject { path }
             }
+            FormKind::Message | FormKind::Comment => {
+                let Some(id) = self.selected.clone() else {
+                    form.busy = false;
+                    return;
+                };
+                let text = match (&form.kind, &self.comment_target) {
+                    (FormKind::Comment, Some((path, line, code))) => format!(
+                        "Commentaire de revue sur `{path}`, ligne {line} :\n> {}\n{}",
+                        code.trim(),
+                        form.value(0)
+                    ),
+                    _ => form.value(0).to_owned(),
+                };
+                Request::SendMessage { id, text }
+            }
             FormKind::NewSession => {
                 let (cols, rows) = self.term_size;
                 let optional = |s: &str| Some(s.to_owned()).filter(|s| !s.is_empty());
@@ -505,6 +636,12 @@ impl Koudmen {
             Ok(Response::SessionCreated { session }) => {
                 this.form = None;
                 this.open_session(session.id, cx);
+            }
+            Ok(Response::Ok) => {
+                this.form = None;
+                if let Some(id) = this.selected.clone() {
+                    this.fetch_side(id, cx);
+                }
             }
             Ok(other) => {
                 if let Some(f) = this.form.as_mut() {
@@ -709,9 +846,17 @@ impl Koudmen {
             0.
         };
         let viewport = window.viewport_size();
-        let width = viewport.width - px(SIDEBAR_W + 1. + 2. * TERM_PAD_X);
+        self.show_aside = viewport.width >= px(ASIDE_MIN_VIEWPORT);
+        let aside = if self.show_aside { ASIDE_W + 1. } else { 0. };
+        let width = viewport.width - px(SIDEBAR_W + 1. + aside + 2. * TERM_PAD_X);
         let height = viewport.height
-            - px(TOPBAR_H + SESSION_HEAD_H + attention + PTY_STRIP_H + STATUS_H + 2. * TERM_PAD_Y);
+            - px(TOPBAR_H
+                + SESSION_HEAD_H
+                + attention
+                + PTY_STRIP_H
+                + MSG_BAR_H
+                + STATUS_H
+                + 2. * TERM_PAD_Y);
         let cols = (width / cell_w).floor().max(2.) as u16;
         let rows = (height / px(LINE_H)).floor().max(1.) as u16;
         self.term_size = (cols, rows);
@@ -970,6 +1115,9 @@ impl Koudmen {
         if self.project_filter.is_none() {
             pills = pills.child(pill(self.project_name(&s.project_id)));
         }
+        if let Some(pr) = &s.pr {
+            pills = pills.child(pr_pill(pr));
+        }
         let action =
             |label: &'static str, primary: bool, action: Action, cx: &mut Context<Self>| {
                 button(
@@ -984,7 +1132,14 @@ impl Koudmen {
                 }))
             };
         let mut actions = div().flex().gap_2();
-        if waiting {
+        if s.state == SessionState::ReadyToMerge {
+            actions = actions.child(action(
+                "Merger et nettoyer",
+                true,
+                Action::MergePr(s.id.clone()),
+                cx,
+            ));
+        } else if waiting {
             actions = actions
                 .child(action("Ouvrir", true, Action::Open(s.id.clone()), cx))
                 .child(action("Arrêter", false, Action::Stop(s.id.clone()), cx));
@@ -1021,7 +1176,10 @@ impl Koudmen {
                     .font_family(MONO)
                     .text_size(px(11.5))
                     .text_color(rgb(MUTED))
-                    .child(s.branch.clone()),
+                    .child(match &s.pr {
+                        Some(pr) => format!("{} · PR #{}", s.branch, pr.number),
+                        None => s.branch.clone(),
+                    }),
             )
             .child(pills)
             .when(waiting, |d| {
@@ -1057,7 +1215,10 @@ impl Koudmen {
                         .children(when),
                 )
             })
-            .when(waiting || s.state.is_terminal(), |d| d.child(actions))
+            .when(
+                waiting || s.state.is_terminal() || s.state == SessionState::ReadyToMerge,
+                |d| d.child(actions),
+            )
     }
 
     fn render_board(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1170,8 +1331,33 @@ impl Koudmen {
         {
             pills = pills.child(pill(e));
         }
+        if let Some(pr) = &s.pr {
+            pills = pills.child(pr_pill(pr));
+        }
         let id = s.id.clone();
         let mut actions = div().ml_auto().flex().gap_2();
+        if let Some(pr) = &s.pr {
+            let url = pr.url.clone();
+            actions = actions.child(
+                button("open-pr-url", format!("PR #{} ↗", pr.number), false)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
+            );
+        } else if !s.state.is_terminal() {
+            let id = id.clone();
+            actions = actions.child(
+                button("open-pr", "Ouvrir la PR", true).on_click(cx.listener(
+                    move |this, _, window, cx| this.run(Action::OpenPr(id.clone()), window, cx),
+                )),
+            );
+        }
+        if s.state == SessionState::ReadyToMerge {
+            let id = id.clone();
+            actions = actions.child(button("merge", "Merger et nettoyer", true).on_click(
+                cx.listener(move |this, _, window, cx| {
+                    this.run(Action::MergePr(id.clone()), window, cx)
+                }),
+            ));
+        }
         if !s.state.is_terminal() {
             let id = id.clone();
             actions = actions.child(
@@ -1296,6 +1482,44 @@ impl Koudmen {
             ),
             (None, None) => body.child(div().text_color(rgb(MUTED)).child("Connexion au terminal…")),
         };
+        let live = self.terminal.as_ref().is_some_and(|t| !t.ended);
+        let message_bar = div()
+            .h(px(MSG_BAR_H))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .border_t_1()
+            .border_color(rgb(TERM_RULE))
+            .child(
+                div()
+                    .id("message-box")
+                    .flex_1()
+                    .h(px(36.))
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(rgb(CONTROL_BORDER))
+                    .bg(rgb(PANEL))
+                    .text_color(rgb(MUTED))
+                    .when(live, |d| {
+                        d.cursor_pointer().on_click(
+                            cx.listener(|this, _, window, cx| this.open_message(window, cx)),
+                        )
+                    })
+                    .child(if live {
+                        "Envoyer un message au worker…"
+                    } else {
+                        "L'agent ne tourne pas."
+                    }),
+            )
+            .child(
+                button("send-message", "Envoyer", false)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_message(window, cx))),
+            );
         div()
             .flex_1()
             .flex()
@@ -1304,6 +1528,276 @@ impl Koudmen {
             .bg(rgb(TERM_BG))
             .children(strip)
             .child(body)
+            .child(message_bar)
+    }
+
+    fn render_aside(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let files = self.diff.as_ref().and_then(|d| d.as_ref().ok());
+        let n = files.map_or(0, Vec::len);
+        let tab = |id: &'static str, label: String, side: Side, cx: &mut Context<Self>| {
+            let selected = self.side == side;
+            div()
+                .id(id)
+                .h(px(36.))
+                .px_3()
+                .flex()
+                .items_center()
+                .border_b_2()
+                .border_color(rgb(if selected { ACCENT } else { CHROME }))
+                .text_size(px(12.5))
+                .text_color(rgb(if selected { TEXT } else { MUTED }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.side = side;
+                    cx.notify();
+                }))
+                .child(label)
+        };
+        let refresh = {
+            let id = self.selected.clone();
+            div()
+                .id("side-refresh")
+                .ml_auto()
+                .px_2()
+                .text_color(rgb(MUTED))
+                .cursor_pointer()
+                .hover(|d| d.text_color(rgb(TEXT)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(id) = id.clone() {
+                        this.fetch_side(id, cx);
+                    }
+                }))
+                .child("↻")
+        };
+        let tabs = div()
+            .flex()
+            .items_center()
+            .px_3()
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .child(tab(
+                "tab-diff",
+                format!("Diff · {n} fichier{}", if n > 1 { "s" } else { "" }),
+                Side::Diff,
+                cx,
+            ))
+            .child(tab("tab-journal", "Journal".into(), Side::Journal, cx))
+            .child(refresh);
+        let body = match self.side {
+            Side::Diff => self.render_diff(cx).into_any_element(),
+            Side::Journal => self.render_journal().into_any_element(),
+        };
+        div()
+            .w(px(ASIDE_W))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(rgb(CHROME))
+            .border_l_1()
+            .border_color(rgb(BORDER))
+            .child(tabs)
+            .child(body)
+    }
+
+    fn render_diff(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let files = match &self.diff {
+            None => {
+                return div()
+                    .p_4()
+                    .text_color(rgb(MUTED))
+                    .child("Chargement du diff…");
+            }
+            Some(Err(e)) => return div().p_4().text_color(rgb(RED)).child(e.clone()),
+            Some(Ok(files)) if files.is_empty() => {
+                return div()
+                    .p_4()
+                    .text_color(rgb(MUTED))
+                    .child("Aucun changement par rapport à la branche de base.");
+            }
+            Some(Ok(files)) => files,
+        };
+        let mut list = div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .p_2()
+            .max_h(px(180.))
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .font_family(MONO)
+            .text_size(px(12.));
+        for (i, f) in files.iter().enumerate() {
+            let selected = i == self.diff_file;
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("diff-file-{i}")))
+                    .flex()
+                    .justify_between()
+                    .gap_2()
+                    .px_2()
+                    .py(px(4.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .when(selected, |d| d.bg(rgb(SELECTED)))
+                    .hover(|d| d.bg(rgb(CONTROL)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.diff_file = i;
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(f.path.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1()
+                            .flex_none()
+                            .when(f.added > 0, |d| {
+                                d.child(div().text_color(rgb(GREEN)).child(format!("+{}", f.added)))
+                            })
+                            .when(f.removed > 0, |d| {
+                                d.child(div().text_color(rgb(RED)).child(format!("−{}", f.removed)))
+                            }),
+                    ),
+            );
+        }
+        let mut lines = div()
+            .id("diff-lines")
+            .flex_1()
+            .flex()
+            .flex_col()
+            .py_2()
+            .overflow_y_scroll()
+            .font_family(MONO)
+            .text_size(px(12.))
+            .line_height(px(20.));
+        if let Some(file) = files.get(self.diff_file) {
+            if file.binary {
+                lines = lines.child(
+                    div()
+                        .px_4()
+                        .text_color(rgb(MUTED))
+                        .child("Fichier binaire."),
+                );
+            } else if file.hunks.is_empty() {
+                lines = lines.child(
+                    div()
+                        .px_4()
+                        .text_color(rgb(MUTED))
+                        .child("Fichier trop long pour être affiché."),
+                );
+            }
+            for (h, hunk) in file.hunks.iter().enumerate() {
+                lines = lines.child(
+                    div()
+                        .px_4()
+                        .text_color(rgb(MUTED))
+                        .child(hunk.header.clone()),
+                );
+                for (l, line) in hunk.lines.iter().enumerate() {
+                    let (bg, fg, sign) = match line.kind {
+                        LineKind::Added => (Some(0x13241A), 0xB7E4C0, '+'),
+                        LineKind::Removed => (Some(0x2A1517), 0xF2B8B8, '−'),
+                        LineKind::Context => (None, TERM_TEXT, ' '),
+                    };
+                    let number = line.new.or(line.old).unwrap_or(0);
+                    let target = (file.path.clone(), number, line.text.clone());
+                    lines = lines.child(
+                        div()
+                            .id(SharedString::from(format!("line-{h}-{l}")))
+                            .flex()
+                            .px_2()
+                            .whitespace_nowrap()
+                            .text_color(rgb(fg))
+                            .when_some(bg, |d, bg| d.bg(rgb(bg)))
+                            .cursor_pointer()
+                            .hover(|d| d.bg(rgb(SELECTED)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_comment(target.clone(), window, cx)
+                            }))
+                            .child(div().w(px(34.)).flex_none().text_color(rgb(MUTED)).child(
+                                if number > 0 {
+                                    number.to_string()
+                                } else {
+                                    String::new()
+                                },
+                            ))
+                            .child(format!("{sign} {}", line.text)),
+                    );
+                }
+            }
+            lines = lines.child(
+                div()
+                    .mx_4()
+                    .mt_3()
+                    .text_size(px(11.5))
+                    .text_color(rgb(MUTED))
+                    .font_family(MONO)
+                    .child("Clique une ligne pour la commenter : le commentaire part au worker."),
+            );
+        }
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(list)
+            .child(lines)
+    }
+
+    fn render_journal(&self) -> impl IntoElement {
+        let mut list = div()
+            .id("journal")
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_3()
+            .overflow_y_scroll()
+            .text_size(px(12.));
+        if self.journal.is_empty() {
+            list = list.child(div().text_color(rgb(MUTED)).child("Rien pour l'instant."));
+        }
+        for e in self.journal.iter().rev() {
+            let color = match e.kind.as_str() {
+                "pr" => GREEN,
+                "message" => ACCENT_SOFT,
+                "hook" => BLUE,
+                _ => MUTED,
+            };
+            list =
+                list.child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .w(px(64.))
+                                .flex_none()
+                                .font_family(MONO)
+                                .text_size(px(11.))
+                                .text_color(rgb(MUTED))
+                                .child(elapsed(e.at).map_or_else(
+                                    || "à l'instant".into(),
+                                    |t| format!("il y a {t}"),
+                                )),
+                        )
+                        .child(
+                            div()
+                                .w(px(56.))
+                                .flex_none()
+                                .text_color(rgb(color))
+                                .child(e.kind.clone()),
+                        )
+                        .child(div().text_color(rgb(TEXT)).child(e.text.clone())),
+                );
+        }
+        list
     }
 
     fn render_unreachable(&self, error: &str) -> impl IntoElement {
@@ -1402,6 +1896,8 @@ impl Koudmen {
         let title = match form.kind {
             FormKind::NewSession => "Nouvelle session",
             FormKind::AddProject => "Ajouter un projet",
+            FormKind::Message => "Message au worker",
+            FormKind::Comment => "Commentaire de revue",
         };
         let mut fields = div().flex().flex_col().gap_3();
         if form.kind == FormKind::NewSession
@@ -1446,6 +1942,34 @@ impl Koudmen {
                                 p.path.display()
                             )))
                             .child(cycle("project-next", "▶", 1, cx)),
+                    ),
+            );
+        }
+        if form.kind == FormKind::Comment
+            && let Some((path, line, code)) = &self.comment_target
+        {
+            fields = fields.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(MUTED))
+                            .child(format!("{path}, ligne {line}")),
+                    )
+                    .child(
+                        div()
+                            .px_3()
+                            .py_2()
+                            .rounded(px(6.))
+                            .bg(rgb(TERM_BG))
+                            .font_family(MONO)
+                            .text_size(px(12.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(code.clone()),
                     ),
             );
         }
@@ -1498,6 +2022,7 @@ impl Koudmen {
             match form.kind {
                 FormKind::NewSession => "Création du worktree et lancement de l'agent…",
                 FormKind::AddProject => "Vérification du dépôt…",
+                FormKind::Message | FormKind::Comment => "Envoi…",
             }
         } else {
             "Entrée : valider · Tab : champ suivant · Échap : annuler"
@@ -1653,7 +2178,15 @@ impl Render for Koudmen {
                 if Self::shows_attention(&s) {
                     main = main.child(Self::render_attention(&s).into_any_element());
                 }
-                main.child(self.render_terminal(cx).into_any_element())
+                let mut row = div()
+                    .flex_1()
+                    .flex()
+                    .overflow_hidden()
+                    .child(self.render_terminal(cx));
+                if self.show_aside {
+                    row = row.child(self.render_aside(cx));
+                }
+                main.child(row.into_any_element())
             }
             _ => main.child(self.render_board(cx).into_any_element()),
         };
@@ -1684,4 +2217,20 @@ impl Render for Koudmen {
                 d.child(self.render_palette(p, cx))
             })
     }
+}
+
+/// Pastille de PR : CI et revue en un coup d'œil.
+fn pr_pill(pr: &koudmen_proto::PullRequest) -> gpui::Div {
+    let (label, color, border) = if pr.conflicts {
+        ("Conflit".to_owned(), RED, 0x5C2B2E)
+    } else {
+        match pr.checks {
+            Checks::Failing => ("CI en échec".to_owned(), RED, 0x5C2B2E),
+            Checks::Pending => ("CI en cours".to_owned(), BLUE, 0x2A4366),
+            Checks::Passing if pr.approved => ("CI verte · approuvée".to_owned(), GREEN, 0x24502E),
+            Checks::Passing => ("CI verte".to_owned(), GREEN, 0x24502E),
+            Checks::None => (format!("PR #{}", pr.number), PILL_TEXT, CONTROL_BORDER),
+        }
+    };
+    pill(label).text_color(rgb(color)).border_color(rgb(border))
 }

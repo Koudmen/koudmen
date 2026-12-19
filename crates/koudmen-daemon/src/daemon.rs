@@ -17,7 +17,8 @@ use koudmen_store::{SessionRecord, Store};
 use tokio::sync::broadcast;
 
 use crate::pty::{self, Pty, lock, now};
-use crate::worktree;
+use koudmen_git::{diff, worktree};
+use koudmen_proto::{DiffFile, JournalEntry, PullRequest};
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -37,6 +38,8 @@ struct Entry {
     /// Distingue les lancements successifs : la fin d'un ancien agent est ignorée.
     generation: u64,
     reports_state: bool,
+    /// Dernier relevé de PR pris en compte : ce qui a déjà été signalé au worker.
+    evaluated: Option<PullRequest>,
 }
 
 pub struct Daemon {
@@ -93,6 +96,7 @@ impl Daemon {
                     pty: None,
                     generation: 0,
                     reports_state,
+                    evaluated: None,
                 },
             );
         }
@@ -268,8 +272,9 @@ impl Daemon {
         let base = base_branch
             .filter(|b| !b.trim().is_empty())
             .unwrap_or_else(|| project.base_branch.clone());
+        let b = base.clone();
         let wt = tokio::task::spawn_blocking(move || {
-            worktree::create(&repo, &base, &t, |slug| ids.iter().any(|id| id == slug))
+            worktree::create(&repo, &b, &t, |slug| ids.iter().any(|id| id == slug))
         })
         .await
         .map_err(err)?
@@ -288,6 +293,8 @@ impl Daemon {
                 started_at: at,
                 updated_at: at,
                 attention: None,
+                base_branch: base.clone(),
+                pr: None,
             },
             prompt: prompt.filter(|p| !p.trim().is_empty()),
             agent_session_id: adapter
@@ -312,6 +319,7 @@ impl Daemon {
                 pty: None,
                 generation: 0,
                 reports_state: adapter.reports_state(),
+                evaluated: None,
             },
         );
         if let Err(e) = self.launch(&id, adapter.as_ref(), &program, false, cols, rows) {
@@ -322,7 +330,7 @@ impl Daemon {
             return Err(discard(e));
         }
         self.publish(Event::Session {
-            session: record.summary.clone(),
+            session: Box::new(record.summary.clone()),
         });
         tracing::info!(%id, path = %wt.path.display(), "session créée");
         Ok(record.summary)
@@ -521,7 +529,12 @@ impl Daemon {
     }
 
     /// Événement de hook envoyé par l'agent (`koudmend hook`).
-    pub async fn hook(&self, id: &str, event: &str, message: Option<&str>) -> Result<()> {
+    pub async fn hook(
+        self: &Arc<Self>,
+        id: &str,
+        event: &str,
+        message: Option<&str>,
+    ) -> Result<()> {
         let alive = lock(&self.sessions)
             .get(id)
             .is_some_and(|e| e.pty.is_some() && !e.record.summary.state.is_terminal());
@@ -531,6 +544,21 @@ impl Daemon {
         let content = serde_json::json!({ "event": event, "message": message });
         if let Err(e) = self.store.add_event(id, "hook", &content, now()).await {
             tracing::warn!("journal : {e}");
+        }
+        let has_pr = lock(&self.sessions)
+            .get(id)
+            .is_some_and(|e| e.record.summary.pr.is_some());
+        if event == "Stop" && has_pr {
+            // Fin de tour avec une PR : le relevé de la PR dira où en est la session.
+            self.set_state(id, SessionState::PrOpen, Some("Relevé de la PR…".into()))
+                .await;
+            let (d, id) = (self.clone(), id.to_owned());
+            tokio::spawn(async move {
+                if let Err(e) = d.refresh_pr(&id).await {
+                    tracing::warn!(%id, "relevé de la PR : {e}");
+                }
+            });
+            return Ok(());
         }
         if let Some((state, why)) = hook_transition(event, message) {
             self.set_state(id, state, why).await;
@@ -561,6 +589,306 @@ impl Daemon {
         });
     }
 
+    // ---- Diff, messages, PR ----
+
+    fn record(&self, id: &str) -> Result<SessionRecord> {
+        lock(&self.sessions)
+            .get(id)
+            .map(|e| e.record.clone())
+            .ok_or_else(|| format!("session inconnue : {id}"))
+    }
+
+    /// Branche de base de la session (celle du projet pour les sessions d'avant la 0.3).
+    fn base_of(&self, s: &SessionSummary) -> String {
+        if !s.base_branch.is_empty() {
+            return s.base_branch.clone();
+        }
+        self.projects()
+            .into_iter()
+            .find(|p| p.id == s.project_id)
+            .map_or_else(|| "main".into(), |p| p.base_branch)
+    }
+
+    async fn journal_add(&self, id: &str, kind: &str, content: serde_json::Value) {
+        if let Err(e) = self.store.add_event(id, kind, &content, now()).await {
+            tracing::warn!(%id, "journal : {e}");
+        }
+    }
+
+    pub async fn diff(&self, id: &str) -> Result<Vec<DiffFile>> {
+        let s = self.record(id)?.summary;
+        let base = self.base_of(&s);
+        tokio::task::spawn_blocking(move || diff::worktree_diff(&s.worktree, &base))
+            .await
+            .map_err(err)?
+            .map_err(err)
+    }
+
+    /// Tape `text` dans le terminal de l'agent (collage encadré), puis Entrée.
+    pub async fn send_message(&self, id: &str, text: &str) -> Result<()> {
+        let pty = self
+            .pty(id)
+            .ok_or("L'agent ne tourne pas : reprends la session pour lui écrire.")?;
+        let text = text.replace('\x1b', "");
+        pty.write(format!("\x1b[200~{text}\x1b[201~").as_bytes())
+            .map_err(err)?;
+        // Laisse l'agent recevoir le collage avant la validation.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        pty.write(b"\r").map_err(err)?;
+        self.journal_add(id, "message", serde_json::json!({ "text": text }))
+            .await;
+        Ok(())
+    }
+
+    pub async fn journal(&self, id: &str) -> Result<Vec<JournalEntry>> {
+        let events = self.store.events(id, 300).await.map_err(err)?;
+        Ok(events
+            .into_iter()
+            .map(|(kind, c, at)| {
+                let s = |k: &str| c.get(k).and_then(|v| v.as_str()).unwrap_or("").to_owned();
+                let text = match kind.as_str() {
+                    "hook" if !s("message").is_empty() => {
+                        format!("{} : {}", s("event"), s("message"))
+                    }
+                    "hook" => s("event"),
+                    "état" if !s("attention").is_empty() => {
+                        format!("{} — {}", s("state"), s("attention"))
+                    }
+                    "état" => s("state"),
+                    _ => s("text"),
+                };
+                JournalEntry { kind, text, at }
+            })
+            .collect())
+    }
+
+    /// Pousse la branche et ouvre la PR.
+    pub async fn open_pr(self: &Arc<Self>, id: &str) -> Result<SessionSummary> {
+        let record = self.record(id)?;
+        let s = record.summary.clone();
+        if s.pr.is_some() {
+            return Err("La session a déjà une PR.".into());
+        }
+        if s.state.is_terminal() {
+            return Err(
+                "Reprends la session avant d'ouvrir sa PR : l'agent devra pouvoir corriger.".into(),
+            );
+        }
+        let base = self.base_of(&s);
+        let body = format!(
+            "{}\n\n---\nOuverte par Koudmen (session `{}`, agent {}).",
+            record.prompt.as_deref().unwrap_or(&s.title),
+            s.id,
+            s.agent
+        );
+        let (wt, branch, title, b) = (
+            s.worktree.clone(),
+            s.branch.clone(),
+            s.title.clone(),
+            base.clone(),
+        );
+        let (number, url) = tokio::task::spawn_blocking(move || -> std::io::Result<(u64, String)> {
+            if !koudmen_git::git(&wt, &["status", "--porcelain"])?.is_empty() {
+                return Err(std::io::Error::other(
+                    "Des modifications ne sont pas commitées : demande à l'agent de commiter avant d'ouvrir la PR.",
+                ));
+            }
+            if koudmen_git::git(&wt, &["rev-list", "--count", &format!("{b}..HEAD")])? == "0" {
+                return Err(std::io::Error::other(format!("Aucun commit par rapport à {b} : rien à proposer.")));
+            }
+            koudmen_git::git(&wt, &["push", "-u", "origin", &branch])?;
+            koudmen_scm::open(&wt, &pty::agent_path(), &b, &branch, &title, &body)
+        })
+        .await
+        .map_err(err)?
+        .map_err(err)?;
+        let pr = PullRequest {
+            number,
+            url: url.clone(),
+            ..Default::default()
+        };
+        self.store.update_pr(id, Some(&pr)).await.map_err(err)?;
+        if let Some(e) = lock(&self.sessions).get_mut(id) {
+            e.record.summary.pr = Some(pr);
+            e.evaluated = None;
+        }
+        self.journal_add(
+            id,
+            "pr",
+            serde_json::json!({ "text": format!("PR #{number} ouverte : {url}") }),
+        )
+        .await;
+        self.set_state(
+            id,
+            SessionState::PrOpen,
+            Some(format!("PR #{number} · CI en cours")),
+        )
+        .await;
+        let (d, sid) = (self.clone(), id.to_owned());
+        tokio::spawn(async move {
+            if let Err(e) = d.refresh_pr(&sid).await {
+                tracing::warn!(id = %sid, "relevé de la PR : {e}");
+            }
+        });
+        self.record(id).map(|r| r.summary)
+    }
+
+    /// Merge la PR ; le relevé suivant voit « mergée » et nettoie.
+    pub async fn merge_pr(&self, id: &str) -> Result<()> {
+        let s = self.record(id)?.summary;
+        let pr = s.pr.ok_or("La session n'a pas de PR.")?;
+        let wt = s.worktree.clone();
+        tokio::task::spawn_blocking(move || koudmen_scm::merge(&wt, &pty::agent_path(), pr.number))
+            .await
+            .map_err(err)?
+            .map_err(err)?;
+        self.journal_add(
+            id,
+            "pr",
+            serde_json::json!({ "text": format!("PR #{} mergée par Koudmen", pr.number) }),
+        )
+        .await;
+        self.refresh_pr(id).await
+    }
+
+    /// Relève la PR et applique la décision de `koudmen-scm`.
+    pub async fn refresh_pr(&self, id: &str) -> Result<()> {
+        let s = self.record(id)?.summary;
+        let Some(number) = s.pr.as_ref().map(|p| p.number) else {
+            return Ok(());
+        };
+        if s.state.is_terminal() {
+            return Ok(());
+        }
+        let wt = s.worktree.clone();
+        let pr =
+            tokio::task::spawn_blocking(move || koudmen_scm::view(&wt, &pty::agent_path(), number))
+                .await
+                .map_err(err)?
+                .map_err(err)?;
+        if let Err(e) = self.store.update_pr(id, Some(&pr)).await {
+            tracing::warn!(%id, "enregistrement de la PR : {e}");
+        }
+        let base = self.base_of(&s);
+        let (state, last) = {
+            let mut sessions = lock(&self.sessions);
+            let Some(e) = sessions.get_mut(id) else {
+                return Ok(());
+            };
+            e.record.summary.pr = Some(pr.clone());
+            (e.record.summary.state, e.evaluated.clone())
+        };
+        let decision = koudmen_scm::decide(&pr, last.as_ref(), &base);
+        // L'agent travaille ou attend une réponse : on n'interrompt pas, on réévaluera.
+        let idle = matches!(
+            state,
+            SessionState::PrOpen | SessionState::ReadyToMerge | SessionState::NeedsFix
+        );
+        let final_state = matches!(decision.state, SessionState::Done | SessionState::Stopped);
+        if !idle && !final_state {
+            self.publish_session(id);
+            return Ok(());
+        }
+        if let Some(e) = lock(&self.sessions).get_mut(id) {
+            e.evaluated = Some(pr.clone());
+        }
+        // Le worker repart : la session redevient « En cours » au prochain hook.
+        if let Some(message) = &decision.message
+            && let Err(e) = self.send_message(id, message).await
+        {
+            tracing::warn!(%id, "message au worker : {e}");
+        }
+        match decision.state {
+            SessionState::Done => self.cleanup_merged(id).await,
+            SessionState::Stopped => {
+                self.set_state(id, SessionState::Stopped, Some(decision.attention))
+                    .await;
+                if let Some(pty) = self.pty(id) {
+                    pty.kill();
+                }
+            }
+            state => self.set_state(id, state, Some(decision.attention)).await,
+        }
+        self.publish_session(id);
+        Ok(())
+    }
+
+    /// PR mergée : arrête l'agent, retire le worktree (s'il est propre) et la branche locale.
+    async fn cleanup_merged(&self, id: &str) {
+        let Ok(record) = self.record(id) else { return };
+        let s = record.summary;
+        // Marquée Done avant l'arrêt : la fin du processus ne la passera pas en erreur.
+        self.set_state(id, SessionState::Done, Some("PR mergée, nettoyage…".into()))
+            .await;
+        if let Some(pty) = self.pty(id) {
+            pty.kill();
+        }
+        let repo = self
+            .projects()
+            .into_iter()
+            .find(|p| p.id == s.project_id)
+            .map(|p| p.path);
+        let Some(repo) = repo else { return };
+        let (path, branch) = (s.worktree.clone(), s.branch.clone());
+        let cleaned = tokio::task::spawn_blocking(move || {
+            worktree::remove(&repo, &path)?;
+            koudmen_git::git(&repo, &["branch", "-D", &branch]).map(drop)
+        })
+        .await;
+        let note = match cleaned {
+            Ok(Ok(())) => "PR mergée, worktree et branche nettoyés".to_owned(),
+            Ok(Err(e)) => format!("PR mergée ; worktree gardé : {e}"),
+            Err(e) => format!("PR mergée ; nettoyage impossible : {e}"),
+        };
+        if let Some(e) = lock(&self.sessions).get_mut(id) {
+            e.record.summary.attention = Some(note.clone());
+        }
+        let at = now();
+        if let Err(e) = self
+            .store
+            .update_state(id, SessionState::Done, Some(&note), at)
+            .await
+        {
+            tracing::warn!(%id, "{e}");
+        }
+        self.journal_add(id, "pr", serde_json::json!({ "text": note }))
+            .await;
+    }
+
+    fn publish_session(&self, id: &str) {
+        if let Some(session) = lock(&self.sessions)
+            .get(id)
+            .map(|e| e.record.summary.clone())
+        {
+            self.publish(Event::Session {
+                session: Box::new(session),
+            });
+        }
+    }
+
+    /// Relève les PR ouvertes chaque minute.
+    pub fn watch_prs(self: &Arc<Self>, every: Duration) {
+        let weak = Arc::downgrade(self);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(every);
+            loop {
+                tick.tick().await;
+                let Some(d) = weak.upgrade() else { return };
+                let ids: Vec<String> = d
+                    .sessions()
+                    .into_iter()
+                    .filter(|s| s.pr.is_some() && !s.state.is_terminal())
+                    .map(|s| s.id)
+                    .collect();
+                for id in ids {
+                    if let Err(e) = d.refresh_pr(&id).await {
+                        tracing::warn!(%id, "relevé de la PR : {e}");
+                    }
+                }
+            }
+        });
+    }
+
     /// Seul chemin de changement d'état : vérifie la transition, enregistre, publie.
     async fn set_state(&self, id: &str, state: SessionState, attention: Option<String>) {
         let at = now();
@@ -586,7 +914,16 @@ impl Daemon {
         {
             tracing::warn!(%id, "enregistrement de l'état : {e}");
         }
-        self.publish(Event::Session { session: summary });
+        let state_name = serde_json::to_value(state).unwrap_or_default();
+        self.journal_add(
+            id,
+            "état",
+            serde_json::json!({ "state": state_name, "attention": summary.attention }),
+        )
+        .await;
+        self.publish(Event::Session {
+            session: Box::new(summary),
+        });
     }
 }
 
