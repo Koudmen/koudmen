@@ -159,3 +159,12 @@
   téléchargement. Couches remises dans l'ordre du manifeste.
 - Pas testé : le vrai `claude` dans un bac à sable (dépend de l'image et de WSL2) — au test de
   Jessie.
+
+## 2026-12-19 (soir) — essais réels sur le Mac
+
+- Vraie session `claude` pilotée par le protocole : question de confiance du dossier non signalée
+  (corrigé, `trust_prompt`), tokens de la dernière réponse manqués (corrigé, second relevé).
+  Fin de tour par hook, arrêt et reprise de la conversation (`--resume`) : OK.
+- Vrai découpage d'objectif (`claude -p --permission-mode plan`) : brouillon avec ses tâches, OK.
+- `.dmg` arm64 de la CI : l'app démarre son `koudmend` embarqué, base et jeton (0600) créés.
+- Pas vérifié à l'œil : l'écran du Mac n'était pas accessible (captures hors écran à la place).
