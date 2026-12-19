@@ -8,6 +8,7 @@
 //! N'écoute que sur une adresse locale, et exige le jeton de `<data_dir>/token` à chaque
 //! connexion (`docs/ARCHITECTURE.md`, « Règles de sécurité »).
 
+mod cli;
 mod daemon;
 mod hook;
 mod pty;
@@ -38,6 +39,8 @@ enum Mode {
         id: String,
         state: std::path::PathBuf,
     },
+    /// `koudmend status`, `session new`… : client du daemon.
+    Cli(Vec<String>),
 }
 
 fn parse_args() -> Result<Option<Mode>, String> {
@@ -49,6 +52,12 @@ fn parse_args() -> Result<Option<Mode>, String> {
     let mut hook_session = None;
     let mut is_hook = false;
     let mut it = std::env::args().skip(1).peekable();
+    if it
+        .peek()
+        .is_some_and(|a| cli::COMMANDS.contains(&a.as_str()))
+    {
+        return Ok(Some(Mode::Cli(it.collect())));
+    }
     if it.peek().map(String::as_str) == Some("box-run") {
         it.next();
         let usage = "usage : koudmend box-run <bundle> <id> <dossier d'état>";
@@ -152,6 +161,7 @@ fn main() -> std::process::ExitCode {
         }
         // Avant tout runtime : `libcontainer` exige un processus mono-thread.
         Mode::BoxRun { bundle, id, state } => return box_run(&bundle, &id, &state),
+        Mode::Cli(args) => return cli::run(args),
         Mode::Serve(config) => config,
     };
     tracing_subscriber::fmt()
