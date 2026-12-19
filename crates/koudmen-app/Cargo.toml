@@ -28,4 +28,18 @@ category = "DeveloperTool"
 description = "Orchestrateur d'agents de code, 100 % Rust"
 publisher = "Koudmen"
 icons = ["../../assets/icon-*.png", "../../assets/icon.ico"]
-before-packaging-command = "cargo build --release -p koudmen-app"
+before-packaging-command = "cargo build --release -p koudmen-app -p koudmen-daemon"
+# Le daemon voyage avec l'interface : lancé automatiquement sous macOS et Linux.
+binaries = [{ path = "koudmen", main = true }, { path = "koudmend" }]
+
+[package.metadata.packager.deb]
+depends = [
+  "libxkbcommon0",
+  "libxkbcommon-x11-0",
+  "libwayland-client0",
+  "libxcb1",
+  "libvulkan1",
+  "libfontconfig1",
+  "libfreetype6",
+  "git",
+]

@@ -43,7 +43,9 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - name: Installer cargo-packager
-        run: cargo install cargo-packager --locked
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager
       - name: Construire et empaqueter
         shell: bash
         run: |
@@ -57,7 +59,10 @@ jobs:
           cargo packager --release -p koudmen-app --target ${{ matrix.target }} --formats ${{ matrix.formats }}
       - name: Archiver le daemon (Linux, à installer dans WSL2 sous Windows)
         if: runner.os == 'Linux'
-        run: tar -czf koudmend-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release koudmend
+        run: |
+          target/${{ matrix.target }}/release/koudmend --version
+          readelf -d target/${{ matrix.target }}/release/koudmen | grep NEEDED
+          tar -czf koudmend-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release koudmend
       - name: Rassembler les fichiers
         shell: bash
         run: |

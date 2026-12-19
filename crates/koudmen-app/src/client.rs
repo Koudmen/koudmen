@@ -87,6 +87,28 @@ pub fn request(addr: &str, request: &Request) -> io::Result<Response> {
     call(&mut conn, request)
 }
 
+/// Lance le `koudmend` livré à côté de l'interface (macOS, Linux). Sous Windows, le daemon
+/// tourne dans WSL2 et se lance à la main. Le daemon survit à la fermeture de l'interface.
+pub fn spawn_bundled_daemon(addr: &str) -> bool {
+    if cfg!(windows) {
+        return false;
+    }
+    let Some(daemon) = std::env::current_exe()
+        .ok()
+        .map(|exe| exe.with_file_name("koudmend"))
+        .filter(|d| d.is_file())
+    else {
+        return false;
+    };
+    std::process::Command::new(daemon)
+        .args(["--addr", addr])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .is_ok()
+}
+
 /// Flux terminal d'une session : on lit les octets bruts, on écrit des [`TerminalInput`].
 pub struct TerminalStream {
     pub reader: Box<dyn Read + Send>,

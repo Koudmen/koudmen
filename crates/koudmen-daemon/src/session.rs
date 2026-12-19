@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use koudmen_proto::{SessionState, SessionSummary};
@@ -112,17 +112,38 @@ fn size(cols: u16, rows: u16) -> PtySize {
     }
 }
 
-/// Cherche `program` dans le PATH, pour une erreur claire avant de créer quoi que ce soit.
-fn find_in_path(program: &str) -> bool {
-    if Path::new(program).components().count() > 1 {
-        return Path::new(program).is_file();
+/// PATH donné aux agents : celui du daemon, complété des emplacements usuels. Lancé depuis
+/// le Finder ou un menu, le daemon n'hérite que d'un PATH minimal, sans `~/.local/bin`.
+fn agent_path() -> std::ffi::OsString {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let extra = [
+        home.as_ref().map(|h| h.join(".local/bin")),
+        home.as_ref().map(|h| h.join(".claude/local")),
+        home.as_ref().map(|h| h.join(".cargo/bin")),
+        Some("/opt/homebrew/bin".into()),
+        Some("/usr/local/bin".into()),
+        Some("/usr/bin".into()),
+        Some("/bin".into()),
+    ];
+    for dir in extra.into_iter().flatten() {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
     }
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path).any(|dir| {
-        dir.join(program).is_file()
-            || (cfg!(windows) && dir.join(format!("{program}.exe")).is_file())
+    std::env::join_paths(dirs).unwrap_or_default()
+}
+
+/// Résout `program` dans `path`, pour une erreur claire avant de créer quoi que ce soit.
+fn find_in_path(program: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    if Path::new(program).components().count() > 1 {
+        return Path::new(program).is_file().then(|| program.into());
+    }
+    std::env::split_paths(path).find_map(|dir| {
+        let candidates = [dir.join(program), dir.join(format!("{program}.exe"))];
+        candidates.into_iter().find(|c| c.is_file())
     })
 }
 
@@ -170,15 +191,16 @@ impl Sessions {
         rows: u16,
     ) -> io::Result<SessionSummary> {
         let program = &self.agent.program;
-        if !find_in_path(program) {
+        let path = agent_path();
+        let Some(resolved) = find_in_path(program, &path) else {
             return Err(io::Error::other(format!(
                 "agent introuvable : `{program}` n'est pas dans le PATH du daemon. \
                  Installe-le (pour Claude Code : https://claude.com/claude-code) \
                  ou lance koudmend avec `-- <commande>`."
             )));
-        }
+        };
         let wt = worktree::create(repo, base, title)?;
-        let spawned = match self.spawn(&wt.path, cols, rows) {
+        let spawned = match self.spawn(&resolved, &path, &wt.path, cols, rows) {
             Ok(spawned) => spawned,
             Err(err) => {
                 if let Err(e) = worktree::remove(repo, &wt) {
@@ -209,12 +231,20 @@ impl Sessions {
         Ok(session.summary())
     }
 
-    fn spawn(&self, cwd: &Path, cols: u16, rows: u16) -> io::Result<Spawned> {
+    fn spawn(
+        &self,
+        program: &Path,
+        path: &std::ffi::OsStr,
+        cwd: &Path,
+        cols: u16,
+        rows: u16,
+    ) -> io::Result<Spawned> {
         let pair = native_pty_system()
             .openpty(size(cols, rows))
             .map_err(io::Error::other)?;
-        let mut cmd = CommandBuilder::new(&self.agent.program);
+        let mut cmd = CommandBuilder::new(program);
         cmd.args(&self.agent.args);
+        cmd.env("PATH", path);
         cmd.cwd(cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
