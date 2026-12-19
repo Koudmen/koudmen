@@ -219,7 +219,7 @@ pub struct TerminalStream {
 pub struct TerminalWriter(TcpStream);
 
 impl TerminalWriter {
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     pub fn for_test(stream: TcpStream) -> Self {
         Self(stream)
     }
