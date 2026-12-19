@@ -443,7 +443,11 @@ impl Daemon {
                 let run = self.sandbox_command(
                     id, &record, adapter, program, &args, &agent_env, &sbx, &image,
                 )?;
-                (self.exe.clone(), run, Vec::new())
+                let (program, args) = self.services.box_run(&self.exe, run);
+                let path = pty::agent_path();
+                let program =
+                    pty::find_in_path(&program.to_string_lossy(), &path).unwrap_or(program);
+                (program, args, Vec::new())
             }
             None => (program.to_path_buf(), args, agent_env),
         };

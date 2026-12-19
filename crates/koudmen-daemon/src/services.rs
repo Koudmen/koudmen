@@ -248,6 +248,27 @@ impl Services {
         Err("conteneurs disponibles sous Linux et WSL2 seulement".into())
     }
 
+    /// Commande qui lance `koudmend box-run …` : dans un scope systemd utilisateur délégué quand
+    /// c'est possible (le conteneur doit pouvoir créer son cgroup), sinon directement.
+    pub fn box_run(&self, exe: &std::path::Path, args: Vec<String>) -> (PathBuf, Vec<String>) {
+        if !self.systemd_run {
+            return (exe.to_path_buf(), args);
+        }
+        let mut wrapped: Vec<String> = [
+            "--user",
+            "--scope",
+            "--quiet",
+            "--collect",
+            "-p",
+            "Delegate=yes",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        wrapped.push(exe.to_string_lossy().into_owned());
+        wrapped.extend(args);
+        (PathBuf::from("systemd-run"), wrapped)
+    }
+
     /// Image du bac à sable (tirée au premier usage).
     pub async fn image(&self, reference: &str) -> Result<koudmen_box::image::Image, String> {
         self.images.pull(reference).await

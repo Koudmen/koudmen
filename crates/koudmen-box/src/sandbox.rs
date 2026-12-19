@@ -140,7 +140,7 @@ pub fn plan(sandbox: &Sandbox, image: &Image, host: &Host, ctx: &Context) -> Run
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::image::ImageConfig;
