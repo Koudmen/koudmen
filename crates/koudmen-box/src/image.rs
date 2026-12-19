@@ -40,6 +40,10 @@ pub struct Image {
 /// Images en cache : `<racine>/<référence>/rootfs` et `image.json`.
 pub struct ImageStore {
     root: PathBuf,
+    /// Un tirage à la fois : deux sessions qui démarrent ensemble ne doivent pas extraire la
+    /// même image dans le même dossier.
+    // ponytail: verrou global ; un verrou par image si des tirages différents doivent paralléliser.
+    pulling: tokio::sync::Mutex<()>,
 }
 
 /// Nom de dossier sûr pour une référence d'image.
@@ -93,7 +97,10 @@ pub fn parse_config(json: &[u8]) -> ImageConfig {
 
 impl ImageStore {
     pub fn new(root: PathBuf) -> Self {
-        Self { root }
+        Self {
+            root,
+            pulling: tokio::sync::Mutex::new(()),
+        }
     }
 
     pub fn cached(&self, reference: &str) -> Option<Image> {
@@ -114,6 +121,11 @@ impl ImageStore {
 
     /// Renvoie l'image, tirée et extraite au premier usage.
     pub async fn pull(&self, reference: &str) -> Result<Image, String> {
+        if let Some(image) = self.cached(reference) {
+            return Ok(image);
+        }
+        let _guard = self.pulling.lock().await;
+        // Tirée pendant qu'on attendait le verrou ?
         if let Some(image) = self.cached(reference) {
             return Ok(image);
         }

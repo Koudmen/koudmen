@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 /// Version du protocole, vérifiée à la connexion.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// Adresse TCP locale par défaut du daemon (Windows → WSL2).
 pub const DEFAULT_ADDR: &str = "127.0.0.1:47321";
@@ -109,6 +109,10 @@ pub enum Request {
     RemoveGoal {
         id: String,
     },
+    /// Contenu de `koudmen.toml` du projet (vide s'il n'y en a pas).
+    GetBoxConfig {
+        project_id: String,
+    },
     /// Envoyé par un hook de l'agent (`koudmend hook`).
     Hook {
         session_id: String,
@@ -129,6 +133,12 @@ pub enum Response {
         daemon_version: String,
         /// Nombre maximal de sessions actives en même temps.
         max_sessions: usize,
+        /// Conteneurs (koudmen-box) disponibles : Linux et WSL2.
+        #[serde(default)]
+        containers: bool,
+        /// Description de l'hôte du daemon (« WSL2 · noyau 6.6 »).
+        #[serde(default)]
+        host: String,
     },
     Projects {
         projects: Vec<Project>,
@@ -154,6 +164,9 @@ pub enum Response {
     },
     GoalCreated {
         goal: Box<Goal>,
+    },
+    Text {
+        text: String,
     },
     Journal {
         entries: Vec<JournalEntry>,
@@ -277,6 +290,35 @@ pub struct SessionSummary {
     /// Tokens consommés (lus dans le transcript de l'agent).
     #[serde(default)]
     pub usage: Option<Usage>,
+    /// Services de dev (koudmen-box) de la session, partagés par projet compris.
+    #[serde(default)]
+    pub services: Vec<ServiceInfo>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceState {
+    /// Image en cours de tirage, ou service qui démarre.
+    Starting,
+    Running,
+    Stopped,
+    Failed,
+}
+
+/// Un conteneur de service, tel que la vue Conteneurs l'affiche.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceInfo {
+    pub name: String,
+    /// Identifiant du conteneur (`postgres-devis-export`).
+    pub container: String,
+    pub image: String,
+    /// Port de l'hôte où il écoute.
+    pub port: Option<u16>,
+    /// Partagé par les sessions du projet (sinon propre à la session).
+    pub shared: bool,
+    pub state: ServiceState,
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 /// Tokens consommés par une session. Décompte : quota de l'abonnement (mode interactif).
@@ -412,7 +454,7 @@ impl SessionState {
     /// l'agent font aller et venir la session entre les états actifs.
     pub fn can_transition_to(self, next: Self) -> bool {
         use SessionState::*;
-        if self.can_resume() && next == Running {
+        if self.can_resume() && matches!(next, Running | Preparing) {
             return true;
         }
         if self.is_terminal() || self == next {
@@ -502,6 +544,15 @@ mod tests {
                 cache_read: 300,
                 cache_write: 4,
             }),
+            services: vec![ServiceInfo {
+                name: "postgres".into(),
+                container: "postgres-fix-bug".into(),
+                image: "postgres:16".into(),
+                port: Some(54321),
+                shared: false,
+                state: ServiceState::Running,
+                error: None,
+            }],
         }
     }
 
@@ -590,6 +641,9 @@ mod tests {
             },
             Request::LaunchGoal { id: "g".into() },
             Request::RemoveGoal { id: "g".into() },
+            Request::GetBoxConfig {
+                project_id: "api".into(),
+            },
             Request::Hook {
                 session_id: "a".into(),
                 event: "Notification".into(),
@@ -603,6 +657,11 @@ mod tests {
                 protocol: 3,
                 daemon_version: "0".into(),
                 max_sessions: 4,
+                containers: true,
+                host: "WSL2 · noyau 6.6".into(),
+            },
+            Response::Text {
+                text: "[services]".into(),
             },
             Response::Projects {
                 projects: vec![project()],
@@ -764,6 +823,10 @@ mod tests {
     fn stopped_and_failed_sessions_can_resume() {
         assert!(Stopped.can_transition_to(Running));
         assert!(Failed.can_transition_to(Running));
+        assert!(
+            Stopped.can_transition_to(Preparing),
+            "reprise avec services"
+        );
         assert!(!Done.can_resume());
     }
 

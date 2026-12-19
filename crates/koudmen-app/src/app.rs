@@ -13,7 +13,7 @@ use gpui::{
 };
 use koudmen_proto::{
     Checks, DiffFile, Event, Goal, GoalStatus, JournalEntry, LineKind, Project, Request, Response,
-    SessionState, SessionSummary, Task,
+    ServiceInfo, ServiceState, SessionState, SessionSummary, Task,
 };
 
 use crate::board::{self, Column};
@@ -59,6 +59,7 @@ enum View {
     Board,
     Session,
     Goals,
+    Containers,
 }
 
 struct AttachedTerminal {
@@ -114,6 +115,8 @@ pub struct Koudmen {
     goals: Vec<Goal>,
     /// Objectif affiché en détail (sinon, la liste).
     selected_goal: Option<String>,
+    /// `koudmen.toml` du projet affiché dans la vue Conteneurs.
+    box_config: Option<(String, String)>,
 }
 
 impl Koudmen {
@@ -161,6 +164,7 @@ impl Koudmen {
             comment_target: None,
             goals: Vec::new(),
             selected_goal: None,
+            box_config: None,
         }
     }
 
@@ -379,6 +383,27 @@ impl Koudmen {
         self.notice = None;
         if self.selected.as_deref() != Some(id.as_str()) || self.terminal.is_none() {
             self.attach(id, cx);
+        }
+        cx.notify();
+    }
+
+    fn show_containers(&mut self, cx: &mut Context<Self>) {
+        self.view = View::Containers;
+        let project = self
+            .project_filter
+            .clone()
+            .or_else(|| self.projects.first().map(|p| p.id.clone()));
+        if let Some(project_id) = project {
+            let id = project_id.clone();
+            self.send(
+                Request::GetBoxConfig { project_id },
+                cx,
+                move |this, result, _| {
+                    if let Ok(Response::Text { text }) = result {
+                        this.box_config = Some((id, text));
+                    }
+                },
+            );
         }
         cx.notify();
     }
@@ -1195,6 +1220,15 @@ impl Koudmen {
                         cx.listener(|this, _, window, cx| this.run(Action::ShowGoals, window, cx)),
                     ),
             )
+            .child(
+                Self::nav_item(
+                    "nav-containers",
+                    self.view == View::Containers,
+                    None,
+                    "◫  Conteneurs",
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.show_containers(cx))),
+            )
             .child(section("PROJETS"))
             .child(
                 Self::nav_item(
@@ -1297,6 +1331,10 @@ impl Koudmen {
         }
         if let Some(pr) = &s.pr {
             pills = pills.child(pr_pill(pr));
+        }
+        if !s.services.is_empty() {
+            let names: Vec<&str> = s.services.iter().map(|x| x.name.as_str()).collect();
+            pills = pills.child(pill(format!("box · {}", names.join(" + "))));
         }
         let action =
             |label: &'static str, primary: bool, action: Action, cx: &mut Context<Self>| {
@@ -1567,6 +1605,218 @@ impl Koudmen {
                 d.child(div().text_color(rgb(MUTED)).child(hint))
             })
             .child(grid)
+    }
+
+    fn render_containers(&self) -> impl IntoElement {
+        let (supported, host) = match &self.conn {
+            ConnState::Connected {
+                containers, host, ..
+            } => (*containers, host.clone()),
+            _ => (false, "daemon injoignable".to_owned()),
+        };
+        // Un conteneur partagé apparaît dans plusieurs sessions : une ligne par conteneur.
+        let mut rows: Vec<(&ServiceInfo, String)> = Vec::new();
+        for s in &self.sessions {
+            for svc in &s.services {
+                if !rows.iter().any(|(r, _)| r.container == svc.container) {
+                    let owner = if svc.shared {
+                        "projet".to_owned()
+                    } else {
+                        s.id.clone()
+                    };
+                    rows.push((svc, owner));
+                }
+            }
+        }
+        let running = rows
+            .iter()
+            .filter(|(r, _)| r.state == ServiceState::Running)
+            .count();
+        let tile = |label: &'static str, value: String, detail: &'static str| {
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_3()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(BORDER))
+                .bg(rgb(PANEL))
+                .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(label))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(value))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(MUTED))
+                        .child(detail),
+                )
+        };
+        let cell = |w: f32, text: String, mono: bool| {
+            div()
+                .w(px(w))
+                .flex_none()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .when(mono, |d| d.font_family(MONO).text_size(px(12.)))
+                .child(text)
+        };
+        let header = div()
+            .flex()
+            .px_3()
+            .py_2()
+            .gap_2()
+            .text_size(px(12.))
+            .text_color(rgb(MUTED))
+            .child(cell(210., "Nom".into(), false))
+            .child(cell(70., "Rôle".into(), false))
+            .child(cell(150., "Image".into(), false))
+            .child(cell(130., "Session".into(), false))
+            .child(cell(80., "Port hôte".into(), false))
+            .child(cell(150., "État".into(), false));
+        let mut table = div()
+            .flex()
+            .flex_col()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgb(BORDER))
+            .bg(rgb(PANEL))
+            .child(header);
+        if rows.is_empty() {
+            table = table.child(
+                div()
+                    .p_3()
+                    .border_t_1()
+                    .border_color(rgb(BORDER))
+                    .text_color(rgb(MUTED))
+                    .child("Aucun service. Déclare-les dans koudmen.toml à la racine du dépôt : chaque session aura les siens."),
+            );
+        }
+        for (svc, owner) in rows {
+            let (label, color) = service_state(svc);
+            table = table.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .px_3()
+                    .py_2()
+                    .gap_2()
+                    .border_t_1()
+                    .border_color(rgb(BORDER))
+                    .child(cell(210., svc.container.clone(), true))
+                    .child(cell(70., "Service".into(), false))
+                    .child(cell(150., svc.image.clone(), true))
+                    .child(cell(130., owner, false))
+                    .child(cell(
+                        80.,
+                        svc.port.map_or("—".into(), |p| p.to_string()),
+                        true,
+                    ))
+                    .child(cell(150., format!("● {label}"), false).text_color(rgb(color))),
+            );
+        }
+        let config = self.box_config.as_ref().map(|(project, text)| {
+            let text = if text.trim().is_empty() {
+                "# pas de koudmen.toml dans ce dépôt\n\n[services.postgres]\nimage = \"postgres:16\"\nport = 5432  # → DATABASE_URL".to_owned()
+            } else {
+                text.clone()
+            };
+            let mut lines = div()
+                .flex()
+                .flex_col()
+                .font_family(MONO)
+                .text_size(px(12.))
+                .line_height(px(19.));
+            for l in text.lines() {
+                let color = if l.trim_start().starts_with('[') {
+                    ACCENT_SOFT
+                } else if l.trim_start().starts_with('#') {
+                    MUTED
+                } else {
+                    TERM_TEXT
+                };
+                lines = lines.child(div().whitespace_nowrap().text_color(rgb(color)).child(l.to_owned()));
+            }
+            div()
+                .w(px(300.))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(BORDER))
+                .bg(rgb(PANEL))
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .child(div().font_family(MONO).child("koudmen.toml"))
+                        .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(self.project_name(project))),
+                )
+                .child(lines)
+        });
+        div()
+            .id("containers")
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .px_6()
+            .py_5()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .child(
+                        div()
+                            .text_size(px(20.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Conteneurs"),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(MUTED))
+                            .child("koudmen-box · sans Docker, sans démon root"),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(tile(
+                        "Runtime",
+                        if supported {
+                            "libcontainer · rootless".into()
+                        } else {
+                            "indisponible ici".into()
+                        },
+                        if supported {
+                            "cgroups v2 · utilisateur non root"
+                        } else {
+                            "Linux et WSL2 seulement"
+                        },
+                    ))
+                    .child(tile("Hôte", host, "uid subordonnés (newuidmap)"))
+                    .child(tile(
+                        "Réseau",
+                        "hôte · un port libre par service".into(),
+                        "isolation réseau à venir",
+                    ))
+                    .child(tile(
+                        "En marche",
+                        format!("{running} conteneur{}", if running > 1 { "s" } else { "" }),
+                        "services de dev",
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_4()
+                    .items_start()
+                    .child(div().flex_1().min_w(px(0.)).child(table))
+                    .children(config),
+            )
     }
 
     fn render_goals(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -1949,6 +2199,9 @@ impl Koudmen {
         }
         if let Some(pr) = &s.pr {
             pills = pills.child(pr_pill(pr));
+        }
+        for svc in &s.services {
+            pills = pills.child(service_pill(svc));
         }
         let id = s.id.clone();
         let mut actions = div().ml_auto().flex().gap_2();
@@ -2822,6 +3075,7 @@ impl Render for Koudmen {
                 main.child(row.into_any_element())
             }
             (_, View::Goals, _) => main.child(self.render_goals(cx).into_any_element()),
+            (_, View::Containers, _) => main.child(self.render_containers().into_any_element()),
             _ => main.child(self.render_board(cx).into_any_element()),
         };
         div()
@@ -2891,4 +3145,25 @@ fn goal_pill(status: GoalStatus) -> gpui::Div {
         GoalStatus::Failed => ("Échec du découpage", RED),
     };
     pill(label).text_color(rgb(color))
+}
+
+fn service_state(svc: &ServiceInfo) -> (String, u32) {
+    match svc.state {
+        ServiceState::Starting => ("démarrage".into(), BLUE),
+        ServiceState::Running => ("actif".into(), GREEN),
+        ServiceState::Stopped => ("arrêté".into(), MUTED),
+        ServiceState::Failed => (
+            svc.error
+                .clone()
+                .map_or("en échec".into(), |e| format!("échec : {e}")),
+            RED,
+        ),
+    }
+}
+
+/// Pastille d'un service dans l'en-tête de session : « box · postgres :54321 ».
+fn service_pill(svc: &ServiceInfo) -> gpui::Div {
+    let (_, color) = service_state(svc);
+    let port = svc.port.map(|p| format!(" :{p}")).unwrap_or_default();
+    pill(format!("box · {}{port}", svc.name)).text_color(rgb(color))
 }

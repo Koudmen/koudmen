@@ -14,7 +14,7 @@ use std::sync::Arc;
 use gpui::{HeadlessAppContext, Window, px, size};
 use koudmen_proto::{
     Checks, DiffFile, DiffLine, Goal, GoalStatus, Hunk, JournalEntry, LineKind, Project,
-    PullRequest, SessionState, SessionSummary, Task,
+    PullRequest, ServiceInfo, ServiceState, SessionState, SessionSummary, Task,
 };
 
 use super::*;
@@ -51,6 +51,7 @@ fn session(
             cache_read: 1_200_000,
             cache_write: 0,
         }),
+        services: Vec::new(),
     }
 }
 
@@ -81,8 +82,10 @@ fn writer() -> TerminalWriter {
 fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
     let mut k = Koudmen::empty("127.0.0.1:47321".into(), window, cx);
     k.conn = ConnState::Connected {
-        version: "0.3.0".into(),
+        version: "0.6.0".into(),
         max_sessions: 4,
+        containers: true,
+        host: "WSL2 · noyau 6.6.87".into(),
     };
     k.projects = vec![Project {
         id: "api-master".into(),
@@ -135,6 +138,38 @@ fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
             None,
         ),
     ];
+    // Une base par session, un Redis partagé par le projet.
+    let redis = ServiceInfo {
+        name: "redis".into(),
+        container: "redis-api-master".into(),
+        image: "redis:7".into(),
+        port: Some(63790),
+        shared: true,
+        state: ServiceState::Running,
+        error: None,
+    };
+    for (i, s) in k.sessions.iter_mut().enumerate().take(3) {
+        s.services = vec![
+            ServiceInfo {
+                name: "postgres".into(),
+                container: format!("postgres-{}", s.id),
+                image: "postgres:16".into(),
+                port: Some(54321 + i as u16),
+                shared: false,
+                state: if i == 2 {
+                    ServiceState::Failed
+                } else {
+                    ServiceState::Running
+                },
+                error: (i == 2).then(|| "arrêté (code 1)".to_owned()),
+            },
+            redis.clone(),
+        ];
+    }
+    k.box_config = Some((
+        "api-master".into(),
+        "[services.postgres]\nimage = \"postgres:16\"\nport = 5432          # → DATABASE_URL\n\n[services.redis]\nimage = \"redis:7\"\nscope = \"projet\"\nport = 6379\n".into(),
+    ));
     let task = |title: &str, prompt: &str, deps: &[usize], session: Option<&str>| Task {
         title: title.into(),
         prompt: prompt.into(),
@@ -312,6 +347,7 @@ fn snapshots() {
         k.selected_goal = Some("notifications".into());
     });
     capture("8-objectifs", |k, _, _| k.view = View::Goals);
+    capture("9-conteneurs", |k, _, _| k.view = View::Containers);
     capture("6-commentaire", |k, window, cx| {
         k.view = View::Session;
         k.open_comment(

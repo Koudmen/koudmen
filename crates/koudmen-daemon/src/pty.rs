@@ -99,6 +99,8 @@ pub struct Command<'a> {
     pub args: &'a [String],
     pub cwd: &'a Path,
     pub path: &'a OsStr,
+    /// Variables ajoutées (accès aux services de dev…).
+    pub env: &'a [(String, String)],
     pub cols: u16,
     pub rows: u16,
 }
@@ -116,6 +118,9 @@ impl Pty {
         builder.args(cmd.args);
         builder.cwd(cmd.cwd);
         builder.env("PATH", cmd.path);
+        for (k, v) in cmd.env {
+            builder.env(k, v);
+        }
         builder.env("TERM", "xterm-256color");
         builder.env("COLORTERM", "truecolor");
         let mut child = pair.slave.spawn_command(builder).map_err(|e| {

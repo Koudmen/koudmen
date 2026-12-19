@@ -203,6 +203,7 @@ mod tests {
             base_branch: "main".into(),
             pr: None,
             usage: None,
+            services: Vec::new(),
         }
     }
 

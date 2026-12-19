@@ -11,8 +11,9 @@
 mod daemon;
 mod hook;
 mod pty;
+mod services;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use daemon::{Config, Daemon};
@@ -102,6 +103,7 @@ fn parse_args() -> Result<Option<Mode>, String> {
         max_sessions,
         agent_override,
         planner,
+        box_dir: PathBuf::new(),
     })))
 }
 
@@ -194,6 +196,8 @@ async fn serve(config: Config) -> Result<(), String> {
     let dir = koudmen_proto::data_dir().ok_or("dossier de données introuvable (HOME absent)")?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("{} : {e}", dir.display()))?;
     let token = load_or_create_token(&dir).map_err(|e| format!("jeton : {e}"))?;
+    let mut config = config;
+    config.box_dir = dir.join("box");
     let store = Store::open(&dir.join("koudmen.db"))
         .await
         .map_err(|e| format!("base {} : {e}", dir.join("koudmen.db").display()))?;
@@ -290,6 +294,8 @@ async fn handle(stream: TcpStream, daemon: Arc<Daemon>, token: &str) -> std::io:
                     protocol: PROTOCOL_VERSION,
                     daemon_version: env!("CARGO_PKG_VERSION").to_owned(),
                     max_sessions: daemon.max_sessions(),
+                    containers: koudmen_box::supported(),
+                    host: services::host_description(),
                 }
             };
             send(&mut write, &response).await?;
@@ -488,6 +494,9 @@ async fn respond(request: Request, daemon: &Arc<Daemon>) -> Response {
         }),
         Request::LaunchGoal { id } => reply(daemon.launch_goal(&id).await, |()| Response::Ok),
         Request::RemoveGoal { id } => reply(daemon.remove_goal(&id).await, |()| Response::Ok),
+        Request::GetBoxConfig { project_id } => reply(daemon.box_config(&project_id), |text| {
+            Response::Text { text }
+        }),
         Request::Hello { .. } | Request::AttachTerminal { .. } | Request::Subscribe => {
             Response::Error {
                 message: "requête traitée par la connexion".into(),
