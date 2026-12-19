@@ -235,3 +235,8 @@
   pas signalée (session « en cours »). La position de lecture de la veille restait celle de la
   sortie de `claude`, plus longue : le début de la nouvelle sortie était sauté. Remise à zéro à
   chaque lancement ; test `dialog_is_seen_after_switching_agent`.
+## 2026-12-19 (nuit) — test de la 1.1 : consigne de reprise
+
+- Trois changements d'agent de suite : la consigne reçue contenait trois fois « Tu reprends une
+  tâche… Consigne d'origine : ». La consigne de reprise remplaçait la consigne de la session et
+  était enveloppée à nouveau. Elle cite maintenant la consigne d'origine (`handoff_prompt`).

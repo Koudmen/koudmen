@@ -28,6 +28,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - Après « Changer d'agent » ou une reprise, la question de confiance ou l'annonce de quota du
   nouvel agent est signalée : la veille ne repart plus de la position atteinte dans la sortie de
   l'agent précédent.
+- Après plusieurs « Changer d'agent », la consigne de reprise cite la consigne d'origine, et non
+  la consigne de reprise précédente, enveloppée une fois de plus à chaque changement.
 
 ### Limites
 
