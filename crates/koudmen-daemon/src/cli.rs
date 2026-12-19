@@ -16,7 +16,7 @@ use koudmen_proto::{
 
 /// Premiers mots qui font de `koudmend` un client.
 pub const COMMANDS: &[&str] = &[
-    "status", "agents", "project", "session", "send", "pr", "task", "update", "help",
+    "status", "agents", "project", "session", "send", "pr", "task", "update", "service", "help",
 ];
 
 pub const USAGE: &str = "\
@@ -33,6 +33,7 @@ koudmend pr open|merge <id>
 koudmend task start <projet> <objectif> [--parallel N] [--wait]
                                              découpe l'objectif, lance ses tâches
 koudmend update [--check]                    installe la dernière version du daemon (Linux, WSL2)
+koudmend service install|uninstall           démarre koudmend avec ta session (systemd --user)
 Options communes : --addr ADDR (sinon KOUDMEN_ADDR, puis 127.0.0.1:47321), --json.";
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -316,6 +317,7 @@ fn run_inner(args: Vec<String>) -> Result<(), String> {
             run_goal(&addr, &goal.id, a.opt("parallel"), a.flag("--wait"), json)
         }
         ["update", ..] => update(a.flag("--check")),
+        ["service", verb @ ("install" | "uninstall")] => service(*verb == "install"),
         _ => Err(format!("commande inconnue\n\n{USAGE}")),
     }
 }
@@ -492,6 +494,59 @@ fn finish_goal(goal: &Goal, json: bool) -> Result<(), String> {
             println!("  {}. {}", i + 1, t.title);
         }
     }
+    Ok(())
+}
+
+/// Service systemd utilisateur : koudmend démarre avec la session (et, avec `loginctl
+/// enable-linger`, au démarrage de la machine, pour un serveur joint par SSH).
+fn service(install: bool) -> Result<(), String> {
+    if !cfg!(target_os = "linux") {
+        return Err("service systemd : Linux et WSL2 seulement".into());
+    }
+    let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME absent")?);
+    let dir = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".config"))
+        .join("systemd/user");
+    let unit = dir.join("koudmend.service");
+    let systemctl = |args: &[&str]| -> Result<(), String> {
+        let ok = std::process::Command::new("systemctl")
+            .arg("--user")
+            .args(args)
+            .status()
+            .map_err(|e| format!("systemctl : {e}"))?
+            .success();
+        if ok {
+            Ok(())
+        } else {
+            Err(format!("systemctl --user {} a échoué", args.join(" ")))
+        }
+    };
+    if !install {
+        let _ = systemctl(&["disable", "--now", "koudmend.service"]);
+        let _ = std::fs::remove_file(&unit);
+        systemctl(&["daemon-reload"])?;
+        println!("service retiré");
+        return Ok(());
+    }
+    let exe = std::env::current_exe().map_err(err)?;
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    std::fs::write(
+        &unit,
+        format!(
+            "[Unit]\nDescription=Koudmen (daemon koudmend)\n\n[Service]\nExecStart={}\n\
+             Restart=on-failure\n\n[Install]\nWantedBy=default.target\n",
+            exe.display()
+        ),
+    )
+    .map_err(err)?;
+    systemctl(&["daemon-reload"])?;
+    systemctl(&["enable", "--now", "koudmend.service"])?;
+    println!(
+        "koudmend démarre maintenant avec ta session ({}). Sur un serveur, pour qu'il tourne \
+         sans session ouverte : loginctl enable-linger $USER",
+        unit.display()
+    );
     Ok(())
 }
 

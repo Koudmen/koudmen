@@ -3,6 +3,23 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié] — 1.4 : machines distantes
+
+### Ajouté
+
+- **Machines distantes** : Koudmen pilote le daemon d'un serveur Linux à toi, par SSH. Palette ›
+  « Ajouter une machine » (`moi@serveur` ou un alias de `~/.ssh/config`), puis « Machine : … »
+  pour passer de l'une à l'autre ; la pastille « Machine » de la barre du haut dit où tu es. Le
+  daemon distant reste fermé au réseau : tout passe par un tunnel SSH et tes clés.
+- `koudmend service install` : koudmend démarre avec ta session (systemd utilisateur), sur un
+  serveur comme dans WSL2.
+
+### Limites
+
+- Clé SSH (ou agent) obligatoire : pas de mot de passe demandé. La première connexion à une
+  machine se fait d'abord à la main (`ssh moi@serveur`) pour accepter sa clé d'hôte.
+- Sous Windows, il faut le client OpenSSH (livré avec Windows 10 et 11).
+
 ## [1.3.0] — 2026-12-20
 
 ### Ajouté
