@@ -180,6 +180,24 @@ Koudmen se construit en quatre étapes ; chacune ne démarre que lorsque la pré
 
 L’étape 0 est le vrai test technique : si GPUI et `alacritty_terminal` donnent un terminal fluide dans WSL2, le reste est de la logique métier.
 
+### Après la v1 : au niveau d’Orchestrator.inc
+
+Décidé le 19 décembre 2026, après la 1.0.0 : Koudmen rejoint au moins les fonctions d’Orchestrator.inc, une version publiée et testée (Mac, puis Windows + WSL2) par étape.
+
+| Version | Contenu |
+| --- | --- |
+| 1.1 | Catalogue d’agents déclaratif (Claude Code, Codex, Gemini CLI, Aider, opencode, Cursor, Copilot…, complété par `<data_dir>/agents.toml`) ; agent, modèle et effort par tâche, changement en cours de session ; agent relecteur de PR |
+| 1.2 | Fenêtre de session : onglets de terminaux, fichiers, résumé ; copie, sélection et touches mortes dans le terminal ; épinglage ; sessions hors projet |
+| 1.3 | CLI `koudmen` pilotable par un agent ; mise à jour automatique ; brew, winget, `.rpm` |
+| 1.4 | Hôtes distants : `koudmend` sur une machine Linux à soi, joint depuis l’application |
+| 1.5 | Aperçu de l’appli du worker (navigateur du système, captures sans fenêtre) ; mode chat structuré |
+
+Choix associés :
+
+- **Pas d’applications mobiles.**
+- **Pas de service cloud hébergé.** Piste retenue pour plus tard : lancer les workers sur un cluster Kubernetes (développement sur le Kubernetes de Docker Desktop, puis le cluster du travail).
+- **Aperçu sans webview** : navigateur du système et captures ; la décision « pas de webview » tient.
+
 ### Décisions
 
 - **Interface : GPUI.** Iced est écarté.

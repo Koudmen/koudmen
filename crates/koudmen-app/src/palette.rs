@@ -18,6 +18,8 @@ pub enum Action {
     NewGoal,
     ShowGoals,
     OpenGoal(String),
+    SwitchAgent(String),
+    Review(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +94,20 @@ pub fn items(projects: &[Project], sessions: &[SessionSummary], goals: &[Goal]) 
                 format!("Merger : {}", s.title),
                 "squash, puis nettoyage",
                 Action::MergePr(s.id.clone()),
+            ));
+        }
+        if s.state != koudmen_proto::SessionState::Done {
+            items.push(item(
+                format!("Changer d'agent : {}", s.title),
+                "agent, modèle, effort",
+                Action::SwitchAgent(s.id.clone()),
+            ));
+        }
+        if s.pr.as_ref().is_some_and(|p| !p.merged && !p.closed) {
+            items.push(item(
+                format!("Relire la PR : {}", s.title),
+                "agent relecteur",
+                Action::Review(s.id.clone()),
             ));
         }
         if s.state.is_terminal() {
@@ -205,6 +221,9 @@ mod tests {
             usage: None,
             services: Vec::new(),
             sandbox: None,
+            model: None,
+            effort: None,
+            review: None,
         }
     }
 

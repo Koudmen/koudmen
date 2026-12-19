@@ -13,8 +13,9 @@ use std::sync::Arc;
 
 use gpui::{HeadlessAppContext, Window, px, size};
 use koudmen_proto::{
-    Checks, DiffFile, DiffLine, Goal, GoalStatus, Hunk, JournalEntry, LineKind, Project,
-    PullRequest, ServiceInfo, ServiceState, SessionState, SessionSummary, Task,
+    AgentInfo, Checks, DiffFile, DiffLine, Goal, GoalStatus, Hunk, JournalEntry, LineKind, Project,
+    PullRequest, Review, ReviewStatus, ServiceInfo, ServiceState, SessionState, SessionSummary,
+    Task,
 };
 
 use super::*;
@@ -53,6 +54,9 @@ fn session(
         }),
         services: Vec::new(),
         sandbox: None,
+        model: None,
+        effort: None,
+        review: None,
     }
 }
 
@@ -170,6 +174,43 @@ fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
     for s in k.sessions.iter_mut().take(4) {
         s.sandbox = Some("koudmen/dev-php:8.4".into());
     }
+    // Agents et modèles variés ; avis du relecteur sur les PR.
+    let agent = |id: &str, name: &str, installed: bool, models: &[&str]| AgentInfo {
+        id: id.into(),
+        name: name.into(),
+        program: id.into(),
+        installed,
+        models: models.iter().map(|m| (*m).to_owned()).collect(),
+        efforts: Vec::new(),
+    };
+    k.agents = vec![
+        agent(
+            "claude",
+            "Claude Code",
+            true,
+            &["fable", "opus", "sonnet", "haiku"],
+        ),
+        agent("codex", "Codex", false, &[]),
+        agent("gemini", "Gemini CLI", true, &["auto", "gemini-2.5-pro"]),
+    ];
+    k.sessions[0].model = Some("opus".into());
+    k.sessions[0].effort = Some("high".into());
+    k.sessions[1].agent = "gemini".into();
+    k.sessions[1].model = Some("gemini-2.5-pro".into());
+    let review = |status, text: &str| {
+        Some(Review {
+            head: "h".into(),
+            status,
+            text: text.into(),
+            at: now(),
+        })
+    };
+    k.sessions[2].review = review(
+        ReviewStatus::ChangesRequested,
+        "1. DevisRepository.php:42 requête sans filtre de centre",
+    );
+    k.sessions[3].review = review(ReviewStatus::Running, "");
+    k.sessions[4].review = review(ReviewStatus::Approved, "Rien à signaler.");
     k.box_config = Some((
         "api-master".into(),
         "[sandbox]\nimage = \"koudmen/dev-php:8.4\"\n\n[services.postgres]\nimage = \"postgres:16\"\nport = 5432          # → DATABASE_URL\n\n[services.redis]\nimage = \"redis:7\"\nscope = \"projet\"\nport = 6379\n".into(),
@@ -179,6 +220,7 @@ fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
         prompt: prompt.into(),
         depends_on: deps.to_vec(),
         session_id: session.map(str::to_owned),
+        ..Default::default()
     };
     k.goals = vec![
         Goal {
@@ -351,6 +393,10 @@ fn snapshots() {
         k.selected_goal = Some("notifications".into());
     });
     capture("8-objectifs", |k, _, _| k.view = View::Goals);
+    capture("10-changer-agent", |k, window, cx| {
+        k.view = View::Session;
+        k.open_switch_agent("devis-export".into(), window, cx);
+    });
     capture("9-conteneurs", |k, _, _| k.view = View::Containers);
     capture("6-commentaire", |k, window, cx| {
         k.view = View::Session;

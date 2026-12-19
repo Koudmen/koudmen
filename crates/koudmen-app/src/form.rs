@@ -30,6 +30,11 @@ impl Field {
             required,
         }
     }
+
+    pub fn with_value(mut self, value: impl Into<String>) -> Self {
+        self.value = value.into();
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +49,8 @@ pub enum FormKind {
     Goal,
     /// Tâche ajoutée à la main à un objectif.
     Task,
+    /// Agent, modèle et effort d'une session en cours.
+    SwitchAgent,
 }
 
 #[derive(Debug, Clone)]

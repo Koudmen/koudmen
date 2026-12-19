@@ -48,6 +48,23 @@ Il faut `uidmap` et une plage d'identifiants subordonnés (souvent déjà là) :
 `sudo apt install uidmap`, et si `grep $USER /etc/subuid` ne renvoie rien,
 `sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $USER`.
 
+**Agents** : Claude Code par défaut ; Codex, Gemini CLI, Aider, opencode, Cursor, Copilot, Qwen
+Code, Goose, Amp et Crush sont connus. Choisis l'agent, le modèle et l'effort à la création d'une
+session ou d'une tâche, ou change-les en cours de route. Pour un autre agent, ou pour corriger
+une ligne de commande, ajoute un `agents.toml` dans le dossier de données de Koudmen :
+
+```toml
+[mon-agent]
+name = "Mon agent"
+program = "mon-agent"
+prompt = ["--prompt", "{}"]   # sans prompt, Koudmen tape la consigne dans le terminal
+model = ["--model", "{}"]
+resume = ["--continue"]
+```
+
+**Relecteur** : ajoute `[review]` à `koudmen.toml` (avec `instructions = "…"` si tu veux) ; chaque
+nouveau commit d'une PR est relu par Claude Code avant d'être prêt à merger.
+
 Raccourcis : `Cmd+N` (macOS) ou `Ctrl+Maj+N` pour une nouvelle session, `Cmd+V` ou `Ctrl+Maj+V` pour coller dans le terminal.
 
 ## Ce que fait Koudmen

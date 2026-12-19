@@ -1,4 +1,4 @@
-//! `koudmen.toml`, versionné à la racine du dépôt : bac à sable et services de dev.
+//! `koudmen.toml`, versionné à la racine du dépôt : bac à sable, services de dev, relecteur.
 //!
 //! ```toml
 //! [services.postgres]
@@ -22,6 +22,20 @@ pub struct BoxConfig {
     pub sandbox: Option<Sandbox>,
     #[serde(default)]
     pub services: BTreeMap<String, Service>,
+    /// Agent relecteur des PR (`[review]`) : sa présence l'active.
+    #[serde(default)]
+    pub review: Option<Review>,
+}
+
+/// `[review]` : chaque nouveau commit d'une PR est relu par un agent headless.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Review {
+    /// Modèle du relecteur (sinon celui de Claude Code par défaut).
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Consignes ajoutées à la relecture (points à surveiller dans ce dépôt).
+    #[serde(default)]
+    pub instructions: Option<String>,
 }
 
 /// Bac à sable de l'agent (étape suivante).

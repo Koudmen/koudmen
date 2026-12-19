@@ -31,6 +31,61 @@ pub fn planner_prompt(goal: &str) -> String {
     )
 }
 
+/// Consigne donnée à l'agent relecteur d'une PR (mode headless, lecture seule).
+pub fn review_prompt(base: &str, instructions: Option<&str>) -> String {
+    let extra = instructions
+        .filter(|i| !i.trim().is_empty())
+        .map(|i| format!("\n\nConsignes du projet pour la relecture : {i}"))
+        .unwrap_or_default();
+    format!(
+        "Tu es le relecteur de code de Koudmen. Relis les changements de la branche courante par \
+         rapport à `{base}` (`git diff origin/{base}...HEAD`, ou `{base}...HEAD` sans remote), \
+         sans rien modifier. Signale seulement les vrais problèmes : bogues, failles de sécurité, \
+         régressions, logique nouvelle sans test, écarts aux conventions du dépôt (CLAUDE.md, \
+         AGENTS.md, CONTRIBUTING.md). Pas de remarques de style ni de félicitations.{extra}\n\n\
+         Termine par une ligne seule : `VERDICT: OK` si rien ne bloque le merge ; sinon \
+         `VERDICT: CORRECTIONS`, précédée de la liste numérotée des corrections, chacune avec son \
+         fichier et sa ligne."
+    )
+}
+
+/// Avis du relecteur : enveloppe de `claude -p --output-format json` ou texte brut. Le verdict
+/// est la dernière ligne `VERDICT:` ; le texte rendu s'arrête avant elle.
+pub fn parse_review(output: &str) -> (koudmen_proto::ReviewStatus, String) {
+    use koudmen_proto::ReviewStatus;
+    let text = match serde_json::from_str::<serde_json::Value>(output.trim()) {
+        Ok(v) => {
+            let result = v
+                .get("result")
+                .and_then(|r| r.as_str())
+                .unwrap_or("")
+                .to_owned();
+            if v.get("is_error").and_then(|e| e.as_bool()) == Some(true) {
+                return (
+                    ReviewStatus::Failed,
+                    format!("relecteur en échec : {result}"),
+                );
+            }
+            result
+        }
+        Err(_) => output.to_owned(),
+    };
+    let Some(pos) = text.rfind("VERDICT:") else {
+        return (
+            ReviewStatus::Failed,
+            format!("réponse du relecteur sans verdict : {}", text.trim()),
+        );
+    };
+    let verdict = text[pos + "VERDICT:".len()..].trim().to_uppercase();
+    let body = text[..pos].trim().trim_end_matches('`').trim().to_owned();
+    let status = if verdict.starts_with("OK") {
+        ReviewStatus::Approved
+    } else {
+        ReviewStatus::ChangesRequested
+    };
+    (status, body)
+}
+
 /// Lit le plan : enveloppe JSON de `claude -p --output-format json` (champ `result`), ou plan
 /// direct. Le JSON peut être entouré de texte ou d'une clôture Markdown.
 pub fn parse_plan(output: &str) -> Result<Vec<Task>, String> {
@@ -88,6 +143,7 @@ fn tasks_from(v: &serde_json::Value) -> Result<Vec<Task>, String> {
                     })
                     .unwrap_or_default(),
                 session_id: None,
+                ..Default::default()
             }
         })
         .collect();
@@ -163,12 +219,31 @@ pub fn finished(tasks: &[Task], states: &HashMap<String, SessionState>) -> bool 
 mod tests {
     use super::*;
 
+    #[test]
+    fn review_verdicts() {
+        use koudmen_proto::ReviewStatus;
+        let ok = r#"{"type":"result","is_error":false,"result":"Rien à signaler.\n\nVERDICT: OK"}"#;
+        assert_eq!(
+            parse_review(ok),
+            (ReviewStatus::Approved, "Rien à signaler.".into())
+        );
+        let fix = "1. src/a.rs:3 division par zéro\n`VERDICT: CORRECTIONS`";
+        let (status, text) = parse_review(fix);
+        assert_eq!(status, ReviewStatus::ChangesRequested);
+        assert_eq!(text, "1. src/a.rs:3 division par zéro");
+        assert_eq!(parse_review("bla").0, ReviewStatus::Failed);
+        let err = r#"{"is_error":true,"result":"quota"}"#;
+        assert_eq!(parse_review(err).0, ReviewStatus::Failed);
+        assert!(review_prompt("main", Some("vérifie les migrations")).contains("migrations"));
+    }
+
     fn task(title: &str, deps: &[usize]) -> Task {
         Task {
             title: title.into(),
             prompt: format!("Fais {title}"),
             depends_on: deps.to_vec(),
             session_id: None,
+            ..Default::default()
         }
     }
 

@@ -6,7 +6,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 use koudmen_proto::{
-    Goal, GoalStatus, Project, PullRequest, SessionState, SessionSummary, Task, Usage,
+    Goal, GoalStatus, Project, PullRequest, Review, SessionState, SessionSummary, Task, Usage,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions, SqliteRow};
 use sqlx::{AssertSqlSafe, Row};
@@ -82,6 +82,15 @@ CREATE TABLE task (
     PRIMARY KEY (goal_id, ord)
 );
 "#,
+    // 5 : agent, modèle et effort par session et par tâche ; avis du relecteur.
+    r#"
+ALTER TABLE session ADD COLUMN model TEXT;
+ALTER TABLE session ADD COLUMN effort TEXT;
+ALTER TABLE session ADD COLUMN review TEXT;
+ALTER TABLE task ADD COLUMN agent TEXT;
+ALTER TABLE task ADD COLUMN model TEXT;
+ALTER TABLE task ADD COLUMN effort TEXT;
+"#,
 ];
 
 /// Une session telle qu'elle est stockée : le résumé, plus ce qu'il faut pour la reprendre.
@@ -145,6 +154,11 @@ fn session_from_row(r: &SqliteRow) -> SessionRecord {
             // Les services vivent avec le daemon : rien à relire.
             services: Vec::new(),
             sandbox: None,
+            model: r.get("model"),
+            effort: r.get("effort"),
+            review: r
+                .get::<Option<String>, _>("review")
+                .and_then(|j| serde_json::from_str(&j).ok()),
         },
         prompt: r.get("prompt"),
         agent_session_id: r.get("agent_session_id"),
@@ -232,8 +246,8 @@ impl Store {
         let m = &s.summary;
         sqlx::query(
             "INSERT INTO session (id, project_id, title, branch, worktree, state, agent, \
-             started_at, updated_at, attention, prompt, agent_session_id, base_branch, pr) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             started_at, updated_at, attention, prompt, agent_session_id, base_branch, pr, \
+             model, effort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&m.id)
         .bind(&m.project_id)
@@ -249,8 +263,38 @@ impl Store {
         .bind(&s.agent_session_id)
         .bind(&m.base_branch)
         .bind(pr_json(m.pr.as_ref()))
+        .bind(&m.model)
+        .bind(&m.effort)
         .execute(&self.pool)
         .await?;
+        Ok(())
+    }
+
+    /// Change l'agent d'une session (et sa conversation, qui repart de zéro).
+    pub async fn update_agent(&self, s: &SessionRecord) -> Result<()> {
+        let m = &s.summary;
+        sqlx::query(
+            "UPDATE session SET agent = ?, model = ?, effort = ?, prompt = ?, \
+             agent_session_id = ? WHERE id = ?",
+        )
+        .bind(&m.agent)
+        .bind(&m.model)
+        .bind(&m.effort)
+        .bind(&s.prompt)
+        .bind(&s.agent_session_id)
+        .bind(&m.id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Enregistre l'avis du relecteur.
+    pub async fn update_review(&self, id: &str, review: Option<&Review>) -> Result<()> {
+        sqlx::query("UPDATE session SET review = ? WHERE id = ?")
+            .bind(review.and_then(|r| serde_json::to_string(r).ok()))
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
@@ -341,8 +385,8 @@ impl Store {
             .await?;
         for (i, t) in g.tasks.iter().enumerate() {
             sqlx::query(
-                "INSERT INTO task (goal_id, ord, title, prompt, depends_on, session_id) \
-                 VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO task (goal_id, ord, title, prompt, depends_on, session_id, agent, \
+                 model, effort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&g.id)
             .bind(i as i64)
@@ -350,6 +394,9 @@ impl Store {
             .bind(&t.prompt)
             .bind(serde_json::to_string(&t.depends_on).unwrap_or_else(|_| "[]".into()))
             .bind(&t.session_id)
+            .bind(&t.agent)
+            .bind(&t.model)
+            .bind(&t.effort)
             .execute(&mut *tx)
             .await?;
         }
@@ -374,6 +421,9 @@ impl Store {
                     depends_on: serde_json::from_str(&t.get::<String, _>("depends_on"))
                         .unwrap_or_default(),
                     session_id: t.get("session_id"),
+                    agent: t.get("agent"),
+                    model: t.get("model"),
+                    effort: t.get("effort"),
                 })
                 .collect();
             goals.push(Goal {
@@ -499,6 +549,9 @@ mod tests {
                 usage: None,
                 services: Vec::new(),
                 sandbox: None,
+                model: None,
+                effort: None,
+                review: None,
             },
             prompt: Some("Fais ceci".into()),
             agent_session_id: Some("0b5c…".into()),
@@ -577,12 +630,14 @@ mod tests {
                     prompt: "pa".into(),
                     depends_on: vec![],
                     session_id: None,
+                    ..Default::default()
                 },
                 Task {
                     title: "b".into(),
                     prompt: "pb".into(),
                     depends_on: vec![0],
                     session_id: None,
+                    ..Default::default()
                 },
             ],
             max_parallel: 2,

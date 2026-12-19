@@ -47,6 +47,8 @@ pub struct Pty {
     output: Mutex<Output>,
     /// Dernière sortie, en secondes Unix (heuristique d'inactivité).
     last_output: AtomicU64,
+    /// Dernière saisie envoyée à l'agent (clavier ou message), en secondes Unix.
+    last_input: AtomicU64,
 }
 
 fn size(cols: u16, rows: u16) -> PtySize {
@@ -139,6 +141,7 @@ impl Pty {
                 tx: Some(broadcast::channel(1024).0),
             }),
             last_output: AtomicU64::new(now()),
+            last_input: AtomicU64::new(0),
         });
         let p = pty.clone();
         std::thread::spawn(move || {
@@ -191,6 +194,7 @@ impl Pty {
 
     pub fn write(&self, data: &[u8]) -> io::Result<()> {
         // ponytail: écriture bloquante sous verrou ; un thread d'écriture si un agent cesse de lire.
+        self.last_input.store(now(), Ordering::Relaxed);
         let mut w = lock(&self.writer);
         w.write_all(data)?;
         w.flush()
@@ -210,5 +214,9 @@ impl Pty {
 
     pub fn last_output(&self) -> u64 {
         self.last_output.load(Ordering::Relaxed)
+    }
+
+    pub fn last_input(&self) -> u64 {
+        self.last_input.load(Ordering::Relaxed)
     }
 }

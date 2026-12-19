@@ -1,0 +1,82 @@
+# Agents connus de Koudmen. `<data_dir>/agents.toml` ajoute des agents ou remplace ceux-ci, même
+# format. Dans les listes, `{}` est remplacé par la valeur (consigne, modèle, effort).
+#
+# - prompt : arguments qui passent la consigne au lancement ; absent, Koudmen la tape dans le
+#   terminal une fois l'agent prêt.
+# - resume : arguments de reprise (à la place de `args`) ; absent, l'agent repart sans historique.
+# - verified : ligne de commande vérifiée avec le vrai binaire.
+#
+# Claude Code a son propre adaptateur (hooks, identifiant de conversation) : seuls son nom, ses
+# modèles et ses niveaux d'effort viennent d'ici.
+
+[claude]
+name = "Claude Code"
+program = "claude"
+models = ["fable", "opus", "sonnet", "haiku"]
+efforts = ["low", "medium", "high", "xhigh", "max"]
+verified = true
+
+[codex]
+name = "Codex"
+program = "codex"
+prompt = ["{}"]
+model = ["-m", "{}"]
+effort = ["-c", "model_reasoning_effort={}"]
+efforts = ["low", "medium", "high"]
+resume = ["resume", "--last"]
+
+[gemini]
+name = "Gemini CLI"
+program = "gemini"
+prompt = ["-i", "{}"]
+model = ["-m", "{}"]
+models = ["auto", "gemini-2.5-pro", "gemini-3.5-flash"]
+resume = ["-r", "latest"]
+verified = true
+
+[aider]
+name = "Aider"
+program = "aider"
+model = ["--model", "{}"]
+resume = ["--restore-chat-history"]
+
+[opencode]
+name = "opencode"
+program = "opencode"
+prompt = ["--prompt", "{}"]
+model = ["--model", "{}"]
+resume = ["--continue"]
+
+[cursor]
+name = "Cursor"
+program = "cursor-agent"
+prompt = ["{}"]
+model = ["--model", "{}"]
+
+[copilot]
+name = "GitHub Copilot"
+program = "copilot"
+prompt = ["-i", "{}"]
+model = ["--model", "{}"]
+resume = ["--continue"]
+
+[qwen]
+name = "Qwen Code"
+program = "qwen"
+prompt = ["-i", "{}"]
+model = ["-m", "{}"]
+
+[goose]
+name = "Goose"
+program = "goose"
+args = ["session"]
+resume = ["session", "--resume"]
+
+[amp]
+name = "Amp"
+program = "amp"
+resume = ["threads", "continue"]
+
+[crush]
+name = "Crush"
+program = "crush"
