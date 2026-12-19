@@ -870,8 +870,21 @@ fn postgres_per_session() {
     let project = add_project(&mut cmd, &repo);
     let a = create(&mut cmd, &project, "Session A");
     let b = create(&mut cmd, &project, "Session B");
-    let pa = wait_state(&mut events, &a.id, SessionState::Running).services[0].clone();
-    let pb = wait_state(&mut events, &b.id, SessionState::Running).services[0].clone();
+    // Les deux sessions démarrent dans un ordre quelconque : on attend les deux ensemble.
+    let (mut pa, mut pb) = (None, None);
+    while pa.is_none() || pb.is_none() {
+        if let Event::Session { session } = read::<Event>(&mut events)
+            && session.state == SessionState::Running
+        {
+            let svc = session.services.first().cloned();
+            if session.id == a.id {
+                pa = svc;
+            } else if session.id == b.id {
+                pb = svc;
+            }
+        }
+    }
+    let (pa, pb) = (pa.expect("service A"), pb.expect("service B"));
     assert_eq!(pa.state, ServiceState::Running);
     assert_ne!(pa.port, pb.port, "une base par session");
     assert_ne!(pa.container, pb.container);
