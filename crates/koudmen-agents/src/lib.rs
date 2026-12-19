@@ -382,11 +382,14 @@ pub fn trust_prompt(screen: &str) -> Option<String> {
     .then(|| "L'agent demande si tu fais confiance à ce dossier (une fois par dépôt)".to_owned())
 }
 
-/// Dialogue de Claude Code qui attend un choix (« enter to confirm · esc to cancel ») : il bloque
-/// l'agent, quel qu'il soit (nouveauté annoncée, réglage proposé…), sans passer par un hook.
+/// Dialogue qui attend un choix : il bloque l'agent, quel qu'il soit (nouveauté annoncée, réglage
+/// proposé, méthode de connexion…), sans passer par un hook. Claude Code : « enter to confirm ·
+/// esc to cancel » ; Gemini CLI : « (Use Enter to select) ».
 pub fn pending_choice(screen: &str) -> Option<String> {
-    compact(screen)
-        .contains("entertoconfirm")
+    let l = compact(screen);
+    ["entertoconfirm", "useentertoselect"]
+        .iter()
+        .any(|k| l.contains(k))
         .then(|| "L'agent attend un choix dans son terminal".to_owned())
 }
 
@@ -466,5 +469,12 @@ pas du json"#;
         );
         assert!(pending_choice("enter to confirm · esc to cancel").is_some());
         assert_eq!(pending_choice("Press enter to continue"), None);
+        // Gemini CLI 0.74.1, choix de la méthode de connexion.
+        assert!(
+            pending_choice(
+                "│   ● 1. Sign in with Google                │\n│   (Use Enter to select)   │"
+            )
+            .is_some()
+        );
     }
 }
