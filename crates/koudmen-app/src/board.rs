@@ -86,6 +86,7 @@ mod tests {
             pr: None,
             usage: None,
             services: Vec::new(),
+            sandbox: None,
         }
     }
 

@@ -52,6 +52,7 @@ fn session(
             cache_write: 0,
         }),
         services: Vec::new(),
+        sandbox: None,
     }
 }
 
@@ -166,9 +167,12 @@ fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
             redis.clone(),
         ];
     }
+    for s in k.sessions.iter_mut().take(4) {
+        s.sandbox = Some("koudmen/dev-php:8.4".into());
+    }
     k.box_config = Some((
         "api-master".into(),
-        "[services.postgres]\nimage = \"postgres:16\"\nport = 5432          # → DATABASE_URL\n\n[services.redis]\nimage = \"redis:7\"\nscope = \"projet\"\nport = 6379\n".into(),
+        "[sandbox]\nimage = \"koudmen/dev-php:8.4\"\n\n[services.postgres]\nimage = \"postgres:16\"\nport = 5432          # → DATABASE_URL\n\n[services.redis]\nimage = \"redis:7\"\nscope = \"projet\"\nport = 6379\n".into(),
     ));
     let task = |title: &str, prompt: &str, deps: &[usize], session: Option<&str>| Task {
         title: title.into(),

@@ -1615,19 +1615,45 @@ impl Koudmen {
             _ => (false, "daemon injoignable".to_owned()),
         };
         // Un conteneur partagé apparaît dans plusieurs sessions : une ligne par conteneur.
-        let mut rows: Vec<(&ServiceInfo, String)> = Vec::new();
+        let mut services: Vec<(&ServiceInfo, String)> = Vec::new();
         for s in &self.sessions {
             for svc in &s.services {
-                if !rows.iter().any(|(r, _)| r.container == svc.container) {
+                if !services.iter().any(|(r, _)| r.container == svc.container) {
                     let owner = if svc.shared {
                         "projet".to_owned()
                     } else {
                         s.id.clone()
                     };
-                    rows.push((svc, owner));
+                    services.push((svc, owner));
                 }
             }
         }
+        // Bacs à sable des agents : un conteneur par session qui en a un.
+        let sandboxes: Vec<ServiceInfo> = self
+            .sessions
+            .iter()
+            .filter_map(|s| {
+                Some(ServiceInfo {
+                    name: "agent".into(),
+                    container: format!("agent-{}", s.id),
+                    image: s.sandbox.clone()?,
+                    port: None,
+                    shared: false,
+                    state: if s.state.is_terminal() || s.state == SessionState::Preparing {
+                        ServiceState::Stopped
+                    } else {
+                        ServiceState::Running
+                    },
+                    error: None,
+                })
+            })
+            .collect();
+        let mut rows: Vec<(&ServiceInfo, String)> = sandboxes
+            .iter()
+            .map(|b| (b, b.container.trim_start_matches("agent-").to_owned()))
+            .chain(services)
+            .collect();
+        rows.sort_by(|a, b| a.1.cmp(&b.1));
         let running = rows
             .iter()
             .filter(|(r, _)| r.state == ServiceState::Running)
@@ -1704,7 +1730,15 @@ impl Koudmen {
                     .border_t_1()
                     .border_color(rgb(BORDER))
                     .child(cell(210., svc.container.clone(), true))
-                    .child(cell(70., "Service".into(), false))
+                    .child(cell(
+                        70.,
+                        if svc.name == "agent" && svc.container.starts_with("agent-") {
+                            "Bac à sable".into()
+                        } else {
+                            "Service".into()
+                        },
+                        false,
+                    ))
                     .child(cell(150., svc.image.clone(), true))
                     .child(cell(130., owner, false))
                     .child(cell(
@@ -2199,6 +2233,9 @@ impl Koudmen {
         }
         if let Some(pr) = &s.pr {
             pills = pills.child(pr_pill(pr));
+        }
+        if let Some(image) = &s.sandbox {
+            pills = pills.child(pill(format!("bac à sable · {image}")).text_color(rgb(BLUE)));
         }
         for svc in &s.services {
             pills = pills.child(service_pill(svc));

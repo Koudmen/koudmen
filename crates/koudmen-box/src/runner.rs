@@ -106,7 +106,13 @@ pub fn run(bundle: &Path, id: &str, state_root: &Path) -> Result<i32, String> {
     // Les signaux d'arrêt sont bloqués ici (après la création du conteneur, qui ne les hérite
     // donc pas), puis attendus par un thread qui les transmet au conteneur.
     let mut stop = SigSet::empty();
-    for s in [Signal::SIGTERM, Signal::SIGINT, Signal::SIGHUP] {
+    // SIGWINCH : le terminal de la session a changé de taille (bac à sable de l'agent).
+    for s in [
+        Signal::SIGTERM,
+        Signal::SIGINT,
+        Signal::SIGHUP,
+        Signal::SIGWINCH,
+    ] {
         stop.add(s);
     }
     stop.thread_block().map_err(err)?;

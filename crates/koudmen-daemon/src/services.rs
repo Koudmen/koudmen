@@ -248,6 +248,11 @@ impl Services {
         Err("conteneurs disponibles sous Linux et WSL2 seulement".into())
     }
 
+    /// Image du bac à sable (tirée au premier usage).
+    pub async fn image(&self, reference: &str) -> Result<koudmen_box::image::Image, String> {
+        self.images.pull(reference).await
+    }
+
     /// La session ne se sert plus de ses services : ceux qui n'ont plus d'utilisateur s'arrêtent.
     pub fn release(&self, session: &str) {
         let mut running = lock(&self.running);

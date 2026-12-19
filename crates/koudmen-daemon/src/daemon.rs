@@ -53,6 +53,8 @@ struct Entry {
     output_seen: u64,
     /// Variables d'accès aux services de dev, données à l'agent.
     agent_env: Vec<(String, String)>,
+    /// Bac à sable de l'agent (`[sandbox]`), image prête.
+    sandbox: Option<(koudmen_box::config::Sandbox, koudmen_box::image::Image)>,
 }
 
 pub struct Daemon {
@@ -115,6 +117,7 @@ impl Daemon {
                     transcript: None,
                     output_seen: 0,
                     agent_env: Vec::new(),
+                    sandbox: None,
                 },
             );
         }
@@ -308,8 +311,8 @@ impl Daemon {
         .map_err(err)?;
 
         // Services de dev déclarés dans koudmen.toml : préparés avant l'agent, en tâche de fond.
-        let wanted = match koudmen_box::config::load(&wt.path) {
-            Ok(c) => c.map(|c| c.services).unwrap_or_default(),
+        let box_config = match koudmen_box::config::load(&wt.path) {
+            Ok(c) => c.unwrap_or_default(),
             Err(e) => {
                 if let Err(err) = worktree::discard(&project.path, &wt) {
                     tracing::warn!("nettoyage du worktree : {err}");
@@ -317,7 +320,7 @@ impl Daemon {
                 return Err(e);
             }
         };
-        let preparing = !wanted.is_empty();
+        let preparing = !box_config.services.is_empty() || box_config.sandbox.is_some();
         let at = now();
         let record = SessionRecord {
             summary: SessionSummary {
@@ -339,6 +342,7 @@ impl Daemon {
                 pr: None,
                 usage: None,
                 services: Vec::new(),
+                sandbox: None,
             },
             prompt: prompt.filter(|p| !p.trim().is_empty()),
             agent_session_id: adapter
@@ -367,6 +371,7 @@ impl Daemon {
                 transcript: None,
                 output_seen: 0,
                 agent_env: Vec::new(),
+                sandbox: None,
             },
         );
         if preparing {
@@ -404,17 +409,22 @@ impl Daemon {
             .get(id)
             .map(|e| e.record.clone())
             .ok_or_else(|| format!("session inconnue : {id}"))?;
+        let (agent_env, sandbox) = lock(&self.sessions)
+            .get(id)
+            .map(|e| (e.agent_env.clone(), e.sandbox.clone()))
+            .unwrap_or_default();
+        // Dans le bac à sable, les hooks appellent le koudmend monté par Koudmen.
+        let hook_exe = match &sandbox {
+            Some(_) => format!("{}/koudmend", koudmen_box::sandbox::BIN),
+            None => self.exe.to_string_lossy().into_owned(),
+        };
         let hook_command = format!(
             "{} hook --addr {} {}",
-            shell_quote(&self.exe.to_string_lossy()),
+            shell_quote(&hook_exe),
             shell_quote(&self.config.addr),
             shell_quote(id)
         );
         let agent_session_id = record.agent_session_id.clone().unwrap_or_default();
-        let agent_env = lock(&self.sessions)
-            .get(id)
-            .map(|e| e.agent_env.clone())
-            .unwrap_or_default();
         let ctx = LaunchContext {
             session_id: id,
             agent_session_id: &agent_session_id,
@@ -427,6 +437,16 @@ impl Daemon {
         } else {
             adapter.start_args(&ctx)
         };
+        // Bac à sable : le PTY lance `koudmend box-run`, qui lance l'agent dans le conteneur.
+        let (program, args, agent_env) = match sandbox {
+            Some((sbx, image)) => {
+                let run = self.sandbox_command(
+                    id, &record, adapter, program, &args, &agent_env, &sbx, &image,
+                )?;
+                (self.exe.clone(), run, Vec::new())
+            }
+            None => (program.to_path_buf(), args, agent_env),
+        };
         let generation = self.generations.fetch_add(1, Ordering::Relaxed);
         let weak: Weak<Self> = Arc::downgrade(self);
         let handle = tokio::runtime::Handle::current();
@@ -434,7 +454,7 @@ impl Daemon {
         let path = pty::agent_path();
         let pty = Pty::spawn(
             pty::Command {
-                program,
+                program: &program,
                 args: &args,
                 cwd: &record.summary.worktree,
                 path: &path,
@@ -457,6 +477,75 @@ impl Daemon {
             entry.reports_state = adapter.reports_state();
         }
         Ok(())
+    }
+
+    /// Prépare le bundle du bac à sable ; renvoie les arguments de `koudmend box-run`.
+    #[allow(clippy::too_many_arguments)]
+    #[cfg(target_os = "linux")]
+    fn sandbox_command(
+        &self,
+        id: &str,
+        record: &SessionRecord,
+        adapter: &dyn AgentAdapter,
+        program: &std::path::Path,
+        args: &[String],
+        env: &[(String, String)],
+        sandbox: &koudmen_box::config::Sandbox,
+        image: &koudmen_box::image::Image,
+    ) -> Result<Vec<String>> {
+        let wt = &record.summary.worktree;
+        let git_dir = koudmen_git::git(
+            wt,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )
+        .map_err(err)?;
+        let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME absent")?);
+        let host = koudmen_box::runner::host()?;
+        // Claude Code : le binaire de l'hôte est monté ; un autre agent vient de l'image.
+        let binary = (adapter.name() == "claude")
+            .then(|| program.canonicalize().unwrap_or(program.to_path_buf()));
+        let data = koudmen_proto::data_dir().ok_or("dossier de données introuvable")?;
+        let ctx = koudmen_box::sandbox::Context {
+            worktree: wt,
+            git_dir: std::path::Path::new(&git_dir),
+            home: &home,
+            agent_binary: binary.as_deref(),
+            koudmend: &self.exe,
+            token: &data.join("token"),
+            program: adapter.program(),
+            args,
+            env,
+        };
+        let spec = koudmen_box::sandbox::plan(sandbox, image, &host, &ctx);
+        let container = format!("agent-{id}");
+        let bundle = self.config.box_dir.join("bundles").join(&container);
+        koudmen_box::bundle::write(&bundle, &spec).map_err(err)?;
+        Ok(vec![
+            "box-run".into(),
+            bundle.to_string_lossy().into_owned(),
+            container,
+            self.config
+                .box_dir
+                .join("state")
+                .to_string_lossy()
+                .into_owned(),
+        ])
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[cfg(not(target_os = "linux"))]
+    fn sandbox_command(
+        &self,
+        _: &str,
+        _: &SessionRecord,
+        _: &dyn AgentAdapter,
+        _: &std::path::Path,
+        _: &[String],
+        _: &[(String, String)],
+        _: &koudmen_box::config::Sandbox,
+        _: &koudmen_box::image::Image,
+    ) -> Result<Vec<String>> {
+        Err("bac à sable disponible sous Linux et WSL2 seulement".into())
     }
 
     async fn on_exit(&self, id: &str, generation: u64, success: bool) {
@@ -510,10 +599,8 @@ impl Daemon {
         let path = pty::agent_path();
         let program = pty::find_in_path(adapter.program(), &path)
             .ok_or_else(|| format!("agent introuvable : `{}`", adapter.program()))?;
-        let wanted = koudmen_box::config::load(&record.summary.worktree)?
-            .map(|c| c.services)
-            .unwrap_or_default();
-        if !wanted.is_empty() {
+        let box_config = koudmen_box::config::load(&record.summary.worktree)?.unwrap_or_default();
+        if !box_config.services.is_empty() || box_config.sandbox.is_some() {
             self.set_state(
                 id,
                 SessionState::Preparing,
@@ -556,13 +643,14 @@ impl Daemon {
     async fn prepare_and_launch(self: &Arc<Self>, id: &str, resume: bool, cols: u16, rows: u16) {
         let Ok(record) = self.record(id) else { return };
         let s = record.summary;
-        let wanted = match koudmen_box::config::load(&s.worktree) {
-            Ok(c) => c.map(|c| c.services).unwrap_or_default(),
+        let box_config = match koudmen_box::config::load(&s.worktree) {
+            Ok(c) => c.unwrap_or_default(),
             Err(e) => {
                 self.set_state(id, SessionState::Failed, Some(e)).await;
                 return;
             }
         };
+        let wanted = box_config.services;
         let set_services = |d: &Self, list: Vec<ServiceInfo>| {
             if let Some(e) = lock(&d.sessions).get_mut(id) {
                 e.record.summary.services = list;
@@ -623,8 +711,36 @@ impl Daemon {
             }
             set_services(self, infos.clone());
         }
+        // Bac à sable de l'agent : son image doit être là avant le lancement.
+        let mut sandbox = None;
+        if let Some(sbx) = box_config.sandbox {
+            if koudmen_box::supported() {
+                let why = format!("Préparation du bac à sable ({})…", sbx.image);
+                self.set_state(id, SessionState::Preparing, Some(why)).await;
+                match self.services.image(&sbx.image).await {
+                    Ok(image) => sandbox = Some((sbx, image)),
+                    Err(e) => {
+                        self.services.release(id);
+                        self.set_state(
+                            id,
+                            SessionState::Failed,
+                            Some(format!("Bac à sable : {e}")),
+                        )
+                        .await;
+                        return;
+                    }
+                }
+            } else {
+                note = Some(
+                    "Bac à sable ignoré : conteneurs disponibles sous Linux et WSL2 seulement"
+                        .into(),
+                );
+            }
+        }
         if let Some(e) = lock(&self.sessions).get_mut(id) {
             e.agent_env = env;
+            e.record.summary.sandbox = sandbox.as_ref().map(|(sbx, _)| sbx.image.clone());
+            e.sandbox = sandbox;
         }
         let adapter = self.adapter(&s.agent);
         let path = pty::agent_path();
