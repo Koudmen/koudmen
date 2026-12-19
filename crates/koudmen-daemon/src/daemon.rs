@@ -9,9 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use koudmen_agents::{
-    AgentAdapter, Generic, LaunchContext, adapter_for, hook_transition, shell_quote,
-};
+use koudmen_agents::{AgentAdapter, Catalog, Generic, LaunchContext, hook_transition, shell_quote};
 use koudmen_proto::{Event, Project, SessionState, SessionSummary};
 use koudmen_store::{SessionRecord, Store};
 use tokio::sync::broadcast;
@@ -19,6 +17,7 @@ use tokio::sync::broadcast;
 use crate::pty::{self, Pty, lock, now};
 use crate::services::Services;
 use koudmen_git::{diff, worktree};
+use koudmen_proto::{AgentInfo, Review, ReviewStatus};
 use koudmen_proto::{DiffFile, Goal, GoalStatus, JournalEntry, PullRequest, Task};
 use koudmen_proto::{ServiceInfo, ServiceState};
 
@@ -35,8 +34,18 @@ pub struct Config {
     /// Découpeur imposé (`koudmend --planner "cmd args"`), qui reçoit la consigne en dernier
     /// argument ; sinon `claude -p` en lecture seule.
     pub planner: Option<(String, Vec<String>)>,
+    /// Relecteur imposé (`koudmend --reviewer "cmd args"`), même convention ; sinon `claude -p`.
+    pub reviewer: Option<(String, Vec<String>)>,
     /// Dossier de koudmen-box : images, volumes, bundles, journaux des services.
     pub box_dir: PathBuf,
+}
+
+/// Agent, modèle et effort demandés pour une session ; vides : ceux du projet.
+#[derive(Debug, Clone, Default)]
+pub struct AgentChoice {
+    pub agent: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 struct Entry {
@@ -68,6 +77,8 @@ pub struct Daemon {
     /// Binaire `koudmend` appelé par les hooks des agents.
     exe: PathBuf,
     services: Services,
+    /// Agents connus : `agents.toml` intégré et celui du dossier de données.
+    catalog: Catalog,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -92,6 +103,11 @@ pub fn idle_transition(
 impl Daemon {
     /// Ouvre la base ; les sessions qui tournaient au dernier arrêt passent en « Arrêtée ».
     pub async fn open(store: Store, config: Config) -> Result<Arc<Self>> {
+        let user_agents = koudmen_proto::data_dir().map(|d| d.join("agents.toml"));
+        let catalog = Catalog::load(user_agents.as_deref()).unwrap_or_else(|e| {
+            tracing::warn!("agents.toml ignoré : {e}");
+            Catalog::builtin()
+        });
         let projects = store.projects().await.map_err(err)?;
         let mut sessions = BTreeMap::new();
         for mut record in store.sessions().await.map_err(err)? {
@@ -105,7 +121,7 @@ impl Daemon {
                     .await
                     .map_err(err)?;
             }
-            let reports_state = adapter_for(&record.summary.agent).reports_state();
+            let reports_state = catalog.adapter(&record.summary.agent).reports_state();
             sessions.insert(
                 record.summary.id.clone(),
                 Entry {
@@ -134,6 +150,7 @@ impl Daemon {
             generations: AtomicU64::new(1),
             exe,
             services,
+            catalog,
         }))
     }
 
@@ -200,8 +217,24 @@ impl Daemon {
                 program: program.clone(),
                 args: args.clone(),
             }),
-            None => adapter_for(agent),
+            None => self.catalog.adapter(agent),
         }
+    }
+
+    /// Agents du catalogue, et s'ils sont installés.
+    pub fn agents(&self) -> Vec<AgentInfo> {
+        let path = pty::agent_path();
+        self.catalog
+            .iter()
+            .map(|(id, spec)| AgentInfo {
+                id: id.clone(),
+                name: spec.name.clone(),
+                program: spec.program.clone(),
+                installed: pty::find_in_path(&spec.program, &path).is_some(),
+                models: spec.models.clone(),
+                efforts: spec.efforts.clone(),
+            })
+            .collect()
     }
 
     // ---- Projets ----
@@ -273,12 +306,14 @@ impl Daemon {
 
     // ---- Sessions ----
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn create_session(
         self: &Arc<Self>,
         project_id: &str,
         title: &str,
         prompt: Option<String>,
         base_branch: Option<String>,
+        choice: AgentChoice,
         cols: u16,
         rows: u16,
     ) -> Result<SessionSummary> {
@@ -288,7 +323,12 @@ impl Daemon {
             .find(|p| p.id == project_id)
             .ok_or_else(|| format!("projet inconnu : {project_id}"))?;
         self.check_capacity()?;
-        let adapter = self.adapter(&project.agent);
+        let agent = choice
+            .agent
+            .clone()
+            .filter(|a| !a.trim().is_empty())
+            .unwrap_or_else(|| project.agent.clone());
+        let adapter = self.adapter(agent.trim());
         let path = pty::agent_path();
         let program = pty::find_in_path(adapter.program(), &path).ok_or_else(|| {
             format!(
@@ -343,6 +383,9 @@ impl Daemon {
                 usage: None,
                 services: Vec::new(),
                 sandbox: None,
+                model: choice.model.filter(|m| !m.trim().is_empty()),
+                effort: choice.effort.filter(|e| !e.trim().is_empty()),
+                review: None,
             },
             prompt: prompt.filter(|p| !p.trim().is_empty()),
             agent_session_id: adapter
@@ -431,6 +474,8 @@ impl Daemon {
             title: &record.summary.title,
             prompt: record.prompt.as_deref(),
             hook_command: &hook_command,
+            model: record.summary.model.as_deref(),
+            effort: record.summary.effort.as_deref(),
         };
         let args = if resume {
             adapter.resume_args(&ctx)
@@ -480,7 +525,41 @@ impl Daemon {
             entry.generation = generation;
             entry.reports_state = adapter.reports_state();
         }
+        // Agent sans argument de consigne : on la tape quand il est prêt.
+        if !resume
+            && adapter.types_prompt()
+            && let Some(prompt) = record.prompt.clone()
+        {
+            let d = self.clone();
+            let id = id.to_owned();
+            tokio::spawn(async move { d.type_prompt_when_ready(&id, generation, &prompt).await });
+        }
         Ok(())
+    }
+
+    /// Attend que l'agent ait fini d'afficher son accueil (1,5 s sans sortie), puis tape la
+    /// consigne. Abandonne si l'agent a été relancé entre-temps.
+    async fn type_prompt_when_ready(&self, id: &str, generation: u64, prompt: &str) {
+        let (mut seen, mut quiet) = (0u64, 0u32);
+        for _ in 0..60 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let Some(pty) = lock(&self.sessions)
+                .get(id)
+                .filter(|e| e.generation == generation)
+                .and_then(|e| e.pty.clone())
+            else {
+                return;
+            };
+            let (fresh, now_seen) = pty.output_since(seen);
+            seen = now_seen;
+            quiet = if fresh.is_empty() { quiet + 1 } else { 0 };
+            if seen > 0 && quiet >= 6 {
+                break;
+            }
+        }
+        if let Err(e) = self.send_message(id, prompt).await {
+            tracing::warn!(%id, "consigne : {e}");
+        }
     }
 
     /// Prépare le bundle du bac à sable ; renvoie les arguments de `koudmend box-run`.
@@ -588,6 +667,82 @@ impl Daemon {
         cols: u16,
         rows: u16,
     ) -> Result<SessionSummary> {
+        self.relaunch(id, true, cols, rows).await
+    }
+
+    /// Change l'agent, le modèle ou l'effort d'une session, puis la relance dans son worktree.
+    /// Même agent : la conversation est reprise avec les nouveaux réglages. Autre agent : il
+    /// repart de la consigne d'origine et de l'état du worktree.
+    pub async fn switch_agent(
+        self: &Arc<Self>,
+        id: &str,
+        choice: AgentChoice,
+        cols: u16,
+        rows: u16,
+    ) -> Result<SessionSummary> {
+        let mut record = self.record(id)?;
+        if record.summary.state == SessionState::Done {
+            return Err("Session terminée : crée-en une nouvelle.".into());
+        }
+        let agent = choice
+            .agent
+            .filter(|a| !a.trim().is_empty())
+            .map(|a| a.trim().to_owned())
+            .unwrap_or_else(|| record.summary.agent.clone());
+        let adapter = self.adapter(&agent);
+        let path = pty::agent_path();
+        pty::find_in_path(adapter.program(), &path)
+            .ok_or_else(|| format!("agent introuvable : `{}`", adapter.program()))?;
+        let same = adapter.name() == record.summary.agent;
+        if !record.summary.state.is_terminal() {
+            self.stop_session(id, "Changement d'agent…").await?;
+        }
+        record.summary.agent = adapter.name().to_owned();
+        record.summary.model = choice.model.filter(|m| !m.trim().is_empty());
+        record.summary.effort = choice.effort.filter(|e| !e.trim().is_empty());
+        if !same {
+            let base = self.base_of(&record.summary);
+            let original = record.prompt.clone().unwrap_or_default();
+            record.prompt = Some(format!(
+                "Tu reprends une tâche commencée par un autre agent dans ce worktree (branche {}). \
+                 Regarde où elle en est (`git status`, `git log {base}..HEAD`, `git diff`) et \
+                 termine-la. Consigne d'origine : {original}",
+                record.summary.branch
+            ));
+            record.agent_session_id = adapter
+                .reports_state()
+                .then(|| uuid::Uuid::new_v4().to_string());
+        }
+        self.store.update_agent(&record).await.map_err(err)?;
+        if let Some(e) = lock(&self.sessions).get_mut(id) {
+            e.record.summary.agent = record.summary.agent.clone();
+            e.record.summary.model = record.summary.model.clone();
+            e.record.summary.effort = record.summary.effort.clone();
+            e.record.prompt = record.prompt.clone();
+            e.record.agent_session_id = record.agent_session_id.clone();
+            e.transcript = None;
+        }
+        self.journal_add(
+            id,
+            "agent",
+            serde_json::json!({
+                "agent": record.summary.agent,
+                "model": record.summary.model,
+                "effort": record.summary.effort,
+            }),
+        )
+        .await;
+        self.relaunch(id, same, cols, rows).await
+    }
+
+    /// Relance l'agent d'une session arrêtée : reprise de la conversation, ou nouveau départ.
+    async fn relaunch(
+        self: &Arc<Self>,
+        id: &str,
+        resume: bool,
+        cols: u16,
+        rows: u16,
+    ) -> Result<SessionSummary> {
         let (record, project_agent) = {
             let sessions = lock(&self.sessions);
             let entry = sessions
@@ -618,10 +773,10 @@ impl Daemon {
             )
             .await;
             let (d, sid) = (self.clone(), id.to_owned());
-            tokio::spawn(async move { d.prepare_and_launch(&sid, true, cols, rows).await });
+            tokio::spawn(async move { d.prepare_and_launch(&sid, resume, cols, rows).await });
             return self.record(id).map(|r| r.summary);
         }
-        self.launch(id, adapter.as_ref(), &program, true, cols, rows)?;
+        self.launch(id, adapter.as_ref(), &program, resume, cols, rows)?;
         self.set_state(id, SessionState::Running, None).await;
         self.sessions()
             .into_iter()
@@ -951,8 +1106,19 @@ impl Daemon {
                     .iter()
                     .filter(|(_, e)| !e.reports_state)
                     .filter_map(|(id, e)| {
-                        let idle = now().saturating_sub(e.pty.as_ref()?.last_output());
-                        idle_transition(e.record.summary.state, idle).map(|t| (id.clone(), t))
+                        let pty = e.pty.as_ref()?;
+                        let idle = now().saturating_sub(pty.last_output());
+                        let s = &e.record.summary;
+                        // Un dialogue (confiance, choix, quota) attend une saisie : une interface
+                        // qui se redessine ne veut pas dire que l'agent est reparti.
+                        let dialog = s.state == SessionState::WaitingForUser
+                            && s.attention
+                                .as_deref()
+                                .is_some_and(|a| !a.starts_with("Aucune sortie"));
+                        if dialog && pty.last_input() < s.updated_at {
+                            return None;
+                        }
+                        idle_transition(s.state, idle).map(|t| (id.clone(), t))
                     })
                     .collect();
                 // Limite d'usage de l'abonnement annoncée par l'agent : la session t'attend.
@@ -1219,6 +1385,11 @@ impl Daemon {
                         &t.title,
                         Some(t.prompt.clone()),
                         None,
+                        AgentChoice {
+                            agent: t.agent.clone(),
+                            model: t.model.clone(),
+                            effort: t.effort.clone(),
+                        },
                         100,
                         30,
                     )
@@ -1380,7 +1551,7 @@ impl Daemon {
     }
 
     /// Merge la PR ; le relevé suivant voit « mergée » et nettoie.
-    pub async fn merge_pr(&self, id: &str) -> Result<()> {
+    pub async fn merge_pr(self: &Arc<Self>, id: &str) -> Result<()> {
         let s = self.record(id)?.summary;
         let pr = s.pr.ok_or("La session n'a pas de PR.")?;
         let wt = s.worktree.clone();
@@ -1398,7 +1569,7 @@ impl Daemon {
     }
 
     /// Relève la PR et applique la décision de `koudmen-scm`.
-    pub async fn refresh_pr(&self, id: &str) -> Result<()> {
+    pub async fn refresh_pr(self: &Arc<Self>, id: &str) -> Result<()> {
         let s = self.record(id)?.summary;
         let Some(number) = s.pr.as_ref().map(|p| p.number) else {
             return Ok(());
@@ -1424,7 +1595,33 @@ impl Daemon {
             e.record.summary.pr = Some(pr.clone());
             (e.record.summary.state, e.evaluated.clone())
         };
-        let decision = koudmen_scm::decide(&pr, last.as_ref(), &base);
+        let mut decision = koudmen_scm::decide(&pr, last.as_ref(), &base);
+        // Relecteur (`[review]` de koudmen.toml) : chaque nouveau commit est relu, et la PR
+        // n'est « prête » qu'une fois approuvée par lui.
+        let review = self.review_config(&s);
+        if review.is_some() && !pr.merged && !pr.closed && !pr.head.is_empty() {
+            let current = s.review.as_ref().filter(|r| r.head == pr.head);
+            let status = match current.map(|r| r.status) {
+                None => {
+                    self.spawn_review(id, &pr.head);
+                    Some(ReviewStatus::Running)
+                }
+                status => status,
+            };
+            match status {
+                Some(ReviewStatus::Running) if decision.state == SessionState::ReadyToMerge => {
+                    decision.state = SessionState::PrOpen;
+                    decision.attention = "Relecture en cours".into();
+                }
+                Some(ReviewStatus::ChangesRequested)
+                    if decision.state == SessionState::ReadyToMerge =>
+                {
+                    decision.state = SessionState::NeedsFix;
+                    decision.attention = "Le relecteur demande des corrections".into();
+                }
+                _ => {}
+            }
+        }
         // L'agent travaille ou attend une réponse : on n'interrompt pas, on réévaluera.
         let idle = matches!(
             state,
@@ -1457,6 +1654,136 @@ impl Daemon {
         }
         self.publish_session(id);
         Ok(())
+    }
+
+    fn review_config(&self, s: &SessionSummary) -> Option<koudmen_box::config::Review> {
+        koudmen_box::config::load(&s.worktree)
+            .ok()
+            .flatten()?
+            .review
+    }
+
+    /// Relance le relecteur sur le commit de tête de la PR (action de l'interface).
+    pub async fn review_session(self: &Arc<Self>, id: &str) -> Result<()> {
+        let s = self.record(id)?.summary;
+        let head =
+            s.pr.as_ref()
+                .map(|p| p.head.clone())
+                .filter(|h| !h.is_empty())
+                .ok_or("Pas de PR à relire : ouvre-la d'abord.")?;
+        self.spawn_review(id, &head);
+        Ok(())
+    }
+
+    /// Lance le relecteur headless sur `head`, en tâche de fond. Son avis est rangé dans la
+    /// session ; des corrections demandées partent au worker s'il est au repos.
+    fn spawn_review(self: &Arc<Self>, id: &str, head: &str) {
+        let Ok(s) = self.record(id).map(|r| r.summary) else {
+            return;
+        };
+        let config = self.review_config(&s).unwrap_or_default();
+        let running = Review {
+            head: head.to_owned(),
+            status: ReviewStatus::Running,
+            text: String::new(),
+            at: now(),
+        };
+        if let Some(e) = lock(&self.sessions).get_mut(id) {
+            e.record.summary.review = Some(running);
+        }
+        self.publish_session(id);
+        let base = self.base_of(&s);
+        let prompt = koudmen_orchestrator::review_prompt(&base, config.instructions.as_deref());
+        let (program, mut args) = self.config.reviewer.clone().unwrap_or_else(|| {
+            let mut args: Vec<String> = ["--output-format", "json", "--permission-mode", "plan"]
+                .map(str::to_owned)
+                .to_vec();
+            if let Some(model) = &config.model {
+                args.extend(["--model".to_owned(), model.clone()]);
+            }
+            args.push("-p".into());
+            ("claude".to_owned(), args)
+        });
+        args.push(prompt);
+        let (d, id, head, wt) = (self.clone(), id.to_owned(), head.to_owned(), s.worktree);
+        tokio::spawn(async move {
+            let path = pty::agent_path();
+            let (status, text) = tokio::task::spawn_blocking(move || {
+                let Some(program) = pty::find_in_path(&program, &path) else {
+                    return (
+                        ReviewStatus::Failed,
+                        format!("relecteur introuvable : `{program}`"),
+                    );
+                };
+                match std::process::Command::new(program)
+                    .args(&args)
+                    .current_dir(&wt)
+                    .env("PATH", &path)
+                    .stdin(std::process::Stdio::null())
+                    .output()
+                {
+                    Ok(out) => {
+                        koudmen_orchestrator::parse_review(&String::from_utf8_lossy(&out.stdout))
+                    }
+                    Err(e) => (ReviewStatus::Failed, e.to_string()),
+                }
+            })
+            .await
+            .unwrap_or_else(|e| (ReviewStatus::Failed, e.to_string()));
+            let review = Review {
+                head: head.clone(),
+                status,
+                text: text.clone(),
+                at: now(),
+            };
+            // Un commit plus récent a pu arriver : seul l'avis sur la tête courante compte.
+            let state = {
+                let mut sessions = lock(&d.sessions);
+                let Some(e) = sessions.get_mut(&id) else {
+                    return;
+                };
+                let current = e.record.summary.pr.as_ref().map(|p| p.head.as_str());
+                if current != Some(head.as_str()) {
+                    return;
+                }
+                e.record.summary.review = Some(review.clone());
+                e.record.summary.state
+            };
+            if let Err(e) = d.store.update_review(&id, Some(&review)).await {
+                tracing::warn!(%id, "enregistrement de la relecture : {e}");
+            }
+            d.journal_add(
+                &id,
+                "review",
+                serde_json::json!({ "status": format!("{status:?}"), "text": text }),
+            )
+            .await;
+            let idle = matches!(
+                state,
+                SessionState::PrOpen | SessionState::ReadyToMerge | SessionState::NeedsFix
+            );
+            if status == ReviewStatus::ChangesRequested && idle {
+                let message = format!(
+                    "Le relecteur de Koudmen demande des corrections sur ta PR. Corrige, \
+                     vérifie, commite et pousse :\n{text}"
+                );
+                if let Err(e) = d.send_message(&id, &message).await {
+                    tracing::warn!(%id, "message au worker : {e}");
+                }
+                d.set_state(
+                    &id,
+                    SessionState::NeedsFix,
+                    Some("Le relecteur demande des corrections".into()),
+                )
+                .await;
+            } else if status == ReviewStatus::Approved && state == SessionState::PrOpen {
+                // Relecture finie : la décision PR/CI reprend la main.
+                if let Err(e) = d.refresh_pr(&id).await {
+                    tracing::warn!(%id, "PR : {e}");
+                }
+            }
+            d.publish_session(&id);
+        });
     }
 
     /// PR mergée : arrête l'agent, retire le worktree (s'il est propre) et la branche locale.
@@ -1604,6 +1931,7 @@ mod tests {
                 agent_override: agent
                     .map(|(p, a)| (p.to_owned(), a.iter().map(|s| (*s).to_owned()).collect())),
                 planner: None,
+                reviewer: None,
                 box_dir: std::env::temp_dir().join("koudmen-box-tests"),
             },
         )
@@ -1637,7 +1965,7 @@ mod tests {
         let (d, repo) = daemon(Some(("koudmen-agent-qui-n-existe-pas", &[]))).await;
         let p = d.add_project(repo.clone()).await.expect("projet");
         let e = d
-            .create_session(&p.id, "x", None, None, 80, 24)
+            .create_session(&p.id, "x", None, None, AgentChoice::default(), 80, 24)
             .await
             .expect_err("agent absent");
         assert!(e.contains("introuvable"), "{e}");
@@ -1652,15 +1980,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn agent_model_and_switch() {
+        let (d, repo) = daemon(None).await;
+        let p = d.add_project(repo).await.expect("projet");
+        let choice = AgentChoice {
+            agent: Some("sleep 30".into()),
+            model: Some("m1".into()),
+            effort: None,
+        };
+        let s = d
+            .create_session(&p.id, "Un", Some("Fais X".into()), None, choice, 80, 24)
+            .await
+            .expect("session");
+        assert_eq!(
+            (s.agent.as_str(), s.model.as_deref()),
+            ("sleep", Some("m1"))
+        );
+
+        // Autre agent : relancé dans le même worktree, avec une consigne de reprise.
+        let s2 = d
+            .switch_agent(
+                &s.id,
+                AgentChoice {
+                    agent: Some("cat".into()),
+                    model: None,
+                    effort: Some("high".into()),
+                },
+                80,
+                24,
+            )
+            .await
+            .expect("changement");
+        assert_eq!(s2.agent, "cat");
+        assert_eq!((s2.model, s2.effort.as_deref()), (None, Some("high")));
+        assert_eq!(s2.state, SessionState::Running);
+        assert_eq!(s2.worktree, s.worktree);
+        let record = d.record(&s.id).expect("session");
+        assert!(record.prompt.unwrap_or_default().contains("Fais X"));
+        assert!(d.pty(&s.id).is_some());
+
+        // Agent absent : refus, la session continue.
+        assert!(
+            d.switch_agent(
+                &s.id,
+                AgentChoice {
+                    agent: Some("pas-un-agent-koudmen".into()),
+                    ..Default::default()
+                },
+                80,
+                24
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(d.sessions()[0].state, SessionState::Running);
+        d.stop_session(&s.id, "fin").await.expect("arrêt");
+    }
+
+    #[tokio::test]
     async fn capacity_stop_resume_and_remove() {
         let (d, repo) = daemon(Some(("sleep", &["30"]))).await;
         let p = d.add_project(repo).await.expect("projet");
         let s = d
-            .create_session(&p.id, "Un", None, None, 80, 24)
+            .create_session(&p.id, "Un", None, None, AgentChoice::default(), 80, 24)
             .await
             .expect("session");
         let e = d
-            .create_session(&p.id, "Deux", None, None, 80, 24)
+            .create_session(&p.id, "Deux", None, None, AgentChoice::default(), 80, 24)
             .await
             .expect_err("limite de 1");
         assert!(e.contains("maximum"), "{e}");

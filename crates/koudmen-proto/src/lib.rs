@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 /// Version du protocole, vérifiée à la connexion.
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// Adresse TCP locale par défaut du daemon (Windows → WSL2).
 pub const DEFAULT_ADDR: &str = "127.0.0.1:47321";
@@ -43,6 +43,13 @@ pub enum Request {
         /// Branche de départ ; celle du projet si absente.
         #[serde(default)]
         base_branch: Option<String>,
+        /// Agent (identifiant du catalogue ou commande) ; celui du projet si absent.
+        #[serde(default)]
+        agent: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        effort: Option<String>,
         cols: u16,
         rows: u16,
     },
@@ -113,6 +120,24 @@ pub enum Request {
     GetBoxConfig {
         project_id: String,
     },
+    /// Agents du catalogue, avec ceux qui sont installés.
+    ListAgents,
+    /// Change l'agent, le modèle ou l'effort d'une session. Même agent : réglé dans la
+    /// conversation quand il le permet ; sinon l'agent est relancé dans le même worktree.
+    SwitchAgent {
+        id: String,
+        agent: String,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        effort: Option<String>,
+        cols: u16,
+        rows: u16,
+    },
+    /// Relance l'agent relecteur sur la PR de la session.
+    ReviewSession {
+        id: String,
+    },
     /// Envoyé par un hook de l'agent (`koudmend hook`).
     Hook {
         session_id: String,
@@ -171,6 +196,9 @@ pub enum Response {
     Journal {
         entries: Vec<JournalEntry>,
     },
+    Agents {
+        agents: Vec<AgentInfo>,
+    },
     Error {
         message: String,
     },
@@ -228,6 +256,13 @@ pub struct Task {
     /// Indices (à partir de 0) des tâches à merger avant celle-ci.
     #[serde(default)]
     pub depends_on: Vec<usize>,
+    /// Agent, modèle et effort de la tâche ; ceux du projet si absents.
+    #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
     #[serde(default)]
     pub session_id: Option<String>,
 }
@@ -296,6 +331,50 @@ pub struct SessionSummary {
     /// Image du bac à sable où tourne l'agent, s'il y en a un.
     #[serde(default)]
     pub sandbox: Option<String>,
+    /// Modèle et effort choisis (sinon ceux de l'agent).
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    /// Dernière relecture de la PR par l'agent relecteur.
+    #[serde(default)]
+    pub review: Option<Review>,
+}
+
+/// Un agent du catalogue (`agents.toml`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct AgentInfo {
+    pub id: String,
+    pub name: String,
+    pub program: String,
+    /// Trouvé dans le PATH du daemon.
+    pub installed: bool,
+    #[serde(default)]
+    pub models: Vec<String>,
+    #[serde(default)]
+    pub efforts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewStatus {
+    #[default]
+    Running,
+    Approved,
+    ChangesRequested,
+    Failed,
+}
+
+/// Avis de l'agent relecteur sur un commit de la PR.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Review {
+    /// Commit relu.
+    pub head: String,
+    pub status: ReviewStatus,
+    /// Ce que le relecteur a écrit (ou l'erreur).
+    #[serde(default)]
+    pub text: String,
+    pub at: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -557,6 +636,9 @@ mod tests {
                 error: None,
             }],
             sandbox: Some("debian:bookworm-slim".into()),
+            model: None,
+            effort: None,
+            review: None,
         }
     }
 
@@ -572,12 +654,14 @@ mod tests {
                     prompt: "Ajoute le champ".into(),
                     depends_on: vec![],
                     session_id: Some("entite".into()),
+                    ..Default::default()
                 },
                 Task {
                     title: "Endpoint".into(),
                     prompt: "Ajoute l'endpoint".into(),
                     depends_on: vec![0],
                     session_id: None,
+                    ..Default::default()
                 },
             ],
             max_parallel: 2,
@@ -612,6 +696,9 @@ mod tests {
                 title: "Fix bug".into(),
                 prompt: Some("Corrige le bug".into()),
                 base_branch: None,
+                agent: None,
+                model: None,
+                effort: None,
                 cols: 80,
                 rows: 24,
             },

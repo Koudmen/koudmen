@@ -16,7 +16,7 @@ mod services;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use daemon::{Config, Daemon};
+use daemon::{AgentChoice, Config, Daemon};
 use koudmen_proto::{DEFAULT_ADDR, Event, PROTOCOL_VERSION, Request, Response, TerminalInput};
 use koudmen_store::Store;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
@@ -24,7 +24,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast::error::RecvError;
 
-const USAGE: &str = "usage : koudmend [--addr ADDR] [--max-sessions N] [--planner CMD] [--version] [-- commande args…]\n        koudmend hook [--addr ADDR] <session>";
+const USAGE: &str = "usage : koudmend [--addr ADDR] [--max-sessions N] [--planner CMD] [--reviewer CMD] [--version] [-- commande args…]\n        koudmend hook [--addr ADDR] <session>";
 
 enum Mode {
     Serve(Config),
@@ -45,6 +45,7 @@ fn parse_args() -> Result<Option<Mode>, String> {
     let mut max_sessions = 4;
     let mut agent_override = None;
     let mut planner = None;
+    let mut reviewer = None;
     let mut hook_session = None;
     let mut is_hook = false;
     let mut it = std::env::args().skip(1).peekable();
@@ -84,6 +85,12 @@ fn parse_args() -> Result<Option<Mode>, String> {
                 let program = words.next().ok_or("--planner attend une commande")?;
                 planner = Some((program, words.collect()));
             }
+            "--reviewer" => {
+                let cmd = it.next().ok_or("--reviewer attend une commande")?;
+                let mut words = cmd.split_whitespace().map(str::to_owned);
+                let program = words.next().ok_or("--reviewer attend une commande")?;
+                reviewer = Some((program, words.collect()));
+            }
             "--" if !is_hook => {
                 let program = it.next().ok_or("`--` doit être suivi d'une commande")?;
                 agent_override = Some((program, it.by_ref().collect()));
@@ -103,6 +110,7 @@ fn parse_args() -> Result<Option<Mode>, String> {
         max_sessions,
         agent_override,
         planner,
+        reviewer,
         box_dir: PathBuf::new(),
     })))
 }
@@ -422,11 +430,26 @@ async fn respond(request: Request, daemon: &Arc<Daemon>) -> Response {
             title,
             prompt,
             base_branch,
+            agent,
+            model,
+            effort,
             cols,
             rows,
         } => reply(
             daemon
-                .create_session(&project_id, &title, prompt, base_branch, cols, rows)
+                .create_session(
+                    &project_id,
+                    &title,
+                    prompt,
+                    base_branch,
+                    AgentChoice {
+                        agent,
+                        model,
+                        effort,
+                    },
+                    cols,
+                    rows,
+                )
                 .await,
             |session| Response::SessionCreated {
                 session: Box::new(session),
@@ -443,6 +466,34 @@ async fn respond(request: Request, daemon: &Arc<Daemon>) -> Response {
                 }
             })
         }
+        Request::ListAgents => Response::Agents {
+            agents: daemon.agents(),
+        },
+        Request::SwitchAgent {
+            id,
+            agent,
+            model,
+            effort,
+            cols,
+            rows,
+        } => reply(
+            daemon
+                .switch_agent(
+                    &id,
+                    AgentChoice {
+                        agent: Some(agent),
+                        model,
+                        effort,
+                    },
+                    cols,
+                    rows,
+                )
+                .await,
+            |session| Response::SessionCreated {
+                session: Box::new(session),
+            },
+        ),
+        Request::ReviewSession { id } => reply(daemon.review_session(&id).await, |()| Response::Ok),
         Request::RemoveSession { id } => reply(daemon.remove_session(&id).await, |()| Response::Ok),
         Request::Hook {
             session_id,

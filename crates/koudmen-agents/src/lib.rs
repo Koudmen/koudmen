@@ -10,6 +10,9 @@
 
 use koudmen_proto::SessionState;
 
+pub mod catalog;
+pub use catalog::Catalog;
+
 /// Ce qu'il faut pour composer la ligne de commande d'une session.
 pub struct LaunchContext<'a> {
     /// Identifiant Koudmen de la session.
@@ -20,6 +23,9 @@ pub struct LaunchContext<'a> {
     pub prompt: Option<&'a str>,
     /// Commande shell que les hooks de l'agent exécutent (`koudmend hook …`).
     pub hook_command: &'a str,
+    /// Modèle et niveau d'effort choisis pour la session (sinon ceux de l'agent).
+    pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
 }
 
 pub trait AgentAdapter: Send + Sync {
@@ -31,6 +37,10 @@ pub trait AgentAdapter: Send + Sync {
     fn resume_args(&self, ctx: &LaunchContext) -> Vec<String>;
     /// `true` si l'agent signale son état par des hooks ; sinon, heuristique d'inactivité.
     fn reports_state(&self) -> bool;
+    /// `true` si la consigne se tape dans le terminal une fois l'agent prêt (pas d'argument).
+    fn types_prompt(&self) -> bool {
+        false
+    }
 }
 
 /// Claude Code en mode interactif, état lu par ses hooks.
@@ -57,6 +67,18 @@ impl ClaudeCode {
     }
 }
 
+impl ClaudeCode {
+    fn options(ctx: &LaunchContext) -> Vec<String> {
+        let mut args = Vec::new();
+        for (flag, value) in [("--model", ctx.model), ("--effort", ctx.effort)] {
+            if let Some(v) = value.filter(|v| !v.trim().is_empty()) {
+                args.extend([flag.to_owned(), v.to_owned()]);
+            }
+        }
+        args
+    }
+}
+
 impl AgentAdapter for ClaudeCode {
     fn name(&self) -> &str {
         "claude"
@@ -75,6 +97,7 @@ impl AgentAdapter for ClaudeCode {
             "--settings".into(),
             Self::hook_settings(ctx.hook_command).to_string(),
         ];
+        args.extend(Self::options(ctx));
         if let Some(prompt) = ctx.prompt.filter(|p| !p.trim().is_empty()) {
             args.push(prompt.into());
         }
@@ -82,12 +105,14 @@ impl AgentAdapter for ClaudeCode {
     }
 
     fn resume_args(&self, ctx: &LaunchContext) -> Vec<String> {
-        vec![
+        let mut args = vec![
             "--resume".into(),
             ctx.agent_session_id.into(),
             "--settings".into(),
             Self::hook_settings(ctx.hook_command).to_string(),
-        ]
+        ];
+        args.extend(Self::options(ctx));
+        args
     }
 
     fn reports_state(&self) -> bool {
@@ -123,20 +148,6 @@ impl AgentAdapter for Generic {
 
     fn reports_state(&self) -> bool {
         false
-    }
-}
-
-/// Adaptateur de l'agent d'un projet : `claude` → Claude Code, autre chose → commande générique.
-pub fn adapter_for(agent: &str) -> Box<dyn AgentAdapter> {
-    match agent {
-        "" | "claude" => Box::new(ClaudeCode),
-        other => {
-            let mut words = other.split_whitespace().map(str::to_owned);
-            Box::new(Generic {
-                program: words.next().unwrap_or_default(),
-                args: words.collect(),
-            })
-        }
     }
 }
 
@@ -177,6 +188,8 @@ mod tests {
             title: "Corrige le bug",
             prompt,
             hook_command: "'/usr/bin/koudmend' hook fix",
+            model: None,
+            effort: None,
         }
     }
 
@@ -222,13 +235,27 @@ mod tests {
 
     #[test]
     fn generic_agents() {
-        let a = adapter_for("aider --model sonnet");
+        let c = Catalog::builtin();
+        let a = c.adapter("aider --model sonnet");
         assert_eq!((a.name(), a.program()), ("aider", "aider"));
         assert_eq!(a.start_args(&ctx(None)), ["--model", "sonnet"]);
         assert!(!a.reports_state());
-        assert_eq!(adapter_for("claude").name(), "claude");
-        assert_eq!(adapter_for("").name(), "claude");
-        assert_eq!(adapter_for("/opt/bin/codex").name(), "codex");
+        assert_eq!(c.adapter("claude").name(), "claude");
+        assert_eq!(c.adapter("").name(), "claude");
+        assert_eq!(c.adapter("/opt/bin/codex").name(), "codex");
+    }
+
+    #[test]
+    fn claude_model_and_effort() {
+        let mut c = ctx(None);
+        c.model = Some("opus");
+        c.effort = Some("high");
+        let start = ClaudeCode.start_args(&c);
+        assert_eq!(start[6..], ["--model", "opus", "--effort", "high"]);
+        assert_eq!(
+            ClaudeCode.resume_args(&c)[4..],
+            ["--model", "opus", "--effort", "high"]
+        );
     }
 
     #[test]
@@ -352,7 +379,7 @@ pub fn trust_prompt(screen: &str) -> Option<String> {
     ]
     .iter()
     .any(|k| l.contains(k))
-    .then(|| "Claude Code demande si tu fais confiance à ce dépôt (une fois par dépôt)".to_owned())
+    .then(|| "L'agent demande si tu fais confiance à ce dossier (une fois par dépôt)".to_owned())
 }
 
 /// Dialogue de Claude Code qui attend un choix (« enter to confirm · esc to cancel ») : il bloque
@@ -360,7 +387,7 @@ pub fn trust_prompt(screen: &str) -> Option<String> {
 pub fn pending_choice(screen: &str) -> Option<String> {
     compact(screen)
         .contains("entertoconfirm")
-        .then(|| "Claude Code attend un choix dans son terminal".to_owned())
+        .then(|| "L'agent attend un choix dans son terminal".to_owned())
 }
 
 /// Texte en minuscules sans blancs : Claude Code remplace parfois les espaces par des

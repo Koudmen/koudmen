@@ -12,8 +12,8 @@ use gpui::{
     SharedString, SystemNotification, Window, div, font, prelude::*, px, rgb,
 };
 use koudmen_proto::{
-    Checks, DiffFile, Event, Goal, GoalStatus, JournalEntry, LineKind, Project, Request, Response,
-    ServiceInfo, ServiceState, SessionState, SessionSummary, Task,
+    AgentInfo, Checks, DiffFile, Event, Goal, GoalStatus, JournalEntry, LineKind, Project, Request,
+    Response, Review, ReviewStatus, ServiceInfo, ServiceState, SessionState, SessionSummary, Task,
 };
 
 use crate::board::{self, Column};
@@ -117,6 +117,8 @@ pub struct Koudmen {
     selected_goal: Option<String>,
     /// `koudmen.toml` du projet affiché dans la vue Conteneurs.
     box_config: Option<(String, String)>,
+    /// Agents du catalogue du daemon.
+    agents: Vec<AgentInfo>,
 }
 
 impl Koudmen {
@@ -165,6 +167,7 @@ impl Koudmen {
             goals: Vec::new(),
             selected_goal: None,
             box_config: None,
+            agents: Vec::new(),
         }
     }
 
@@ -225,6 +228,13 @@ impl Koudmen {
                     self.terminal = None;
                 }
                 self.conn = state;
+                if reconnected {
+                    self.send(Request::ListAgents, cx, |this, result, _| {
+                        if let Ok(Response::Agents { agents }) = result {
+                            this.agents = agents;
+                        }
+                    });
+                }
                 if reconnected
                     && self.view == View::Session
                     && let Some(id) = self.selected.clone()
@@ -536,6 +546,13 @@ impl Koudmen {
                     this.notice = result.err();
                 });
             }
+            Action::SwitchAgent(id) => self.open_switch_agent(id, window, cx),
+            Action::Review(id) => {
+                self.notice = Some("Relecture lancée…".into());
+                self.send(Request::ReviewSession { id }, cx, |this, result, _| {
+                    this.notice = result.err();
+                });
+            }
             Action::MergePr(id) => {
                 self.notice = Some("Merge en cours…".into());
                 self.send(Request::MergePr { id }, cx, |this, result, _| {
@@ -570,6 +587,25 @@ impl Koudmen {
                 Field::new(
                     "Branche de base",
                     format!("{base} (celle du projet)"),
+                    false,
+                ),
+                Field::new(
+                    "Agent",
+                    format!(
+                        "{} (celui du projet) · {}",
+                        self.projects[choice].agent,
+                        self.installed_agents()
+                    ),
+                    false,
+                ),
+                Field::new(
+                    "Modèle",
+                    self.models_hint(&self.projects[choice].agent),
+                    false,
+                ),
+                Field::new(
+                    "Effort",
+                    self.efforts_hint(&self.projects[choice].agent),
                     false,
                 ),
             ],
@@ -618,6 +654,13 @@ impl Koudmen {
                     "numéros séparés par des virgules (facultatif)",
                     false,
                 ),
+                Field::new(
+                    "Agent",
+                    format!("celui du projet · {}", self.installed_agents()),
+                    false,
+                ),
+                Field::new("Modèle", "celui de l'agent", false),
+                Field::new("Effort", "celui de l'agent", false),
             ],
             0,
             0,
@@ -667,6 +710,64 @@ impl Koudmen {
             })
             .collect();
         self.update_goal(tasks, goal.max_parallel, cx);
+    }
+
+    /// Agents installés, pour l'aide des champs « Agent ».
+    fn installed_agents(&self) -> String {
+        let ids: Vec<&str> = self
+            .agents
+            .iter()
+            .filter(|a| a.installed)
+            .map(|a| a.id.as_str())
+            .collect();
+        if ids.is_empty() {
+            "claude, codex, gemini, aider… ou une commande".into()
+        } else {
+            format!("installés : {}", ids.join(", "))
+        }
+    }
+
+    fn models_hint(&self, agent: &str) -> String {
+        match self.agents.iter().find(|a| a.id == agent) {
+            Some(a) if !a.models.is_empty() => format!("par défaut · {}", a.models.join(", ")),
+            _ => "par défaut".into(),
+        }
+    }
+
+    fn efforts_hint(&self, agent: &str) -> String {
+        match self.agents.iter().find(|a| a.id == agent) {
+            Some(a) if !a.efforts.is_empty() => format!("par défaut · {}", a.efforts.join(", ")),
+            _ => "par défaut".into(),
+        }
+    }
+
+    fn agent_name(&self, id: &str) -> String {
+        self.agents
+            .iter()
+            .find(|a| a.id == id)
+            .map_or_else(|| agent_label(id), |a| a.name.clone())
+    }
+
+    fn open_switch_agent(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.sessions.iter().find(|s| s.id == id) else {
+            return;
+        };
+        self.selected = Some(id);
+        let agent = s.agent.clone();
+        self.form = Some(Form::new(
+            FormKind::SwitchAgent,
+            vec![
+                Field::new("Agent", self.installed_agents(), true).with_value(agent.clone()),
+                Field::new("Modèle", self.models_hint(&agent), false)
+                    .with_value(s.model.clone().unwrap_or_default()),
+                Field::new("Effort", self.efforts_hint(&agent), false)
+                    .with_value(s.effort.clone().unwrap_or_default()),
+            ],
+            0,
+            0,
+        ));
+        window.focus(&self.form_focus, cx);
+        cx.notify();
     }
 
     fn open_add_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -769,11 +870,15 @@ impl Koudmen {
                     .map(|n| n - 1)
                     .collect();
                 let mut tasks = goal.tasks.clone();
+                let optional = |s: &str| Some(s.trim().to_owned()).filter(|s| !s.is_empty());
                 tasks.push(Task {
                     title: form.value(0).to_owned(),
                     prompt: form.value(1).to_owned(),
                     depends_on,
                     session_id: None,
+                    agent: optional(form.value(3)),
+                    model: optional(form.value(4)),
+                    effort: optional(form.value(5)),
                 });
                 Request::UpdateGoal {
                     id: goal.id,
@@ -806,6 +911,25 @@ impl Koudmen {
                     title: form.value(0).to_owned(),
                     prompt: optional(form.value(1)),
                     base_branch: optional(form.value(2)),
+                    agent: optional(form.value(3)),
+                    model: optional(form.value(4)),
+                    effort: optional(form.value(5)),
+                    cols,
+                    rows,
+                }
+            }
+            FormKind::SwitchAgent => {
+                let Some(id) = self.selected.clone() else {
+                    form.busy = false;
+                    return;
+                };
+                let (cols, rows) = self.term_size;
+                let optional = |s: &str| Some(s.trim().to_owned()).filter(|s| !s.is_empty());
+                Request::SwitchAgent {
+                    id,
+                    agent: form.value(0).trim().to_owned(),
+                    model: optional(form.value(1)),
+                    effort: optional(form.value(2)),
                     cols,
                     rows,
                 }
@@ -2222,7 +2346,10 @@ impl Koudmen {
             .gap(px(6.))
             .child(state_pill(s.state))
             .child(pill(s.branch.clone()).font_family(MONO))
-            .child(pill(agent_label(&s.agent)))
+            .child(pill(match &s.model {
+                Some(m) => format!("{} · {m}", self.agent_name(&s.agent)),
+                None => self.agent_name(&s.agent),
+            }))
             .child(pill(self.project_name(&s.project_id)));
         let time = elapsed(s.started_at).filter(|_| !s.state.is_terminal());
         let used = s.usage.as_ref().map(|u| format_tokens(tokens(u)));
@@ -2234,6 +2361,9 @@ impl Koudmen {
         if let Some(pr) = &s.pr {
             pills = pills.child(pr_pill(pr));
         }
+        if let Some(review) = &s.review {
+            pills = pills.child(review_pill(review));
+        }
         if let Some(image) = &s.sandbox {
             pills = pills.child(pill(format!("bac à sable · {image}")).text_color(rgb(BLUE)));
         }
@@ -2242,6 +2372,14 @@ impl Koudmen {
         }
         let id = s.id.clone();
         let mut actions = div().ml_auto().flex().gap_2();
+        if s.state != SessionState::Done {
+            let id = id.clone();
+            actions = actions.child(button("switch-agent", "Changer d'agent", false).on_click(
+                cx.listener(move |this, _, window, cx| {
+                    this.run(Action::SwitchAgent(id.clone()), window, cx)
+                }),
+            ));
+        }
         if let Some(pr) = &s.pr {
             let url = pr.url.clone();
             actions = actions.child(
@@ -2815,6 +2953,7 @@ impl Koudmen {
             FormKind::Comment => "Commentaire de revue",
             FormKind::Goal => "Nouvel objectif",
             FormKind::Task => "Ajouter une tâche",
+            FormKind::SwitchAgent => "Changer d'agent",
         };
         let mut fields = div().flex().flex_col().gap_3();
         if matches!(form.kind, FormKind::NewSession | FormKind::Goal)
@@ -2942,6 +3081,7 @@ impl Koudmen {
                 FormKind::Message | FormKind::Comment => "Envoi…",
                 FormKind::Goal => "Création…",
                 FormKind::Task => "Enregistrement…",
+                FormKind::SwitchAgent => "Relance de l'agent dans le même worktree…",
             }
         } else {
             "Entrée : valider · Tab : champ suivant · Échap : annuler"
@@ -3156,6 +3296,16 @@ fn pr_pill(pr: &koudmen_proto::PullRequest) -> gpui::Div {
             Checks::Passing => ("CI verte".to_owned(), GREEN, 0x24502E),
             Checks::None => (format!("PR #{}", pr.number), PILL_TEXT, CONTROL_BORDER),
         }
+    };
+    pill(label).text_color(rgb(color)).border_color(rgb(border))
+}
+
+fn review_pill(review: &Review) -> gpui::Div {
+    let (label, color, border) = match review.status {
+        ReviewStatus::Running => ("Relecture en cours", BLUE, 0x2A4366),
+        ReviewStatus::Approved => ("Relecteur : OK", GREEN, 0x24502E),
+        ReviewStatus::ChangesRequested => ("Relecteur : corrections", RED, 0x5C2B2E),
+        ReviewStatus::Failed => ("Relecteur en échec", MUTED, CONTROL_BORDER),
     };
     pill(label).text_color(rgb(color)).border_color(rgb(border))
 }

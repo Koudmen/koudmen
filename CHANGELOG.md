@@ -3,6 +3,32 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié] — 1.1 : agents et relecteur
+
+### Ajouté
+
+- **Catalogue d'agents** : Claude Code, Codex, Gemini CLI, Aider, opencode, Cursor, GitHub
+  Copilot, Qwen Code, Goose, Amp, Crush, décrits dans un fichier ; `agents.toml` dans le dossier
+  de données en ajoute ou en corrige, sans recompiler. Les agents installés sont proposés dans
+  les formulaires.
+- **Agent, modèle et effort** par session et par tâche d'un objectif.
+- **Changer d'agent** en cours de session (bouton et palette) : même agent, la conversation
+  reprend avec le nouveau modèle ou effort ; autre agent, il reprend le travail du worktree.
+- **Agent relecteur** (`[review]` dans `koudmen.toml`) : chaque nouveau commit d'une PR est relu ;
+  la PR n'est prête à merger qu'une fois approuvée, les corrections demandées partent au worker.
+  Pastille « Relecteur » dans la session, « Relire la PR » dans la palette.
+
+### Corrigé
+
+- Les questions de confiance et les choix des agents sans hooks (Gemini CLI…) gardent la
+  session « Attend ton action » jusqu'à ta réponse.
+
+### Limites
+
+- Seuls Claude Code et Gemini CLI sont vérifiés avec le vrai binaire ; les lignes de commande
+  des autres suivent leur documentation et se corrigent dans `agents.toml`.
+- Le relecteur est Claude Code (headless, crédit Agent SDK).
+
 ## [1.0.0] — 2026-12-19
 
 Première version stable : tout le périmètre v1 de `docs/ARCHITECTURE.md`. Testée en conditions

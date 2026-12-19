@@ -27,7 +27,7 @@ visuelle : [`docs/maquette/`](docs/maquette/) (HTML statique ; `session.html` po
 | --- | --- |
 | `koudmen-proto` | Messages typés interface ↔ daemon (JSON, une ligne par message), dossier de données, jeton |
 | `koudmen-store` | SQLite (`sqlx`, sans macros) : projets, sessions, événements ; migrations par `PRAGMA user_version` |
-| `koudmen-agents` | Trait `AgentAdapter` : Claude Code (hooks via `--settings`), commande générique |
+| `koudmen-agents` | Trait `AgentAdapter` : Claude Code (hooks via `--settings`), catalogue déclaratif `agents.toml` (Codex, Gemini CLI, Aider…), commande générique |
 | `koudmen-git` | Worktrees, diff (CLI `git` ; `gix` plus tard) |
 | `koudmen-scm` | PR et CI par le CLI `gh` (aucun jeton manipulé), décision d'état testée |
 | `koudmen-orchestrator` | Découpage d'un objectif (consigne, lecture du plan), graphe `petgraph`, ordonnancement |
@@ -35,7 +35,7 @@ visuelle : [`docs/maquette/`](docs/maquette/) (HTML statique ; `session.html` po
 | `koudmen-daemon` | binaire `koudmend` (tokio) : projets, sessions, worktrees, PTY, hooks, événements |
 | `koudmen-app` | binaire `koudmen` : interface GPUI (Kanban, palette, terminal `alacritty_terminal`) |
 
-Protocole v6, sur une seule adresse TCP locale. Chaque connexion commence par
+Protocole v7, sur une seule adresse TCP locale. Chaque connexion commence par
 `Hello { protocol, token }` : le jeton est dans `<data_dir>/token` (0600), créé par le daemon.
 `data_dir` : `KOUDMEN_DATA_DIR`, sinon `~/Library/Application Support/Koudmen` (macOS),
 `~/.local/share/koudmen` (Linux, WSL2). Sous Windows, l'interface lit le jeton par `wsl.exe`.
@@ -81,6 +81,20 @@ Protocole v6, sur une seule adresse TCP locale. Chaque connexion commence par
   de chaque agent est surveillée : une annonce de limite d'usage passe la session en
   WaitingForUser avec le message (`koudmen_agents::quota_notice`). Koudmen lit le transcript,
   jamais les identifiants.
+- **Agents** (`ListAgents`, `SwitchAgent`) : catalogue `crates/koudmen-agents/src/agents.toml`
+  (programme, arguments de consigne, de modèle, d'effort, de reprise ; `{}` remplacé par la
+  valeur), complété ou remplacé par `<data_dir>/agents.toml`. Sans argument de consigne, le daemon
+  la tape une fois l'agent prêt (1,5 s sans sortie). Agent, modèle et effort par session
+  (`CreateSession`) et par tâche (`Task`), migration 5. `SwitchAgent` : même agent → arrêt et
+  reprise de la conversation avec les nouveaux réglages ; autre agent → relancé dans le même
+  worktree avec une consigne de reprise. Seuls `claude` et `gemini` sont vérifiés avec le vrai
+  binaire (`verified`). Les agents sans hooks : inactivité, et dialogues (confiance, choix)
+  détectés dans la sortie, qui restent en attente jusqu'à une saisie.
+- **Relecteur** (`[review]` de `koudmen.toml`, `ReviewSession`) : à chaque nouveau commit de tête
+  d'une PR, `claude --output-format json --permission-mode plan -p` relit le diff (consigne
+  `koudmen_orchestrator::review_prompt`, verdict `VERDICT: OK|CORRECTIONS`). Tant que la
+  relecture tourne, la PR n'est pas « prête » ; des corrections passent la session en NeedsFix et
+  partent au worker. `koudmend --reviewer CMD` le remplace (tests).
 - **Hooks** : Claude Code est lancé avec `--settings` (hooks `UserPromptSubmit`, `PreToolUse`,
   `PostToolUse`, `Notification`, `Stop`) qui appellent `koudmend hook --addr A <session>` ; le
   daemon passe la session en Running ⇄ WaitingForUser. Agents sans hooks : inactivité > 30 s.

@@ -87,6 +87,9 @@ mod tests {
             usage: None,
             services: Vec::new(),
             sandbox: None,
+            model: None,
+            effort: None,
+            review: None,
         }
     }
 

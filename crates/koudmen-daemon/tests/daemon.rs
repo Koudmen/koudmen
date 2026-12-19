@@ -8,7 +8,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use koudmen_proto::{
-    Event, PROTOCOL_VERSION, Request, Response, SessionState, SessionSummary, TerminalInput,
+    Event, PROTOCOL_VERSION, Request, Response, ReviewStatus, SessionState, SessionSummary,
+    TerminalInput,
 };
 
 struct Daemon {
@@ -170,6 +171,9 @@ fn create(c: &mut BufReader<TcpStream>, project: &str, title: &str) -> SessionSu
         title: title.into(),
         prompt: None,
         base_branch: None,
+        agent: None,
+        model: None,
+        effort: None,
         cols: 80,
         rows: 24,
     };
@@ -427,9 +431,13 @@ esac
 }
 
 fn set_pr(dir: &Path, checks: &str, conclusion: &str) {
+    set_pr_at(dir, checks, conclusion, "h");
+}
+
+fn set_pr_at(dir: &Path, checks: &str, conclusion: &str, head: &str) {
     let json = format!(
         r#"{{"number":41,"url":"https://github.com/o/r/pull/41","state":"OPEN","mergeable":"MERGEABLE",
-        "reviewDecision":"","headRefOid":"h","comments":[],"reviews":[],
+        "reviewDecision":"","headRefOid":"{head}","comments":[],"reviews":[],
         "statusCheckRollup":[{{"__typename":"CheckRun","name":"tests","status":"{checks}","conclusion":"{conclusion}"}}]}}"#
     );
     std::fs::write(dir.join("pr.json"), json).expect("pr.json");
@@ -582,6 +590,114 @@ fn pull_request_loop() {
         "{text:?}"
     );
     assert!(text.iter().any(|t| t.contains("Merci")), "{text:?}");
+}
+
+/// `[review]` : la PR n'est prête qu'une fois approuvée par le relecteur ; ses corrections
+/// partent au worker.
+#[test]
+fn reviewer_gates_the_merge() {
+    let name = "review";
+    let root = std::env::temp_dir().join(format!("koudmen-it-{name}-gh-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("dossier");
+    let bin = fake_gh(&root);
+    set_pr_at(&root, "COMPLETED", "SUCCESS", "h1");
+    let verdict = root.join("verdict.txt");
+    std::fs::write(
+        &verdict,
+        "1. export.rs:1 division par zéro\nVERDICT: CORRECTIONS\n",
+    )
+    .expect("verdict");
+    let repo = temp_repo(name);
+    let git = |dir: &Path, args: &[&str]| {
+        let ok = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .status()
+            .expect("git")
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    std::fs::write(repo.join("koudmen.toml"), "[review]\n").expect("toml");
+    git(&repo, &["add", "koudmen.toml"]);
+    git(&repo, &["commit", "-qm", "relecteur"]);
+    git(&root, &["init", "-q", "--bare", "origin.git"]);
+    let origin = root.join("origin.git");
+    git(
+        &repo,
+        &["remote", "add", "origin", &origin.to_string_lossy()],
+    );
+    git(&repo, &["push", "-q", "origin", "main"]);
+
+    let data = std::env::temp_dir().join(format!("koudmen-it-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let addr = TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .expect("port")
+        .to_string();
+    let reviewer = format!("cat {}", verdict.display());
+    let child = Command::new(env!("CARGO_BIN_EXE_koudmend"))
+        .args(["--addr", &addr, "--reviewer", &reviewer, "--", "bash", "-c"])
+        .arg("while read l; do echo \"reçu: $l\"; done")
+        .env("KOUDMEN_DATA_DIR", &data)
+        .env("PATH", &path)
+        .stderr(log_file(&data))
+        .spawn()
+        .expect("koudmend");
+    let d = Daemon { child, addr, data };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while TcpStream::connect(&d.addr).is_err() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mut cmd = d.connect();
+    let mut events = subscribe(&d);
+    let project = add_project(&mut cmd, &repo);
+    let s = create(&mut cmd, &project, "Export");
+    std::fs::write(s.worktree.join("export.rs"), "fn export() {}\n").expect("écriture");
+    git(&s.worktree, &["add", "."]);
+    git(&s.worktree, &["commit", "-qm", "Export"]);
+    let mut term = d.connect();
+    call(&mut term, &Request::AttachTerminal { id: s.id.clone() });
+    assert!(matches!(
+        call(&mut cmd, &Request::OpenPr { id: s.id.clone() }),
+        Response::SessionCreated { .. }
+    ));
+
+    // CI verte, mais le relecteur demande une correction : elle part au worker.
+    let fix = wait_state(&mut events, &s.id, SessionState::NeedsFix);
+    assert!(
+        fix.attention.as_deref().unwrap_or("").contains("relecteur"),
+        "{fix:?}"
+    );
+    let review = fix.review.expect("avis");
+    assert_eq!(review.status, ReviewStatus::ChangesRequested);
+    assert_eq!(review.head, "h1");
+    read_until(&mut term, "division par z", &mut Vec::new());
+
+    // Nouveau commit, approuvé : la PR devient prête.
+    std::fs::write(&verdict, "Rien à signaler.\nVERDICT: OK\n").expect("verdict");
+    set_pr_at(&root, "COMPLETED", "SUCCESS", "h2");
+    let hook = Request::Hook {
+        session_id: s.id.clone(),
+        event: "Stop".into(),
+        message: None,
+        transcript: None,
+    };
+    assert_eq!(call(&mut cmd, &hook), Response::Ok);
+    let ready = wait_state(&mut events, &s.id, SessionState::ReadyToMerge);
+    let review = ready.review.expect("avis");
+    assert_eq!(
+        (review.status, review.head.as_str()),
+        (ReviewStatus::Approved, "h2")
+    );
 }
 
 #[test]

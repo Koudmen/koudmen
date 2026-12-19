@@ -201,3 +201,15 @@
 - Validée par Jessie après les essais sur macOS et Windows + WSL2. Version 1.0.0, CHANGELOG
   regroupé, README mis à jour (liens `releases/latest`). Workflow Release : le `.msi` n'est
   renommé que pour une préversion (`mv` d'un fichier sur lui-même échouait).
+
+## 2026-12-20 — 1.1 : agents et relecteur
+
+- Feuille de route post-v1 inscrite dans `docs/ARCHITECTURE.md` (parité Orchestrator.inc ; pas de
+  mobile ; cloud écarté, piste Kubernetes ; aperçu par le navigateur du système).
+- Catalogue déclaratif d'agents (`agents.toml`), agent/modèle/effort par session et par tâche,
+  `SwitchAgent`, relecteur `[review]`. Protocole v7, migration 5.
+- Essai réel : session Gemini CLI (pas connecté sur le Mac : sa connexion est à faire par
+  Jessie), question de confiance de Gemini signalée ; passage à Claude Code dans le même worktree
+  avec la consigne de reprise. Défaut trouvé : l'heuristique d'inactivité repassait la session
+  « en cours » pendant un dialogue (Gemini redessine son écran) ; un dialogue attend maintenant
+  une saisie.
