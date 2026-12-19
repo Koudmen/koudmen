@@ -101,3 +101,8 @@
 - Étape 2a : `koudmen-git` (worktrees déplacés, diff), `koudmen-scm` (`gh`, décision), migration 2
   du stockage (branche de base, PR), protocole v4. Test d'intégration de bout en bout avec un faux
   `gh` et un `origin` nu.
+- Jessie absente pour le contrôle visuel : ajout de captures hors écran (`HeadlessAppContext`,
+  rendu Metal sans fenêtre, `AppleTextSystem`) dans un test ignoré par défaut. Elles ont révélé
+  deux défauts, corrigés : la 6e colonne du Kanban coupée à 1440 px, et une palette trop
+  permissive (« rep » trouvait « filtre API Platform ») ; la recherche part maintenant d'un début
+  de mot ou des initiales.

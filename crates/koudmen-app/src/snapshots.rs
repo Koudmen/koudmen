@@ -1,0 +1,280 @@
+//! Captures de l'interface, rendues hors écran (Metal sous macOS, wgpu sous Linux) avec un état
+//! de démonstration : de quoi vérifier le rendu sans écran ni daemon.
+//!
+//! ```text
+//! cargo test -p koudmen-app snapshots -- --ignored
+//! ```
+//!
+//! Les PNG sont écrits dans `target/snapshots/`.
+
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui::{HeadlessAppContext, Window, px, size};
+use koudmen_proto::{
+    Checks, DiffFile, DiffLine, Hunk, JournalEntry, LineKind, Project, PullRequest, SessionState,
+    SessionSummary,
+};
+
+use super::*;
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn session(
+    id: &str,
+    title: &str,
+    state: SessionState,
+    attention: Option<&str>,
+    pr: Option<PullRequest>,
+) -> SessionSummary {
+    SessionSummary {
+        id: id.into(),
+        project_id: "api-master".into(),
+        title: title.into(),
+        branch: format!("koudmen/{id}"),
+        worktree: format!("/home/jessie/code/.koudmen-worktrees/{id}").into(),
+        state,
+        agent: "claude".into(),
+        started_at: now() - 7 * 60,
+        updated_at: now(),
+        attention: attention.map(str::to_owned),
+        base_branch: "main".into(),
+        pr,
+    }
+}
+
+fn pr(number: u64, checks: Checks, approved: bool) -> Option<PullRequest> {
+    Some(PullRequest {
+        number,
+        url: format!("https://github.com/o/r/pull/{number}"),
+        checks,
+        failed: if checks == Checks::Failing {
+            vec!["phpunit".into()]
+        } else {
+            vec![]
+        },
+        approved,
+        ..Default::default()
+    })
+}
+
+/// Un faux flux terminal : une paire de sockets locales.
+fn writer() -> TerminalWriter {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let stream = TcpStream::connect(listener.local_addr().expect("addr")).expect("connexion");
+    let _ = listener.accept();
+    TerminalWriter::for_test(stream)
+}
+
+/// L'état de la maquette : un projet, une session par colonne, un terminal, un diff.
+fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
+    let mut k = Koudmen::empty("127.0.0.1:47321".into(), window, cx);
+    k.conn = ConnState::Connected {
+        version: "0.3.0".into(),
+        max_sessions: 4,
+    };
+    k.projects = vec![Project {
+        id: "api-master".into(),
+        name: "api-master".into(),
+        path: "/home/jessie/code/api-master".into(),
+        base_branch: "main".into(),
+        agent: "claude".into(),
+    }];
+    k.sessions = vec![
+        session(
+            "devis-export",
+            "Endpoint GET /devis/export",
+            SessionState::Running,
+            None,
+            None,
+        ),
+        session(
+            "devis-tests",
+            "Tests fonctionnels export",
+            SessionState::WaitingForUser,
+            Some("Claude needs your permission to use Bash: doctrine:migrations:migrate"),
+            None,
+        ),
+        session(
+            "devis-repo",
+            "Refacto DevisRepository",
+            SessionState::NeedsFix,
+            Some("CI en échec : phpunit"),
+            pr(414, Checks::Failing, false),
+        ),
+        session(
+            "filtre-centre",
+            "Filtre API Platform par centre",
+            SessionState::PrOpen,
+            Some("PR #412 · CI en cours"),
+            pr(412, Checks::Pending, false),
+        ),
+        session(
+            "devis-dto",
+            "DTO DevisCsvRow",
+            SessionState::ReadyToMerge,
+            Some("PR #411 · CI verte, approuvée"),
+            pr(411, Checks::Passing, true),
+        ),
+        session(
+            "devis-old",
+            "Ancienne approche",
+            SessionState::Stopped,
+            Some("Arrêtée à ta demande."),
+            None,
+        ),
+    ];
+    let mut model = TerminalModel::new(100, 30);
+    model.feed(
+        "\x1b[38;2;150;150;150m> Implémente GET /devis/export?centre=… en CSV, DTO dédié, tests.\x1b[0m\r\n\r\n\
+         \x1b[32m●\x1b[0m Read src/Entity/Devis.php\r\n\
+         \x1b[32m●\x1b[0m Write src/Dto/DevisCsvRow.php \x1b[32m(+28)\x1b[0m\r\n\
+         \x1b[32m●\x1b[0m Bash php bin/phpunit tests/Functional/DevisExportTest.php\r\n\
+         \x20 \x1b[2mOK (6 tests, 18 assertions)\x1b[0m\r\n\
+         \x1b[34m●\x1b[0m J'ajoute le filtre par centre…\r\n"
+            .as_bytes(),
+    );
+    k.terminal = Some(AttachedTerminal {
+        id: "devis-export".into(),
+        model,
+        writer: writer(),
+        ended: false,
+    });
+    k.selected = Some("devis-export".into());
+    let line = |kind, n: u32, text: &str| DiffLine {
+        kind,
+        old: (kind != LineKind::Added).then_some(n),
+        new: (kind != LineKind::Removed).then_some(n),
+        text: text.into(),
+    };
+    k.diff = Some(Ok(vec![
+        DiffFile {
+            path: "src/Controller/DevisExportController.php".into(),
+            added: 4,
+            removed: 1,
+            binary: false,
+            hunks: vec![Hunk {
+                header: "@@ -0,0 +1,42 @@".into(),
+                lines: vec![
+                    line(LineKind::Context, 1, "<?php"),
+                    line(LineKind::Removed, 2, "// TODO"),
+                    line(
+                        LineKind::Added,
+                        2,
+                        "#[Route('/devis/export', methods: ['GET'])]",
+                    ),
+                    line(
+                        LineKind::Added,
+                        3,
+                        "public function __invoke(Request $request): StreamedResponse",
+                    ),
+                    line(LineKind::Added, 4, "{"),
+                    line(
+                        LineKind::Added,
+                        5,
+                        "    $centre = $request->query->getInt('centre');",
+                    ),
+                ],
+            }],
+        },
+        DiffFile {
+            path: "src/Dto/DevisCsvRow.php".into(),
+            added: 28,
+            removed: 0,
+            binary: false,
+            hunks: vec![],
+        },
+    ]));
+    k.journal = vec![
+        JournalEntry {
+            kind: "hook".into(),
+            text: "UserPromptSubmit".into(),
+            at: now() - 400,
+        },
+        JournalEntry {
+            kind: "état".into(),
+            text: "running".into(),
+            at: now() - 390,
+        },
+        JournalEntry {
+            kind: "message".into(),
+            text: "Commentaire de revue sur `src/Dto/DevisCsvRow.php`…".into(),
+            at: now() - 60,
+        },
+    ];
+    k
+}
+
+fn out_dir() -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/snapshots");
+    std::fs::create_dir_all(&dir).expect("dossier des captures");
+    dir
+}
+
+/// Rend `prepare(demo)` dans une fenêtre 1440×900 hors écran et l'écrit en PNG.
+fn capture(
+    name: &str,
+    prepare: impl FnOnce(&mut Koudmen, &mut Window, &mut Context<Koudmen>) + 'static,
+) {
+    let text_system = Arc::new(gpui_platform_apple::AppleTextSystem::new());
+    let mut cx = HeadlessAppContext::with_platform(
+        text_system,
+        Arc::new(()),
+        gpui_platform::current_headless_renderer,
+    );
+    let window = cx
+        .open_window(size(px(1440.), px(900.)), move |window, cx| {
+            cx.new(|cx| {
+                let mut k = demo(window, cx);
+                prepare(&mut k, window, cx);
+                k
+            })
+        })
+        .expect("fenêtre");
+    cx.run_until_parked();
+    // Deux images : la première mesure le terminal, la seconde dessine à la bonne taille.
+    cx.update_window(window.into(), |_, window, _| window.refresh())
+        .expect("rafraîchissement");
+    cx.run_until_parked();
+    let image = cx.capture_screenshot(window.into()).expect("capture");
+    let path = out_dir().join(format!("{name}.png"));
+    image.save(&path).expect("PNG");
+    eprintln!("capture : {}", path.display());
+}
+
+#[test]
+#[ignore = "rendu GPU : à lancer exprès (--ignored)"]
+fn snapshots() {
+    capture("1-kanban", |_, _, _| {});
+    capture("2-session", |k, _, _| k.view = View::Session);
+    capture("3-journal", |k, _, _| {
+        k.view = View::Session;
+        k.side = Side::Journal;
+    });
+    capture("4-palette", |k, window, cx| {
+        k.open_palette("rep", window, cx)
+    });
+    capture("5-nouvelle-session", |k, window, cx| {
+        k.open_new_session(window, cx);
+        if let Some(f) = k.form.as_mut() {
+            f.fields[0].value = "Export CSV des devis".into();
+        }
+    });
+    capture("6-commentaire", |k, window, cx| {
+        k.view = View::Session;
+        k.open_comment(
+            (
+                "src/Controller/DevisExportController.php".into(),
+                5,
+                "$centre = $request->query->getInt('centre');".into(),
+            ),
+            window,
+            cx,
+        );
+    });
+}

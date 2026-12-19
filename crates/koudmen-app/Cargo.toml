@@ -21,6 +21,14 @@ async-channel = "2"
 serde.workspace = true
 alacritty_terminal = "0.26"
 
+[dev-dependencies]
+# Captures de l'interface hors écran (rendu Metal sans fenêtre) : `cargo test -p koudmen-app -- --ignored`.
+gpui = { version = "=0.3.0", features = ["test-support"] }
+gpui_platform = { version = "=0.3.0", features = ["runtime_shaders", "font-kit", "test-support"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform_apple = "=0.3.0"
+
 [package.metadata.packager]
 product-name = "Koudmen"
 identifier = "io.github.koudmen"

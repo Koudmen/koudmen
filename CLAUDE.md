@@ -96,6 +96,9 @@ cargo run -p koudmen-app                        # interface
 
 - **Windows** : interface compilée côté Windows (chaîne MSVC : rustup + Visual Studio Build Tools,
   charge « Développement Desktop en C++ »). Daemon compilé et lancé dans WSL2.
+- **Captures de l'interface** (sans écran, sans daemon, état de démonstration) :
+  `cargo test -p koudmen-app snapshots -- --ignored` écrit des PNG dans `target/snapshots/`
+  (macOS : rendu Metal hors écran). À regarder après toute modification visuelle.
 - **Linux** : GPUI demande les paquets listés dans `.github/workflows/ci.yml`.
 - **macOS** : Xcode suffit. `gpui_platform` a la fonctionnalité `runtime_shaders` : les shaders
   Metal sont compilés au lancement, pas besoin du Metal Toolchain au build (ni en CI).

@@ -114,9 +114,24 @@ pub struct Koudmen {
 
 impl Koudmen {
     pub fn new(addr: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let this = Self::empty(addr, window, cx);
+        this.start_events(cx);
+        // Clic sur une notification « attend ton action » : on ouvre la session.
+        let weak = cx.entity().downgrade();
+        cx.on_system_notification_response(move |response, cx| {
+            cx.activate(true);
+            let _ = weak.update(cx, |this, cx| {
+                this.open_session(response.tag.to_string(), cx)
+            });
+        });
+        this
+    }
+
+    /// Vue sans connexion ni état (la connexion se lance à part).
+    fn empty(addr: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let this = Self {
+        Self {
             client: Arc::new(Client::new(addr)),
             conn: ConnState::Connecting,
             projects: Vec::new(),
@@ -140,17 +155,7 @@ impl Koudmen {
             side: Side::Diff,
             show_aside: true,
             comment_target: None,
-        };
-        this.start_events(cx);
-        // Clic sur une notification « attend ton action » : on ouvre la session.
-        let weak = cx.entity().downgrade();
-        cx.on_system_notification_response(move |response, cx| {
-            cx.activate(true);
-            let _ = weak.update(cx, |this, cx| {
-                this.open_session(response.tag.to_string(), cx)
-            });
-        });
-        this
+        }
     }
 
     // ---- Connexion au daemon ----
@@ -1240,7 +1245,7 @@ impl Koudmen {
             .filter(|s| s.state == SessionState::WaitingForUser)
             .count();
         let live = mine.iter().filter(|s| !s.state.is_terminal()).count();
-        let mut grid = div().flex().gap_3().min_w(px(6. * 220. + 5. * 12.));
+        let mut grid = div().flex().gap_3().min_w(px(6. * 170. + 5. * 12.));
         for (col, cards) in board::columns(&self.sessions, self.project_filter.as_deref()) {
             let count_color = match col {
                 Column::Running => BLUE,
@@ -1251,7 +1256,7 @@ impl Koudmen {
             };
             let mut column = div()
                 .flex_1()
-                .min_w(px(220.))
+                .min_w(px(170.))
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -2158,6 +2163,10 @@ impl Koudmen {
             )
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "snapshots.rs"]
+mod snapshots;
 
 impl Focusable for Koudmen {
     fn focus_handle(&self, _: &App) -> FocusHandle {
