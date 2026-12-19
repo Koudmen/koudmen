@@ -40,3 +40,20 @@
 - **Test réel sous Windows** (installeur, daemon dans WSL2, vraie session Claude Code, fermeture
   et réouverture de l'interface) : à faire par Jessie, la session de développement tournant sur
   Mac. Procédure : section « Installer la préversion » du README.
+
+## 2026-12-19 (suite) — alignement sur la maquette
+
+- Jessie a ajouté `docs/ARCHITECTURE.md` (source de vérité) et `docs/maquette/`.
+- Interface alignée sur `session.html` : barre du haut (projet, « Abonnement · interactif »,
+  sessions actives, « + Nouvelle session » ambre), colonne de 220 px (Sessions, sessions
+  actives et terminées avec pastilles), en-tête de session (titre, pastilles état / branche /
+  agent / durée, « Arrêter »), ligne « PTY · chemin », terminal `#0A0C0E`, barre d'état.
+- Protocole : `SessionSummary` gagne `agent` et `started_at` (facultatifs, compatibles).
+- Pas repris, faute de fonction derrière à l'étape 0 : sélecteur de projet, palette `Ctrl K`,
+  Kanban, Conteneurs, Objectifs, panneau diff / journal, champ « message au worker ».
+- Écart volontaire : interligne du terminal 18 px pour 12,5 px (la maquette montre 1,7) afin
+  que les cadres dessinés par Claude Code restent jointifs.
+- Problème : GPUI panique si `hover` est défini deux fois sur un élément. Corrigé.
+- Test manuel sous macOS : Jessie confirme que le rendu est fidèle à la maquette.
+- Écarts relevés entre le document et le code : daemon en TCP local sans jeton (prévu : socket
+  Unix sous Linux, jeton sous WSL2) ; polices Inter / JetBrains Mono non embarquées.

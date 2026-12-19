@@ -1,4 +1,5 @@
-//! La fenêtre Koudmen : barre de titre, liste des sessions, terminal.
+//! La fenêtre Koudmen, alignée sur la maquette `docs/maquette/session.html` :
+//! barre du haut, colonne des sessions, en-tête de session, terminal, barre d'état.
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -13,21 +14,37 @@ use koudmen_proto::{Request, Response, SessionState, SessionSummary};
 use crate::client::{self, ConnState, TerminalWriter};
 use crate::terminal::{Mods, TerminalModel, key_to_bytes, paste_bytes};
 
+// Palette de la maquette (docs/maquette/README.md).
 const BG: u32 = 0x0E1013;
+const CHROME: u32 = 0x111317;
 const PANEL: u32 = 0x15181D;
 const BORDER: u32 = 0x262A31;
+const CONTROL: u32 = 0x1B1F25;
+const CONTROL_BORDER: u32 = 0x2E333B;
+const SELECTED: u32 = 0x1F242B;
+const TERM_BG: u32 = 0x0A0C0E;
+const TERM_RULE: u32 = 0x1C2026;
 const TEXT: u32 = 0xE6E8EB;
 const MUTED: u32 = 0x9BA3AE;
+const PILL_TEXT: u32 = 0xA9B1BC;
 const ACCENT: u32 = 0xF5A524;
+const ON_ACCENT: u32 = 0x16130C;
 const BLUE: u32 = 0x5B9DFF;
 const RED: u32 = 0xF26D6D;
 const GREEN: u32 = 0x3FB950;
 
-const SIDEBAR_W: f32 = 240.;
-const HEADER_H: f32 = 36.;
-const TERM_PAD: f32 = 8.;
-const FONT_SIZE: f32 = 13.;
-const LINE_H: f32 = 17.;
+// Géométrie fixe : la taille du terminal s'en déduit.
+const TOPBAR_H: f32 = 48.;
+const SIDEBAR_W: f32 = 220.;
+const SESSION_HEAD_H: f32 = 72.;
+const PTY_STRIP_H: f32 = 30.;
+const STATUS_H: f32 = 26.;
+const TERM_PAD_X: f32 = 16.;
+const TERM_PAD_Y: f32 = 12.;
+const UI_SIZE: f32 = 13.;
+const FONT_SIZE: f32 = 12.5;
+// ponytail: interligne serré (la maquette montre 1,7) pour que les cadres des TUI restent jointifs.
+const LINE_H: f32 = 18.;
 
 #[cfg(target_os = "macos")]
 const MONO: &str = "Menlo";
@@ -47,20 +64,96 @@ fn state_color(state: SessionState) -> u32 {
     }
 }
 
+/// Bordure des pastilles d'état : la couleur de l'état, assombrie.
+fn state_border(state: SessionState) -> u32 {
+    match state_color(state) {
+        BLUE => 0x2A4366,
+        ACCENT => 0x5A4417,
+        RED => 0x5C2B2E,
+        GREEN => 0x24502E,
+        _ => CONTROL_BORDER,
+    }
+}
+
 fn state_label(state: SessionState) -> &'static str {
     use SessionState::*;
     match state {
-        Created => "créée",
-        Preparing => "préparation",
-        Running => "en cours",
-        WaitingForUser => "attend ton action",
+        Created => "Créée",
+        Preparing => "Préparation",
+        Running => "En cours",
+        WaitingForUser => "Attend ton action",
         PrOpen => "PR ouverte",
-        NeedsFix => "à corriger",
-        ReadyToMerge => "prête à merger",
-        Done => "terminée",
-        Stopped => "arrêtée",
-        Failed => "échec",
+        NeedsFix => "À corriger",
+        ReadyToMerge => "Prêt à merger",
+        Done => "Terminée",
+        Stopped => "Arrêtée",
+        Failed => "Erreur",
     }
+}
+
+fn agent_label(agent: &str) -> String {
+    match agent {
+        "claude" => "Claude Code".into(),
+        "" => "agent".into(),
+        other => other.into(),
+    }
+}
+
+/// Durée écoulée depuis `started_at`, en minutes ou heures.
+fn elapsed(started_at: u64) -> Option<String> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    let min = now.checked_sub(started_at).filter(|_| started_at > 0)? / 60;
+    Some(if min < 60 {
+        format!("{min} min")
+    } else {
+        format!("{} h {:02}", min / 60, min % 60)
+    })
+}
+
+/// Pastille arrondie, comme `.pill` dans la maquette.
+fn pill(text: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .flex_none()
+        .h(px(18.))
+        .px_2()
+        .flex()
+        .items_center()
+        .rounded_full()
+        .border_1()
+        .border_color(rgb(CONTROL_BORDER))
+        .text_size(px(11.))
+        .text_color(rgb(PILL_TEXT))
+        .whitespace_nowrap()
+        .child(text.into())
+}
+
+/// Bouton, comme `.btn` dans la maquette ; `.btn.pri` (ambre) si `primary`.
+fn button(id: &'static str, label: &'static str, primary: bool) -> gpui::Stateful<gpui::Div> {
+    let (bg, border, fg, hover) = if primary {
+        (ACCENT, ACCENT, ON_ACCENT, 0xFFB84A)
+    } else {
+        (CONTROL, CONTROL_BORDER, TEXT, SELECTED)
+    };
+    div()
+        .id(id)
+        .flex_none()
+        .h(px(32.))
+        .px_3()
+        .flex()
+        .items_center()
+        .rounded(px(6.))
+        .border_1()
+        .border_color(rgb(border))
+        .bg(rgb(bg))
+        .text_size(px(UI_SIZE))
+        .text_color(rgb(fg))
+        .when(primary, |d| d.font_weight(FontWeight::SEMIBOLD))
+        .cursor_pointer()
+        .hover(move |d| d.bg(rgb(hover)))
+        .child(label)
 }
 
 fn to_hsla(c: alacritty_terminal::vte::ansi::Rgb) -> Hsla {
@@ -476,8 +569,9 @@ impl Koudmen {
                 .unwrap_or(px(FONT_SIZE * 0.6))
         });
         let viewport = window.viewport_size();
-        let width = viewport.width - px(SIDEBAR_W + 2. * TERM_PAD + 1.);
-        let height = viewport.height - px(2. * HEADER_H + 2. * TERM_PAD);
+        let width = viewport.width - px(SIDEBAR_W + 1. + 2. * TERM_PAD_X);
+        let height = viewport.height
+            - px(TOPBAR_H + SESSION_HEAD_H + PTY_STRIP_H + STATUS_H + 2. * TERM_PAD_Y);
         let cols = (width / cell_w).floor().max(2.) as u16;
         let rows = (height / px(LINE_H)).floor().max(1.) as u16;
         if let Some(t) = self.terminal.as_mut()
@@ -488,140 +582,286 @@ impl Koudmen {
         }
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut list = div().flex().flex_col().gap_px().p_1();
-        for s in &self.sessions {
-            let selected = self.selected.as_deref() == Some(s.id.as_str());
-            let id = s.id.clone();
-            list = list.child(
+    fn selected_session(&self) -> Option<&SessionSummary> {
+        let id = self.selected.as_ref()?;
+        self.sessions.iter().find(|s| &s.id == id)
+    }
+
+    fn render_topbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        // <repo>/../.koudmen-worktrees/<slug> : le projet porte le nom du dossier parent.
+        let project = self.selected_session().and_then(|s| {
+            let repo_parent = s.worktree.parent()?.parent()?;
+            Some(repo_parent.file_name()?.to_string_lossy().into_owned())
+        });
+        let live = self
+            .sessions
+            .iter()
+            .filter(|s| !s.state.is_terminal())
+            .count();
+        div()
+            .h(px(TOPBAR_H))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_4()
+            .bg(rgb(CHROME))
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .child(
                 div()
-                    .id(SharedString::from(format!("session-{}", s.id)))
                     .flex()
                     .items_center()
                     .gap_2()
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .when(selected, |d| d.bg(rgb(BORDER)))
-                    .hover(|d| d.bg(rgb(BORDER)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.select(id.clone(), cx);
-                        window.focus(&this.focus, cx);
-                    }))
-                    .child(div().size_2().rounded_full().bg(rgb(state_color(s.state))))
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(div().text_color(rgb(ACCENT)).child("◆"))
+                    .child("Koudmen"),
+            )
+            .when_some(project, |d, p| {
+                d.child(
+                    div()
+                        .h(px(32.))
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(rgb(CONTROL_BORDER))
+                        .bg(rgb(CONTROL))
+                        .child(p),
+                )
+            })
+            .child(
+                div()
+                    .ml_auto()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(pill("Abonnement · interactif"))
+                    .child(pill(format!(
+                        "{live} session{} active{}",
+                        if live > 1 { "s" } else { "" },
+                        if live > 1 { "s" } else { "" }
+                    )))
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .overflow_hidden()
-                            .child(div().text_sm().text_color(rgb(TEXT)).child(s.title.clone()))
-                            .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                                "{} · {}",
-                                s.branch,
-                                state_label(s.state)
-                            ))),
+                        button("new-session", "+ Nouvelle session", true).on_click(
+                            cx.listener(|this, _, window, cx| this.open_form(window, cx)),
+                        ),
                     ),
-            );
-        }
-        div()
+            )
+    }
+
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let section = |label: &'static str| {
+            div()
+                .mt_4()
+                .mb(px(6.))
+                .mx(px(10.))
+                .text_size(px(11.))
+                .text_color(rgb(MUTED))
+                .child(label)
+        };
+        let item = |s: &SessionSummary, cx: &mut Context<Self>| {
+            let selected = self.selected.as_deref() == Some(s.id.as_str());
+            let id = s.id.clone();
+            div()
+                .id(SharedString::from(format!("session-{}", s.id)))
+                .h(px(32.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .text_color(rgb(if selected { TEXT } else { MUTED }))
+                .when(selected, |d| d.bg(rgb(SELECTED)))
+                .hover(|d| d.bg(rgb(CONTROL)).text_color(rgb(TEXT)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.select(id.clone(), cx);
+                    window.focus(&this.focus, cx);
+                }))
+                .child(
+                    div()
+                        .flex_none()
+                        .size_2()
+                        .rounded_full()
+                        .bg(rgb(state_color(s.state))),
+                )
+                .child(
+                    div()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(s.id.clone()),
+                )
+        };
+        let (live, ended): (Vec<_>, Vec<_>) =
+            self.sessions.iter().partition(|s| !s.state.is_terminal());
+        let mut nav = div()
             .w(px(SIDEBAR_W))
             .flex_none()
             .flex()
             .flex_col()
-            .bg(rgb(PANEL))
+            .gap(px(2.))
+            .p_3()
+            .bg(rgb(CHROME))
             .border_r_1()
             .border_color(rgb(BORDER))
             .child(
                 div()
-                    .h(px(HEADER_H))
+                    .h(px(32.))
+                    .px(px(10.))
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .px_3()
-                    .border_b_1()
-                    .border_color(rgb(BORDER))
-                    .child(div().text_xs().text_color(rgb(MUTED)).child("SESSIONS"))
+                    .gap(px(10.))
+                    .rounded(px(6.))
+                    .bg(rgb(SELECTED))
+                    .child("▤")
+                    .child("Sessions"),
+            )
+            .child(section("SESSIONS ACTIVES"));
+        if live.is_empty() {
+            nav = nav.child(
+                div()
+                    .px(px(10.))
+                    .text_size(px(12.))
+                    .text_color(rgb(MUTED))
+                    .child("Aucune"),
+            );
+        }
+        for s in live {
+            nav = nav.child(item(s, cx));
+        }
+        if !ended.is_empty() {
+            nav = nav.child(section("TERMINÉES"));
+            for s in ended {
+                nav = nav.child(item(s, cx));
+            }
+        }
+        nav
+    }
+
+    fn render_session_head(&self, s: &SessionSummary, cx: &mut Context<Self>) -> impl IntoElement {
+        let color = state_color(s.state);
+        let mut pills = div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(
+                pill(format!("● {}", state_label(s.state)))
+                    .text_color(rgb(color))
+                    .border_color(rgb(state_border(s.state))),
+            )
+            .child(pill(s.branch.clone()).font_family(MONO))
+            .child(pill(agent_label(&s.agent)));
+        if !s.state.is_terminal()
+            && let Some(e) = elapsed(s.started_at)
+        {
+            pills = pills.child(pill(e));
+        }
+        div()
+            .h(px(SESSION_HEAD_H))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_5()
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .overflow_hidden()
                     .child(
                         div()
-                            .id("new-session")
-                            .px_2()
-                            .rounded_md()
-                            .text_sm()
-                            .text_color(rgb(ACCENT))
-                            .cursor_pointer()
-                            .hover(|d| d.bg(rgb(BORDER)))
-                            .on_click(cx.listener(|this, _, window, cx| this.open_form(window, cx)))
-                            .child("+ Nouvelle"),
-                    ),
+                            .text_size(px(18.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .whitespace_nowrap()
+                            .child(s.title.clone()),
+                    )
+                    .child(pills),
             )
-            .child(list)
+            .when(!s.state.is_terminal(), |d| {
+                d.child(
+                    div().ml_auto().child(
+                        button("stop", "Arrêter", false)
+                            .text_color(rgb(RED))
+                            .on_click(cx.listener(|this, _, _, cx| this.stop_selected(cx))),
+                    ),
+                )
+            })
     }
 
     fn render_terminal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let strip = self.selected_session().map(|s| {
+            div()
+                .h(px(PTY_STRIP_H))
+                .flex_none()
+                .flex()
+                .items_center()
+                .px_4()
+                .border_b_1()
+                .border_color(rgb(TERM_RULE))
+                .font_family(MONO)
+                .text_size(px(11.5))
+                .text_color(rgb(MUTED))
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .child(format!("PTY · {}", s.worktree.display()))
+        });
         let body = div()
             .flex_1()
-            .p(px(TERM_PAD))
+            .px(px(TERM_PAD_X))
+            .py(px(TERM_PAD_Y))
             .overflow_hidden()
             .font_family(MONO)
             .text_size(px(FONT_SIZE))
             .line_height(px(LINE_H))
-            .text_color(rgb(TEXT));
-        let Some(t) = self.terminal.as_ref() else {
-            let msg = if self.sessions.is_empty() {
-                "Aucune session. Crée-en une avec « + Nouvelle »."
-            } else {
-                "Connexion au terminal…"
-            };
-            return body.child(div().text_color(rgb(MUTED)).child(msg));
+            .text_color(rgb(0xC9CFD6));
+        let body = match self.terminal.as_ref() {
+            None => {
+                let msg = if self.sessions.is_empty() {
+                    "Aucune session. Crée-en une avec « + Nouvelle session » (Cmd+N ou Ctrl+Maj+N)."
+                } else {
+                    "Connexion au terminal…"
+                };
+                body.child(div().text_color(rgb(MUTED)).child(msg))
+            }
+            Some(t) => {
+                let mut body = body.on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
+                    let dy = e.delta.pixel_delta(px(LINE_H)).y;
+                    let lines = (dy / px(LINE_H)).round() as i32;
+                    if let Some(t) = this.terminal.as_mut()
+                        && lines != 0
+                    {
+                        t.model.scroll(lines);
+                        cx.notify();
+                    }
+                }));
+                for line in t.model.lines() {
+                    body = body.child(render_line(&line));
+                }
+                if t.ended {
+                    body = body.child(
+                        div()
+                            .mt_2()
+                            .text_color(rgb(MUTED))
+                            .child("— l'agent s'est terminé —"),
+                    );
+                }
+                body
+            }
         };
-        let mut body = body.on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
-            let dy = e.delta.pixel_delta(px(LINE_H)).y;
-            let lines = (dy / px(LINE_H)).round() as i32;
-            if let Some(t) = this.terminal.as_mut()
-                && lines != 0
-            {
-                t.model.scroll(lines);
-                cx.notify();
-            }
-        }));
-        for line in t.model.lines() {
-            let mut text = String::new();
-            let mut highlights = Vec::new();
-            for run in &line {
-                let start = text.len();
-                text.push_str(&run.text);
-                highlights.push((
-                    start..text.len(),
-                    HighlightStyle {
-                        color: Some(to_hsla(run.fg)),
-                        background_color: Some(to_hsla(run.bg)),
-                        font_weight: run.bold.then_some(FontWeight::BOLD),
-                        font_style: run.italic.then_some(gpui::FontStyle::Italic),
-                        underline: run.underline.then(|| gpui::UnderlineStyle {
-                            thickness: px(1.),
-                            ..Default::default()
-                        }),
-                        ..Default::default()
-                    },
-                ));
-            }
-            body = body.child(
-                div()
-                    .h(px(LINE_H))
-                    .whitespace_nowrap()
-                    .child(StyledText::new(text).with_highlights(highlights)),
-            );
-        }
-        if t.ended {
-            body = body.child(
-                div()
-                    .mt_2()
-                    .text_color(rgb(MUTED))
-                    .child("— l'agent s'est terminé —"),
-            );
-        }
-        body
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(rgb(TERM_BG))
+            .children(strip)
+            .child(body)
     }
 
     fn render_unreachable(&self, error: &str) -> impl IntoElement {
@@ -634,12 +874,12 @@ impl Koudmen {
             .gap_2()
             .child(
                 div()
-                    .text_color(rgb(RED))
+                    .text_size(px(18.))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child("Daemon koudmend injoignable"),
             )
             .child(
                 div()
-                    .text_sm()
                     .text_color(rgb(MUTED))
                     .child(format!("{} : {error}", self.addr)),
             )
@@ -648,21 +888,48 @@ impl Koudmen {
                     .mt_2()
                     .px_3()
                     .py_2()
-                    .rounded_md()
+                    .rounded(px(6.))
                     .bg(rgb(PANEL))
                     .border_1()
-                    .border_color(rgb(BORDER))
+                    .border_color(rgb(CONTROL_BORDER))
                     .font_family(MONO)
-                    .text_sm()
-                    .text_color(rgb(TEXT))
+                    .text_size(px(12.5))
                     .child(daemon_hint()),
             )
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(12.))
                     .text_color(rgb(MUTED))
                     .child("Koudmen réessaie chaque seconde."),
             )
+    }
+
+    fn render_status(&self) -> impl IntoElement {
+        let (dot, label) = match &self.conn {
+            ConnState::Connecting => (MUTED, "● connexion à koudmend…".to_owned()),
+            ConnState::Connected { version } => (GREEN, format!("● koudmend {version} connecté")),
+            ConnState::Unreachable { .. } => (RED, "● koudmend injoignable".to_owned()),
+        };
+        div()
+            .h(px(STATUS_H))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_5()
+            .px_4()
+            .bg(rgb(CHROME))
+            .border_t_1()
+            .border_color(rgb(BORDER))
+            .font_family(MONO)
+            .text_size(px(11.5))
+            .text_color(rgb(MUTED))
+            .child(div().text_color(rgb(dot)).child(label))
+            .child(self.addr.clone())
+            .child(format!(
+                "{} session{}",
+                self.sessions.len(),
+                if self.sessions.len() > 1 { "s" } else { "" }
+            ))
     }
 
     fn render_form(&self, form: &NewSessionForm, cx: &mut Context<Self>) -> impl IntoElement {
@@ -681,20 +948,24 @@ impl Koudmen {
                             cx.notify();
                         }
                     }))
-                    .child(div().text_xs().text_color(rgb(MUTED)).child(*label))
                     .child(
                         div()
-                            .h(px(28.))
-                            .px_2()
+                            .text_size(px(12.))
+                            .text_color(rgb(MUTED))
+                            .child(*label),
+                    )
+                    .child(
+                        div()
+                            .h(px(36.))
+                            .px_3()
                             .flex()
                             .items_center()
-                            .rounded_md()
-                            .bg(rgb(BG))
+                            .rounded(px(6.))
+                            .bg(rgb(PANEL))
                             .border_1()
-                            .border_color(rgb(if focused { ACCENT } else { BORDER }))
+                            .border_color(rgb(if focused { ACCENT } else { CONTROL_BORDER }))
                             .font_family(MONO)
-                            .text_sm()
-                            .text_color(rgb(TEXT))
+                            .text_size(px(12.5))
                             .child(format!(
                                 "{}{}",
                                 form.fields[i],
@@ -703,38 +974,92 @@ impl Koudmen {
                     ),
             );
         }
+        let hint = if form.busy {
+            "Création du worktree et lancement de l'agent…"
+        } else {
+            "Entrée : créer · Tab : champ suivant · Échap : annuler"
+        };
         div()
             .absolute()
             .size_full()
             .flex()
             .items_center()
             .justify_center()
-            .bg(gpui::rgba(0x00000099))
+            .bg(gpui::rgba(0x0000_0099))
             .child(
                 div()
                     .track_focus(&self.form_focus)
                     .on_key_down(cx.listener(Self::on_form_key))
-                    .w(px(460.))
-                    .p_4()
+                    .w(px(480.))
+                    .p_5()
                     .flex()
                     .flex_col()
-                    .gap_3()
-                    .rounded_lg()
-                    .bg(rgb(PANEL))
+                    .gap_4()
+                    .rounded(px(8.))
+                    .bg(rgb(CHROME))
                     .border_1()
                     .border_color(rgb(BORDER))
-                    .child(div().text_color(rgb(TEXT)).child("Nouvelle session"))
+                    .child(
+                        div()
+                            .text_size(px(18.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Nouvelle session"),
+                    )
                     .child(fields)
                     .when_some(form.error.clone(), |d, e| {
-                        d.child(div().text_sm().text_color(rgb(RED)).child(e))
+                        d.child(div().text_size(px(12.5)).text_color(rgb(RED)).child(e))
                     })
-                    .child(div().text_xs().text_color(rgb(MUTED)).child(if form.busy {
-                        "Création du worktree et lancement de l'agent…"
-                    } else {
-                        "Entrée : créer · Tab : champ suivant · Échap : annuler"
-                    })),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(hint))
+                            .child(
+                                div()
+                                    .ml_auto()
+                                    .flex()
+                                    .gap_2()
+                                    .child(button("form-cancel", "Annuler", false).on_click(
+                                        cx.listener(|this, _, window, cx| {
+                                            this.close_form(window, cx)
+                                        }),
+                                    ))
+                                    .child(button("form-create", "Créer", true).on_click(
+                                        cx.listener(|this, _, _, cx| this.submit_form(cx)),
+                                    )),
+                            ),
+                    ),
             )
     }
+}
+
+/// Une ligne du terminal : un `StyledText`, les couleurs des cellules en surlignage.
+fn render_line(line: &[crate::terminal::Run]) -> impl IntoElement {
+    let mut text = String::new();
+    let mut highlights = Vec::new();
+    for run in line {
+        let start = text.len();
+        text.push_str(&run.text);
+        highlights.push((
+            start..text.len(),
+            HighlightStyle {
+                color: Some(to_hsla(run.fg)),
+                background_color: Some(to_hsla(run.bg)),
+                font_weight: run.bold.then_some(FontWeight::BOLD),
+                font_style: run.italic.then_some(gpui::FontStyle::Italic),
+                underline: run.underline.then(|| gpui::UnderlineStyle {
+                    thickness: px(1.),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ));
+    }
+    div()
+        .h(px(LINE_H))
+        .whitespace_nowrap()
+        .child(StyledText::new(text).with_highlights(highlights))
 }
 
 fn tracing_err(msg: &str) {
@@ -750,106 +1075,33 @@ impl Focusable for Koudmen {
 impl Render for Koudmen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.fit_terminal(window);
-        let selected = self
-            .selected
-            .as_ref()
-            .and_then(|id| self.sessions.iter().find(|s| &s.id == id));
-        let project = selected
-            .and_then(|s| {
-                // <repo>/../.koudmen-worktrees/<slug> : le nom du projet est celui du repo.
-                s.worktree
-                    .parent()?
-                    .parent()?
-                    .file_name()?
-                    .to_str()
-                    .map(str::to_owned)
-            })
-            .map(|p| format!(" · {p}"))
-            .unwrap_or_default();
-        let status = match &self.conn {
-            ConnState::Connecting => ("connexion…".to_owned(), MUTED),
-            ConnState::Connected { version } => (format!("koudmend {version}"), GREEN),
-            ConnState::Unreachable { .. } => ("daemon injoignable".to_owned(), RED),
-        };
-        let header = div()
-            .h(px(HEADER_H))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_between()
-            .px_3()
-            .bg(rgb(PANEL))
-            .border_b_1()
-            .border_color(rgb(BORDER))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().text_color(rgb(ACCENT)).child("Koudmen"))
-                    .child(div().text_sm().text_color(rgb(MUTED)).child(project)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().size_2().rounded_full().bg(rgb(status.1)))
-                    .child(div().text_xs().text_color(rgb(MUTED)).child(status.0)),
-            );
-        let session_bar = selected.map(|s| {
-            let running = !s.state.is_terminal();
-            div()
-                .h(px(HEADER_H))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_between()
-                .px_3()
-                .border_b_1()
-                .border_color(rgb(BORDER))
-                .child(div().text_sm().text_color(rgb(MUTED)).child(format!(
-                    "{} — {}",
-                    s.title,
-                    s.worktree.display()
-                )))
-                .when(running, |d| {
-                    d.child(
-                        div()
-                            .id("stop")
-                            .px_2()
-                            .rounded_md()
-                            .text_sm()
-                            .text_color(rgb(RED))
-                            .cursor_pointer()
-                            .hover(|d| d.bg(rgb(BORDER)))
-                            .on_click(cx.listener(|this, _, _, cx| this.stop_selected(cx)))
-                            .child("Arrêter"),
-                    )
-                })
-        });
-        let main = div()
+        let mut main = div()
             .flex_1()
             .flex()
             .flex_col()
             .overflow_hidden()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_terminal_key))
-            .children(session_bar);
-        let main = match &self.conn {
+            .on_key_down(cx.listener(Self::on_terminal_key));
+        match &self.conn {
             ConnState::Unreachable { error } => {
-                main.child(self.render_unreachable(&error.clone()).into_any_element())
+                main = main.child(self.render_unreachable(error).into_any_element());
             }
-            _ => main.child(self.render_terminal(cx).into_any_element()),
-        };
+            _ => {
+                if let Some(s) = self.selected_session() {
+                    main = main.child(self.render_session_head(s, cx).into_any_element());
+                }
+                main = main.child(self.render_terminal(cx).into_any_element());
+            }
+        }
         div()
             .size_full()
             .relative()
             .flex()
             .flex_col()
             .bg(rgb(BG))
+            .text_size(px(UI_SIZE))
             .text_color(rgb(TEXT))
-            .child(header)
+            .child(self.render_topbar(cx))
             .child(
                 div()
                     .flex_1()
@@ -858,6 +1110,7 @@ impl Render for Koudmen {
                     .child(self.render_sidebar(cx))
                     .child(main),
             )
+            .child(self.render_status())
             .when_some(self.form.as_ref(), |d, form| {
                 d.child(self.render_form(form, cx))
             })

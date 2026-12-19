@@ -77,6 +77,12 @@ pub struct SessionSummary {
     pub branch: String,
     pub worktree: PathBuf,
     pub state: SessionState,
+    /// Commande de l'agent (`claude`, `codex`…). Absent des daemons plus anciens.
+    #[serde(default)]
+    pub agent: String,
+    /// Démarrage, en secondes depuis l'époque Unix. 0 si inconnu.
+    #[serde(default)]
+    pub started_at: u64,
 }
 
 /// Machine à états d'une session.
@@ -143,6 +149,8 @@ mod tests {
             branch: "koudmen/fix-bug".into(),
             worktree: "/tmp/w/fix-bug".into(),
             state: Running,
+            agent: "claude".into(),
+            started_at: 1_766_150_000,
         }
     }
 
@@ -193,6 +201,13 @@ mod tests {
         ] {
             round_trip(s);
         }
+    }
+
+    #[test]
+    fn summary_from_older_daemon_still_parses() {
+        let old = r#"{"id":"a","title":"A","branch":"koudmen/a","worktree":"/w","state":"done"}"#;
+        let s: SessionSummary = serde_json::from_str(old).expect("ancien format");
+        assert_eq!((s.agent.as_str(), s.started_at), ("", 0));
     }
 
     #[test]

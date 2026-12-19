@@ -216,6 +216,13 @@ impl Sessions {
                 branch: wt.branch.clone(),
                 worktree: wt.path.clone(),
                 state: SessionState::Running,
+                agent: Path::new(&self.agent.program).file_stem().map_or_else(
+                    || self.agent.program.clone(),
+                    |s| s.to_string_lossy().into(),
+                ),
+                started_at: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs()),
             }),
             writer: Mutex::new(spawned.writer),
             master: Mutex::new(spawned.master),
