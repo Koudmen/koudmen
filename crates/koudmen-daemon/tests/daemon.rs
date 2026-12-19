@@ -1032,6 +1032,29 @@ fn orchestrator_plans_and_schedules_tasks() {
         endpoint.started_at >= entite.updated_at,
         "la 2 attend la fin de la 1"
     );
+
+    // Le même parcours en une commande : découpage, lancement, attente de la fin.
+    let out = Command::new(env!("CARGO_BIN_EXE_koudmend"))
+        .args([
+            "task",
+            "start",
+            "repo",
+            "Un autre objectif",
+            "--wait",
+            "--json",
+        ])
+        .args(["--parallel", "3", "--addr", &d.addr])
+        .env("KOUDMEN_DATA_DIR", &d.data)
+        .output()
+        .expect("koudmend task");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let goal: koudmen_proto::Goal = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!((goal.status, goal.tasks.len()), (GoalStatus::Done, 3));
+    assert_eq!(goal.max_parallel, 3);
 }
 
 /// Vrais conteneurs : `cargo test -p koudmen-daemon --test daemon services -- --ignored`
@@ -1250,4 +1273,49 @@ fn agent_runs_in_its_sandbox() {
     let written = std::fs::metadata(s.worktree.join("fait-dans-le-bac")).expect("fichier écrit");
     use std::os::unix::fs::MetadataExt;
     assert_eq!(written.uid(), nix::unistd::getuid().as_raw());
+}
+
+/// `koudmend status|project|session…` : le CLI pilote le daemon.
+#[test]
+fn command_line_client() {
+    let d = Daemon::start("cli", &["true"]);
+    let repo = temp_repo("cli");
+    let cli = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_koudmend"))
+            .args(args)
+            .args(["--addr", &d.addr])
+            .env("KOUDMEN_DATA_DIR", &d.data)
+            .current_dir(&repo)
+            .output()
+            .expect("koudmend");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let (ok, project, err) = cli(&["project", "add", "."]);
+    assert!(ok, "{err}");
+    assert_eq!(project.trim(), "repo");
+
+    // « . » : le projet du dossier courant ; l'agent (`true`) finit aussitôt.
+    let (ok, out, err) = cli(&["session", "new", ".", "Depuis le CLI", "--wait", "--json"]);
+    assert!(ok, "{err}");
+    let s: SessionSummary = serde_json::from_str(&out).expect("json");
+    assert_eq!(
+        (s.title.as_str(), s.state),
+        ("Depuis le CLI", SessionState::Done)
+    );
+
+    let (ok, out, _) = cli(&["status", "--json"]);
+    assert!(ok);
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json");
+    assert_eq!(v["sessions"][0]["id"], s.id.as_str());
+    let (ok, out, _) = cli(&["agents"]);
+    assert!(ok && out.contains("Claude Code"), "{out}");
+
+    let (ok, _, err) = cli(&["send", &s.id, "bonjour"]);
+    assert!(!ok && err.contains("ne tourne pas"), "{err}");
+    let (ok, _, err) = cli(&["session", "frobnique"]);
+    assert!(!ok && err.contains("commande inconnue"), "{err}");
 }
