@@ -702,12 +702,10 @@ impl Daemon {
         record.summary.effort = choice.effort.filter(|e| !e.trim().is_empty());
         if !same {
             let base = self.base_of(&record.summary);
-            let original = record.prompt.clone().unwrap_or_default();
-            record.prompt = Some(format!(
-                "Tu reprends une tâche commencée par un autre agent dans ce worktree (branche {}). \
-                 Regarde où elle en est (`git status`, `git log {base}..HEAD`, `git diff`) et \
-                 termine-la. Consigne d'origine : {original}",
-                record.summary.branch
+            record.prompt = Some(handoff_prompt(
+                &record.summary.branch,
+                &base,
+                record.prompt.as_deref().unwrap_or_default(),
             ));
             record.agent_session_id = adapter
                 .reports_state()
@@ -1904,9 +1902,45 @@ impl Daemon {
     }
 }
 
+const HANDOFF: &str = "Tu reprends une tâche commencée par un autre agent dans ce worktree";
+const ORIGINAL: &str = "Consigne d'origine : ";
+
+/// Consigne de l'agent qui reprend le travail du worktree. Celle qu'il reçoit garde la consigne
+/// d'origine, pas la consigne de reprise d'un changement d'agent précédent.
+fn handoff_prompt(branch: &str, base: &str, previous: &str) -> String {
+    let original = previous
+        .strip_prefix(HANDOFF)
+        .and_then(|rest| rest.split_once(ORIGINAL))
+        .map_or(previous, |(_, original)| original);
+    format!(
+        "{HANDOFF} (branche {branch}). Regarde où elle en est (`git status`, \
+         `git log {base}..HEAD`, `git diff`) et termine-la. {ORIGINAL}{original}"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handoff_prompt_keeps_the_original_prompt() {
+        let first = handoff_prompt("koudmen/x", "main", "Ajoute mul.");
+        assert_eq!(
+            first,
+            "Tu reprends une tâche commencée par un autre agent dans ce worktree (branche \
+             koudmen/x). Regarde où elle en est (`git status`, `git log main..HEAD`, `git diff`) \
+             et termine-la. Consigne d'origine : Ajoute mul."
+        );
+        // Deuxième changement d'agent : la consigne n'est pas enveloppée deux fois.
+        assert_eq!(handoff_prompt("koudmen/x", "main", &first), first);
+        let quoted = "Cite « Consigne d'origine : » dans le README.";
+        let again = handoff_prompt(
+            "koudmen/x",
+            "main",
+            &handoff_prompt("koudmen/x", "main", quoted),
+        );
+        assert!(again.ends_with(&format!("{ORIGINAL}{quoted}")), "{again}");
+    }
 
     #[test]
     fn idle_heuristic() {

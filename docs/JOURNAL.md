@@ -213,3 +213,9 @@
   avec la consigne de reprise. Défaut trouvé : l'heuristique d'inactivité repassait la session
   « en cours » pendant un dialogue (Gemini redessine son écran) ; un dialogue attend maintenant
   une saisie.
+
+## 2026-12-19 (nuit) — test de la 1.1 : consigne de reprise
+
+- Trois changements d'agent de suite : la consigne reçue contenait trois fois « Tu reprends une
+  tâche… Consigne d'origine : ». La consigne de reprise remplaçait la consigne de la session et
+  était enveloppée à nouveau. Elle cite maintenant la consigne d'origine (`handoff_prompt`).
