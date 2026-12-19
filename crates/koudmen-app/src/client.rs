@@ -296,6 +296,7 @@ mod tests {
                 let snapshot = Event::Snapshot {
                     projects: vec![],
                     sessions: vec![],
+                    goals: vec![],
                 };
                 send_line(conn.get_mut(), &snapshot).expect("snapshot");
             }

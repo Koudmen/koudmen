@@ -625,3 +625,121 @@ fn tokens_and_quota_are_followed() {
         }
     }
 }
+
+#[test]
+fn orchestrator_plans_and_schedules_tasks() {
+    use koudmen_proto::GoalStatus;
+    let root = std::env::temp_dir().join(format!("koudmen-it-goal-bin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("dossier");
+    // Faux orchestrateur : ignore la consigne et renvoie un plan au format de `claude -p`.
+    let planner = root.join("planner");
+    let plan = r#"{"tasks":[{"title":"Entité","prompt":"Ajoute le champ centre","depends_on":[]},{"title":"Endpoint","prompt":"Ajoute GET /export","depends_on":[1]},{"title":"Tests","prompt":"Tests fonctionnels","depends_on":[]}]}"#;
+    let envelope =
+        serde_json::json!({ "type": "result", "is_error": false, "result": plan }).to_string();
+    std::fs::write(
+        &planner,
+        format!("#!/bin/sh\ncat <<'FIN'\n{envelope}\nFIN\n"),
+    )
+    .expect("script");
+    let mut perms = std::fs::metadata(&planner).expect("meta").permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+    std::fs::set_permissions(&planner, perms).expect("chmod");
+
+    let data = std::env::temp_dir().join(format!("koudmen-it-goal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    let addr = TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .expect("port")
+        .to_string();
+    // Les agents finissent tout de suite (succès) : la tâche est faite.
+    let child = Command::new(env!("CARGO_BIN_EXE_koudmend"))
+        .args([
+            "--addr",
+            &addr,
+            "--planner",
+            &planner.to_string_lossy(),
+            "--",
+            "sh",
+            "-c",
+            "sleep 1",
+        ])
+        .env("KOUDMEN_DATA_DIR", &data)
+        .stderr(log_file(&data))
+        .spawn()
+        .expect("koudmend");
+    let d = Daemon { child, addr, data };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while TcpStream::connect(&d.addr).is_err() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mut cmd = d.connect();
+    let mut events = subscribe(&d);
+    let project = add_project(&mut cmd, &temp_repo("goal"));
+    let Response::GoalCreated { goal } = call(
+        &mut cmd,
+        &Request::CreateGoal {
+            project_id: project,
+            text: "Export CSV des devis".into(),
+            plan: true,
+        },
+    ) else {
+        panic!("objectif refusé");
+    };
+    assert_eq!(goal.status, GoalStatus::Planning);
+
+    let wait_goal = |events: &mut BufReader<TcpStream>, status: GoalStatus| loop {
+        if let Event::Goal { goal: g } = read::<Event>(events)
+            && g.id == goal.id
+            && g.status == status
+        {
+            return *g;
+        }
+    };
+    let draft = wait_goal(&mut events, GoalStatus::Draft);
+    assert_eq!(draft.tasks.len(), 3);
+    assert_eq!(draft.tasks[1].depends_on, vec![0]);
+
+    // Lancement : les tâches 1 et 3 partent (2 en parallèle), la 2 attend la 1.
+    assert_eq!(
+        call(
+            &mut cmd,
+            &Request::LaunchGoal {
+                id: goal.id.clone()
+            }
+        ),
+        Response::Ok
+    );
+    let running = loop {
+        let g = wait_goal(&mut events, GoalStatus::Running);
+        if g.tasks.iter().any(|t| t.session_id.is_some()) {
+            break g;
+        }
+    };
+    let launched: Vec<bool> = running
+        .tasks
+        .iter()
+        .map(|t| t.session_id.is_some())
+        .collect();
+    assert_eq!(launched, [true, false, true]);
+
+    // Les agents se terminent : la tâche 2 démarre, puis l'objectif est atteint.
+    let done = wait_goal(&mut events, GoalStatus::Done);
+    assert!(done.tasks.iter().all(|t| t.session_id.is_some()));
+    let Response::Sessions { sessions } = call(&mut cmd, &Request::ListSessions) else {
+        panic!("sessions");
+    };
+    let endpoint = sessions
+        .iter()
+        .find(|s| s.title == "Endpoint")
+        .expect("tâche 2 lancée");
+    let entite = sessions
+        .iter()
+        .find(|s| s.title == "Entité")
+        .expect("tâche 1");
+    assert!(
+        endpoint.started_at >= entite.updated_at,
+        "la 2 attend la fin de la 1"
+    );
+}

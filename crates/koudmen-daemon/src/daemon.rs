@@ -18,7 +18,7 @@ use tokio::sync::broadcast;
 
 use crate::pty::{self, Pty, lock, now};
 use koudmen_git::{diff, worktree};
-use koudmen_proto::{DiffFile, JournalEntry, PullRequest};
+use koudmen_proto::{DiffFile, Goal, GoalStatus, JournalEntry, PullRequest, Task};
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -30,6 +30,9 @@ pub struct Config {
     pub max_sessions: usize,
     /// Commande imposée à toutes les sessions (`koudmend -- bash`), pour les tests et démos.
     pub agent_override: Option<(String, Vec<String>)>,
+    /// Découpeur imposé (`koudmend --planner "cmd args"`), qui reçoit la consigne en dernier
+    /// argument ; sinon `claude -p` en lecture seule.
+    pub planner: Option<(String, Vec<String>)>,
 }
 
 struct Entry {
@@ -51,6 +54,7 @@ pub struct Daemon {
     config: Config,
     projects: Mutex<Vec<Project>>,
     sessions: Mutex<BTreeMap<String, Entry>>,
+    goals: Mutex<Vec<Goal>>,
     events: broadcast::Sender<Event>,
     generations: AtomicU64,
     /// Binaire `koudmend` appelé par les hooks des agents.
@@ -106,12 +110,14 @@ impl Daemon {
                 },
             );
         }
+        let goals = store.goals().await.map_err(err)?;
         let exe = std::env::current_exe().map_err(err)?;
         Ok(Arc::new(Self {
             store,
             config,
             projects: Mutex::new(projects),
             sessions: Mutex::new(sessions),
+            goals: Mutex::new(goals),
             events: broadcast::channel(256).0,
             generations: AtomicU64::new(1),
             exe,
@@ -140,12 +146,17 @@ impl Daemon {
         let snapshot = Event::Snapshot {
             projects: self.projects(),
             sessions: self.sessions(),
+            goals: self.goals(),
         };
         (snapshot, rx)
     }
 
     fn publish(&self, event: Event) {
         let _ = self.events.send(event);
+    }
+
+    pub fn goals(&self) -> Vec<Goal> {
+        lock(&self.goals).clone()
     }
 
     pub fn pty(&self, id: &str) -> Option<Arc<Pty>> {
@@ -650,8 +661,258 @@ impl Daemon {
                 for (id, (state, why)) in changes {
                     d.set_state(&id, state, why).await;
                 }
+                d.advance_goals().await;
             }
         });
+    }
+
+    // ---- Objectifs ----
+
+    fn goal(&self, id: &str) -> Result<Goal> {
+        lock(&self.goals)
+            .iter()
+            .find(|g| g.id == id)
+            .cloned()
+            .ok_or_else(|| format!("objectif inconnu : {id}"))
+    }
+
+    /// Enregistre l'objectif (nouveau ou modifié) et le publie.
+    async fn put_goal(&self, goal: Goal) {
+        {
+            let mut goals = lock(&self.goals);
+            match goals.iter_mut().find(|g| g.id == goal.id) {
+                Some(g) => *g = goal.clone(),
+                None => goals.push(goal.clone()),
+            }
+        }
+        if let Err(e) = self.store.save_goal(&goal).await {
+            tracing::warn!(id = %goal.id, "enregistrement de l'objectif : {e}");
+        }
+        self.publish(Event::Goal {
+            goal: Box::new(goal),
+        });
+    }
+
+    pub async fn create_goal(
+        self: &Arc<Self>,
+        project_id: &str,
+        text: &str,
+        plan: bool,
+    ) -> Result<Goal> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("Décris l'objectif.".into());
+        }
+        if !self.projects().iter().any(|p| p.id == project_id) {
+            return Err(format!("projet inconnu : {project_id}"));
+        }
+        let base = worktree::slugify(text);
+        let ids: Vec<String> = self.goals().into_iter().map(|g| g.id).collect();
+        let id = (1..)
+            .map(|n| {
+                if n == 1 {
+                    base.clone()
+                } else {
+                    format!("{base}-{n}")
+                }
+            })
+            .find(|id| !ids.contains(id))
+            .unwrap_or(base);
+        let goal = Goal {
+            id: id.clone(),
+            project_id: project_id.to_owned(),
+            text: text.to_owned(),
+            status: if plan {
+                GoalStatus::Planning
+            } else {
+                GoalStatus::Draft
+            },
+            tasks: Vec::new(),
+            max_parallel: 2.min(self.config.max_sessions),
+            error: None,
+            created_at: now(),
+        };
+        self.put_goal(goal.clone()).await;
+        if plan {
+            self.spawn_planner(id);
+        }
+        Ok(goal)
+    }
+
+    pub async fn plan_goal(self: &Arc<Self>, id: &str) -> Result<()> {
+        let mut goal = self.goal(id)?;
+        if !matches!(goal.status, GoalStatus::Draft | GoalStatus::Failed) {
+            return Err("Seul un objectif pas encore lancé se redécoupe.".into());
+        }
+        goal.status = GoalStatus::Planning;
+        goal.error = None;
+        self.put_goal(goal).await;
+        self.spawn_planner(id.to_owned());
+        Ok(())
+    }
+
+    /// Fait découper l'objectif par l'orchestrateur, en tâche de fond.
+    fn spawn_planner(self: &Arc<Self>, id: String) {
+        let d = self.clone();
+        tokio::spawn(async move {
+            let Ok(mut goal) = d.goal(&id) else { return };
+            let Some(repo) = d
+                .projects()
+                .into_iter()
+                .find(|p| p.id == goal.project_id)
+                .map(|p| p.path)
+            else {
+                return;
+            };
+            let prompt = koudmen_orchestrator::planner_prompt(&goal.text);
+            let (program, mut args) = d.config.planner.clone().unwrap_or_else(|| {
+                (
+                    "claude".into(),
+                    ["--output-format", "json", "--permission-mode", "plan", "-p"]
+                        .map(str::to_owned)
+                        .to_vec(),
+                )
+            });
+            args.push(prompt);
+            let path = pty::agent_path();
+            let result =
+                tokio::task::spawn_blocking(move || -> std::result::Result<Vec<Task>, String> {
+                    let program = pty::find_in_path(&program, &path)
+                        .ok_or_else(|| format!("orchestrateur introuvable : `{program}`"))?;
+                    let out = std::process::Command::new(program)
+                        .args(&args)
+                        .current_dir(&repo)
+                        .env("PATH", &path)
+                        .stdin(std::process::Stdio::null())
+                        .output()
+                        .map_err(err)?;
+                    let stdout = String::from_utf8_lossy(&out.stdout);
+                    koudmen_orchestrator::parse_plan(&stdout).map_err(|e| {
+                        let stderr = String::from_utf8_lossy(&out.stderr);
+                        let detail = stderr.lines().last().unwrap_or("").trim();
+                        if detail.is_empty() {
+                            e
+                        } else {
+                            format!("{e} ({detail})")
+                        }
+                    })
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+            // L'objectif a pu être retiré pendant le découpage.
+            if d.goal(&id).is_err() {
+                return;
+            }
+            match result {
+                Ok(tasks) => {
+                    goal.tasks = tasks;
+                    goal.status = GoalStatus::Draft;
+                    goal.error = None;
+                }
+                Err(e) => {
+                    goal.status = GoalStatus::Failed;
+                    goal.error = Some(e);
+                }
+            }
+            d.put_goal(goal).await;
+        });
+    }
+
+    pub async fn update_goal(
+        &self,
+        id: &str,
+        tasks: Vec<Task>,
+        max_parallel: usize,
+    ) -> Result<Goal> {
+        let mut goal = self.goal(id)?;
+        if goal.status == GoalStatus::Running || goal.status == GoalStatus::Done {
+            return Err("Objectif déjà lancé : ses tâches ne changent plus.".into());
+        }
+        if !tasks.is_empty() {
+            koudmen_orchestrator::validate(&tasks)?;
+        }
+        goal.tasks = tasks
+            .into_iter()
+            .map(|t| Task {
+                session_id: None,
+                ..t
+            })
+            .collect();
+        goal.max_parallel = max_parallel.clamp(1, self.config.max_sessions);
+        if goal.status == GoalStatus::Failed && !goal.tasks.is_empty() {
+            goal.status = GoalStatus::Draft;
+            goal.error = None;
+        }
+        self.put_goal(goal.clone()).await;
+        Ok(goal)
+    }
+
+    pub async fn launch_goal(self: &Arc<Self>, id: &str) -> Result<()> {
+        let mut goal = self.goal(id)?;
+        if goal.status != GoalStatus::Draft {
+            return Err("Seul un objectif découpé et pas encore lancé se lance.".into());
+        }
+        koudmen_orchestrator::validate(&goal.tasks)?;
+        goal.status = GoalStatus::Running;
+        self.put_goal(goal).await;
+        self.advance_goals().await;
+        Ok(())
+    }
+
+    pub async fn remove_goal(&self, id: &str) -> Result<()> {
+        self.goal(id)?;
+        self.store.remove_goal(id).await.map_err(err)?;
+        lock(&self.goals).retain(|g| g.id != id);
+        self.publish(Event::GoalRemoved { id: id.to_owned() });
+        Ok(())
+    }
+
+    /// Lance les tâches prêtes des objectifs en cours ; marque les objectifs atteints.
+    pub async fn advance_goals(self: &Arc<Self>) {
+        let states: std::collections::HashMap<String, SessionState> = self
+            .sessions()
+            .into_iter()
+            .map(|s| (s.id, s.state))
+            .collect();
+        for mut goal in self
+            .goals()
+            .into_iter()
+            .filter(|g| g.status == GoalStatus::Running)
+        {
+            if koudmen_orchestrator::finished(&goal.tasks, &states) {
+                goal.status = GoalStatus::Done;
+                self.put_goal(goal).await;
+                continue;
+            }
+            let active = koudmen_orchestrator::active(&goal.tasks, &states);
+            let global_free = self.config.max_sessions.saturating_sub(self.live_count());
+            let free = goal.max_parallel.saturating_sub(active).min(global_free);
+            let ready = koudmen_orchestrator::ready(&goal.tasks, &states, free);
+            if ready.is_empty() {
+                continue;
+            }
+            for i in ready {
+                let t = goal.tasks[i].clone();
+                match self
+                    .create_session(
+                        &goal.project_id,
+                        &t.title,
+                        Some(t.prompt.clone()),
+                        None,
+                        100,
+                        30,
+                    )
+                    .await
+                {
+                    Ok(s) => goal.tasks[i].session_id = Some(s.id),
+                    Err(e) => {
+                        goal.error = Some(format!("tâche {} : {e}", i + 1));
+                        break;
+                    }
+                }
+            }
+            self.put_goal(goal).await;
+        }
     }
 
     // ---- Diff, messages, PR ----
@@ -1018,6 +1279,7 @@ mod tests {
                 max_sessions: 1,
                 agent_override: agent
                     .map(|(p, a)| (p.to_owned(), a.iter().map(|s| (*s).to_owned()).collect())),
+                planner: None,
             },
         )
         .await

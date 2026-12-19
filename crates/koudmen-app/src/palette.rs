@@ -1,6 +1,6 @@
 //! Palette de commandes (`Ctrl+K`, `Cmd+K`) : toutes les actions, filtrées en tapant.
 
-use koudmen_proto::{Project, SessionSummary};
+use koudmen_proto::{Goal, Project, SessionSummary};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -15,6 +15,9 @@ pub enum Action {
     Remove(String),
     OpenPr(String),
     MergePr(String),
+    NewGoal,
+    ShowGoals,
+    OpenGoal(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,7 +28,7 @@ pub struct Item {
 }
 
 /// Toutes les actions possibles avec les projets et sessions du moment.
-pub fn items(projects: &[Project], sessions: &[SessionSummary]) -> Vec<Item> {
+pub fn items(projects: &[Project], sessions: &[SessionSummary], goals: &[Goal]) -> Vec<Item> {
     let item = |label: String, hint, action| Item {
         label,
         hint,
@@ -35,12 +38,21 @@ pub fn items(projects: &[Project], sessions: &[SessionSummary]) -> Vec<Item> {
         item("Nouvelle session".into(), "Cmd/Ctrl+N", Action::NewSession),
         item("Ajouter un projet".into(), "dépôt Git", Action::AddProject),
         item("Afficher le Kanban".into(), "vue", Action::ShowBoard),
+        item("Nouvel objectif".into(), "orchestrateur", Action::NewGoal),
+        item("Afficher les objectifs".into(), "vue", Action::ShowGoals),
         item(
             "Tous les projets".into(),
             "filtre",
             Action::FilterProject(None),
         ),
     ];
+    for g in goals {
+        items.push(item(
+            format!("Objectif : {}", g.text),
+            "objectif",
+            Action::OpenGoal(g.id.clone()),
+        ));
+    }
     for p in projects {
         items.push(item(
             format!("Projet : {}", p.name),
@@ -222,6 +234,7 @@ mod tests {
                 session("b", Stopped),
                 session("c", Done),
             ],
+            &[],
         );
         let has = |a: Action| all.iter().any(|i| i.action == a);
         assert!(has(Action::Stop("a".into())));
@@ -239,7 +252,7 @@ mod tests {
             !has(Action::OpenPr("b".into())),
             "session arrêtée : reprendre d'abord"
         );
-        let ready = items(&[], &[session("r", ReadyToMerge)]);
+        let ready = items(&[], &[session("r", ReadyToMerge)], &[]);
         assert!(
             ready
                 .iter()
@@ -254,6 +267,7 @@ mod tests {
             &(0..20)
                 .map(|i| session(&i.to_string(), SessionState::Running))
                 .collect::<Vec<_>>(),
+            &[],
         );
         assert_eq!(filter(&all, "").len(), 12);
         assert_eq!(filter(&all, "nouv")[0].action, Action::NewSession);

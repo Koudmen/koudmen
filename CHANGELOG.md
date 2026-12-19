@@ -3,6 +3,20 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié] — étape 2c : orchestrateur
+
+### Ajouté
+
+- **Objectifs** (`docs/maquette/objectif.html`) : décris ce que tu veux obtenir, l'orchestrateur
+  le découpe en tâches avec leurs dépendances (Claude Code en mode headless, lecture seule du
+  dépôt ; décompte sur le crédit Agent SDK). Tu relis, retires ou ajoutes des tâches, règles le
+  parallélisme, puis « Lancer N workers ».
+- **Ordonnancement** : les tâches indépendantes partent en parallèle ; une tâche dépendante
+  démarre quand la PR de la précédente est mergée. L'objectif est « Atteint » quand tout est
+  mergé.
+- **Kanban** : « Objectif en cours » et avancement (« 1 PR mergée sur 3 »), comme la maquette.
+- Sans orchestrateur (crédit épuisé, ou par choix) : les tâches s'ajoutent à la main.
+
 ## [Non publié] — étape 2b : coûts et quotas
 
 ### Ajouté

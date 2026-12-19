@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use gpui::{HeadlessAppContext, Window, px, size};
 use koudmen_proto::{
-    Checks, DiffFile, DiffLine, Hunk, JournalEntry, LineKind, Project, PullRequest, SessionState,
-    SessionSummary,
+    Checks, DiffFile, DiffLine, Goal, GoalStatus, Hunk, JournalEntry, LineKind, Project,
+    PullRequest, SessionState, SessionSummary, Task,
 };
 
 use super::*;
@@ -134,6 +134,42 @@ fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
             Some("Arrêtée à ta demande."),
             None,
         ),
+    ];
+    let task = |title: &str, prompt: &str, deps: &[usize], session: Option<&str>| Task {
+        title: title.into(),
+        prompt: prompt.into(),
+        depends_on: deps.to_vec(),
+        session_id: session.map(str::to_owned),
+    };
+    k.goals = vec![
+        Goal {
+            id: "export-csv".into(),
+            project_id: "api-master".into(),
+            text: "Export CSV des devis par centre".into(),
+            status: GoalStatus::Running,
+            tasks: vec![
+                task("DTO DevisCsvRow", "DTO de ligne CSV", &[], Some("devis-dto")),
+                task("Endpoint GET /devis/export", "Réponse en flux", &[0], Some("devis-export")),
+                task("Tests fonctionnels export", "Cas nominal, centre interdit", &[], Some("devis-tests")),
+            ],
+            max_parallel: 2,
+            error: None,
+            created_at: now() - 3600,
+        },
+        Goal {
+            id: "notifications".into(),
+            project_id: "api-master".into(),
+            text: "Ajouter un export CSV des devis filtrable par centre, avec contrôle d'accès par centre et tests fonctionnels".into(),
+            status: GoalStatus::Draft,
+            tasks: vec![
+                task("Entité Devis : champ centre + migration", "Ajouter la relation Centre, la migration Doctrine et l'index sur (centre, date).", &[], None),
+                task("Endpoint GET /devis/export + voter par centre", "DTO DevisCsvRow, réponse en flux, voter qui vérifie l'accès au centre.", &[0], None),
+                task("Tests fonctionnels de l'export", "Cas nominal, centre interdit, centre vide ; fixtures Foundry.", &[], None),
+            ],
+            max_parallel: 2,
+            error: None,
+            created_at: now(),
+        },
     ];
     let mut model = TerminalModel::new(100, 30);
     model.feed(
@@ -271,6 +307,11 @@ fn snapshots() {
             f.fields[0].value = "Export CSV des devis".into();
         }
     });
+    capture("7-objectif", |k, _, _| {
+        k.view = View::Goals;
+        k.selected_goal = Some("notifications".into());
+    });
+    capture("8-objectifs", |k, _, _| k.view = View::Goals);
     capture("6-commentaire", |k, window, cx| {
         k.view = View::Session;
         k.open_comment(

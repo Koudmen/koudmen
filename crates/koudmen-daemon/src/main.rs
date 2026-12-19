@@ -23,7 +23,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast::error::RecvError;
 
-const USAGE: &str = "usage : koudmend [--addr ADDR] [--max-sessions N] [--version] [-- commande args…]\n        koudmend hook [--addr ADDR] <session>";
+const USAGE: &str = "usage : koudmend [--addr ADDR] [--max-sessions N] [--planner CMD] [--version] [-- commande args…]\n        koudmend hook [--addr ADDR] <session>";
 
 enum Mode {
     Serve(Config),
@@ -34,6 +34,7 @@ fn parse_args() -> Result<Option<Mode>, String> {
     let mut addr = std::env::var("KOUDMEN_ADDR").unwrap_or_else(|_| DEFAULT_ADDR.to_owned());
     let mut max_sessions = 4;
     let mut agent_override = None;
+    let mut planner = None;
     let mut hook_session = None;
     let mut is_hook = false;
     let mut it = std::env::args().skip(1).peekable();
@@ -55,6 +56,12 @@ fn parse_args() -> Result<Option<Mode>, String> {
                     .filter(|n| *n > 0)
                     .ok_or("--max-sessions attend un entier positif")?;
             }
+            "--planner" => {
+                let cmd = it.next().ok_or("--planner attend une commande")?;
+                let mut words = cmd.split_whitespace().map(str::to_owned);
+                let program = words.next().ok_or("--planner attend une commande")?;
+                planner = Some((program, words.collect()));
+            }
             "--" if !is_hook => {
                 let program = it.next().ok_or("`--` doit être suivi d'une commande")?;
                 agent_override = Some((program, it.by_ref().collect()));
@@ -73,6 +80,7 @@ fn parse_args() -> Result<Option<Mode>, String> {
         addr,
         max_sessions,
         agent_override,
+        planner,
     })))
 }
 
@@ -279,7 +287,7 @@ async fn events(
                 Ok(event) => send(&mut write, &event).await?,
                 // Abonné en retard : on renvoie l'état complet plutôt que de perdre des changements.
                 Err(RecvError::Lagged(_)) => {
-                    let snapshot = Event::Snapshot { projects: daemon.projects(), sessions: daemon.sessions() };
+                    let snapshot = Event::Snapshot { projects: daemon.projects(), sessions: daemon.sessions(), goals: daemon.goals() };
                     send(&mut write, &snapshot).await?;
                 }
                 Err(RecvError::Closed) => return Ok(()),
@@ -401,6 +409,27 @@ async fn respond(request: Request, daemon: &Arc<Daemon>) -> Response {
         Request::GetJournal { id } => reply(daemon.journal(&id).await, |entries| {
             Response::Journal { entries }
         }),
+        Request::CreateGoal {
+            project_id,
+            text,
+            plan,
+        } => reply(daemon.create_goal(&project_id, &text, plan).await, |goal| {
+            Response::GoalCreated {
+                goal: Box::new(goal),
+            }
+        }),
+        Request::PlanGoal { id } => reply(daemon.plan_goal(&id).await, |()| Response::Ok),
+        Request::UpdateGoal {
+            id,
+            tasks,
+            max_parallel,
+        } => reply(daemon.update_goal(&id, tasks, max_parallel).await, |goal| {
+            Response::GoalCreated {
+                goal: Box::new(goal),
+            }
+        }),
+        Request::LaunchGoal { id } => reply(daemon.launch_goal(&id).await, |()| Response::Ok),
+        Request::RemoveGoal { id } => reply(daemon.remove_goal(&id).await, |()| Response::Ok),
         Request::Hello { .. } | Request::AttachTerminal { .. } | Request::Subscribe => {
             Response::Error {
                 message: "requête traitée par la connexion".into(),
