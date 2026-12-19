@@ -538,18 +538,55 @@ impl Daemon {
     }
 
     /// Attend que l'agent ait fini d'afficher son accueil (1,5 s sans sortie), puis tape la
-    /// consigne. Abandonne si l'agent a été relancé entre-temps.
+    /// consigne. Si l'écran montre un dialogue (confiance, choix), la consigne n'en est pas la
+    /// réponse : on attend que l'utilisateur y réponde, puis un nouveau silence. Abandonne si
+    /// l'agent a été relancé ou s'est arrêté entre-temps.
     async fn type_prompt_when_ready(&self, id: &str, generation: u64, prompt: &str) {
+        // Début de la sortie où chercher un dialogue : ceux déjà répondus ne comptent plus.
+        let mut mark = 0u64;
+        loop {
+            let Some(pty) = self.wait_quiet(id, generation).await else {
+                return;
+            };
+            let (fresh, total) = pty.output_since(mark);
+            let screen = koudmen_agents::strip_ansi(&fresh);
+            if koudmen_agents::trust_prompt(&screen)
+                .or_else(|| koudmen_agents::pending_choice(&screen))
+                .is_none()
+            {
+                break;
+            }
+            let shown = now();
+            mark = total;
+            loop {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                let Some(pty) = self.live_pty(id, generation) else {
+                    return;
+                };
+                if pty.last_input() >= shown {
+                    break;
+                }
+            }
+        }
+        if let Err(e) = self.send_message(id, prompt).await {
+            tracing::warn!(%id, "consigne : {e}");
+        }
+    }
+
+    /// PTY de la session tant qu'elle tourne avec cette génération d'agent.
+    fn live_pty(&self, id: &str, generation: u64) -> Option<Arc<Pty>> {
+        lock(&self.sessions)
+            .get(id)
+            .filter(|e| e.generation == generation && !e.record.summary.state.is_terminal())
+            .and_then(|e| e.pty.clone())
+    }
+
+    /// Attend 1,5 s sans sortie de l'agent (15 s au plus).
+    async fn wait_quiet(&self, id: &str, generation: u64) -> Option<Arc<Pty>> {
         let (mut seen, mut quiet) = (0u64, 0u32);
         for _ in 0..60 {
             tokio::time::sleep(Duration::from_millis(250)).await;
-            let Some(pty) = lock(&self.sessions)
-                .get(id)
-                .filter(|e| e.generation == generation)
-                .and_then(|e| e.pty.clone())
-            else {
-                return;
-            };
+            let pty = self.live_pty(id, generation)?;
             let (fresh, now_seen) = pty.output_since(seen);
             seen = now_seen;
             quiet = if fresh.is_empty() { quiet + 1 } else { 0 };
@@ -557,9 +594,7 @@ impl Daemon {
                 break;
             }
         }
-        if let Err(e) = self.send_message(id, prompt).await {
-            tracing::warn!(%id, "consigne : {e}");
-        }
+        self.live_pty(id, generation)
     }
 
     /// Prépare le bundle du bac à sable ; renvoie les arguments de `koudmend box-run`.
