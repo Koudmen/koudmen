@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Koudmen — Nouvel objectif</title>
+</head>
+<body>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E1013}
+a{color:#F5A524}a:hover{color:#FFC35C}
+.nav{display:flex;align-items:center;gap:10px;padding:0 10px;min-height:32px;border-radius:6px;color:#9BA3AE;text-decoration:none;font-size:13px}
+.nav:hover{background:#1B1F25;color:#E6E8EB}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.pill{font-size:11px;line-height:18px;padding:0 8px;border-radius:999px;border:1px solid #2E333B;color:#A9B1BC;white-space:nowrap}
+.btn{font:inherit;font-size:13px;min-height:32px;padding:0 12px;border-radius:6px;border:1px solid #2E333B;background:#1B1F25;color:#E6E8EB;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
+.btn.pri{background:#F5A524;border-color:#F5A524;color:#16130C;font-weight:600}
+.task{display:flex;gap:12px;padding:14px;border:1px solid #262A31;border-radius:8px;background:#15181D}
+.opt{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:36px}
+</style>
+<div style="min-height: 900px; display: flex; flex-direction: column; background: #0E1013; color: #E6E8EB; font-family: Inter, system-ui, sans-serif; font-size: 13px">
+  <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid #262A31; background: #111317">
+    <div style="display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#F5A524" stroke-width="2" aria-hidden="true"><path d="M4 14h16l-2 6H6z"/><path d="M8 14V8h8v6"/><path d="M12 8V3"/></svg>
+      Koudmen
+    </div>
+    <button class="btn">api-master <span style="color: #9BA3AE; margin-left: 6px">▾</span></button>
+    <button class="btn" style="flex: 1 1 280px; max-width: 480px; color: #9BA3AE; justify-content: space-between">Rechercher ou lancer une action… <span class="mono pill">Ctrl K</span></button>
+  </header>
+  <div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 0">
+    <nav aria-label="Navigation" style="flex: 1 1 200px; max-width: 220px; padding: 12px; display: flex; flex-direction: column; gap: 2px; background: #111317; border-right: 1px solid #262A31">
+      <a class="nav" href="index.html">▦ Kanban</a>
+      <a class="nav" href="session.html">▤ Sessions</a>
+      <a class="nav" href="conteneurs.html">◫ Conteneurs</a>
+      <a class="nav" href="objectif.html" style="background: #1F242B; color: #E6E8EB">◇ Objectifs</a>
+    </nav>
+    <main style="flex: 999 1 560px; min-width: 0; padding: 24px; display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+      <div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+        <h1 style="margin: 0; font-size: 20px; font-weight: 600">Nouvel objectif</h1>
+        <label for="goal" style="color: #9BA3AE; font-size: 12px">Décris ce que tu veux obtenir</label>
+        <textarea id="goal" style="min-height: 96px; padding: 12px; border-radius: 8px; border: 1px solid #F5A524; background: #15181D; color: #E6E8EB; font: inherit; font-size: 14px; line-height: 1.5; resize: vertical">Ajouter un export CSV des devis filtrable par centre, avec contrôle d'accès par centre et tests fonctionnels.</textarea>
+        <div style="display: flex; align-items: center; gap: 10px; margin-top: 8px">
+          <h2 style="margin: 0; font-size: 14px; font-weight: 600">Découpage proposé par l'orchestrateur</h2>
+          <span class="pill">3 tâches · 2 en parallèle</span>
+          <button class="btn" style="margin-left: auto">Redécouper</button>
+        </div>
+        <div class="task">
+          <span class="mono" style="color: #F5A524; font-weight: 500">1</span>
+          <div style="flex: 1; display: flex; flex-direction: column; gap: 6px">
+            <div style="font-weight: 600">Entité Devis : champ centre + migration</div>
+            <div style="color: #9BA3AE; line-height: 1.45">Ajouter la relation Centre, la migration Doctrine et l'index sur (centre, date).</div>
+            <div style="display: flex; flex-wrap: wrap; gap: 6px"><span class="pill">Claude Code</span><span class="mono pill">koudmen/devis-entite</span><span class="pill">box · php 8.4 + pg16</span></div>
+          </div>
+        </div>
+        <div class="task">
+          <span class="mono" style="color: #F5A524; font-weight: 500">2</span>
+          <div style="flex: 1; display: flex; flex-direction: column; gap: 6px">
+            <div style="font-weight: 600">Endpoint GET /devis/export + voter par centre</div>
+            <div style="color: #9BA3AE; line-height: 1.45">DTO DevisCsvRow, réponse en flux, voter qui vérifie l'accès au centre.</div>
+            <div style="display: flex; flex-wrap: wrap; gap: 6px"><span class="pill">Claude Code</span><span class="mono pill">koudmen/devis-export</span><span class="pill" style="color: #FFC35C; border-color: #5A4417">après la tâche 1</span></div>
+          </div>
+        </div>
+        <div class="task">
+          <span class="mono" style="color: #F5A524; font-weight: 500">3</span>
+          <div style="flex: 1; display: flex; flex-direction: column; gap: 6px">
+            <div style="font-weight: 600">Tests fonctionnels de l'export</div>
+            <div style="color: #9BA3AE; line-height: 1.45">Cas nominal, centre interdit, centre vide ; fixtures Foundry.</div>
+            <div style="display: flex; flex-wrap: wrap; gap: 6px"><span class="pill">Codex</span><span class="mono pill">koudmen/devis-tests</span><span class="pill">en parallèle de la tâche 2</span></div>
+          </div>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 4px">
+          <a class="btn" href="index.html">Annuler</a>
+          <a class="btn pri" href="index.html">Lancer 3 workers</a>
+        </div>
+      </div>
+      <aside aria-label="Options" style="flex: 1 1 300px; min-width: 0; padding: 16px; border: 1px solid #262A31; border-radius: 8px; background: #15181D; display: flex; flex-direction: column; gap: 4px">
+        <h2 style="margin: 0 0 8px; font-size: 14px; font-weight: 600">Options d'exécution</h2>
+        <div class="opt"><span>Mode</span><span class="pill">Interactif</span></div>
+        <div class="opt"><span>Décompte</span><span class="pill">Abonnement Claude</span></div>
+        <div class="opt"><span>Sessions en parallèle</span><span class="mono pill">2 max</span></div>
+        <div style="height: 1px; background: #262A31; margin: 8px 0"></div>
+        <div class="opt"><label for="sbx">Bac à sable par worker</label><input id="sbx" type="checkbox" checked style="width: 18px; height: 18px; accent-color: #F5A524"></div>
+        <div class="opt"><label for="pg">PostgreSQL 16 par worktree</label><input id="pg" type="checkbox" checked style="width: 18px; height: 18px; accent-color: #F5A524"></div>
+        <div class="opt"><label for="rd">Redis partagé</label><input id="rd" type="checkbox" checked style="width: 18px; height: 18px; accent-color: #F5A524"></div>
+        <div class="opt"><label for="rev">Agent relecteur avant PR</label><input id="rev" type="checkbox" style="width: 18px; height: 18px; accent-color: #F5A524"></div>
+        <div style="height: 1px; background: #262A31; margin: 8px 0"></div>
+        <div style="color: #9BA3AE; font-size: 12px; line-height: 1.5">Les demandes de permission des agents arrivent dans « Attend ton action ». Aucune n'est acceptée automatiquement.</div>
+      </aside>
+    </main>
+  </div>
+</div>
+</body>
+</html>

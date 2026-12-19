@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Koudmen — Kanban des sessions</title>
+</head>
+<body>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E1013}
+a{color:#F5A524}a:hover{color:#FFC35C}
+.nav{display:flex;align-items:center;gap:10px;padding:0 10px;min-height:32px;border-radius:6px;color:#9BA3AE;text-decoration:none;font-size:13px}
+.nav:hover{background:#1B1F25;color:#E6E8EB}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.card{background:#15181D;border:1px solid #262A31;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.pill{font-size:11px;line-height:18px;padding:0 8px;border-radius:999px;border:1px solid #2E333B;color:#A9B1BC;white-space:nowrap}
+.btn{font:inherit;font-size:13px;min-height:32px;padding:0 12px;border-radius:6px;border:1px solid #2E333B;background:#1B1F25;color:#E6E8EB;cursor:pointer}
+.btn.pri{background:#F5A524;border-color:#F5A524;color:#16130C;font-weight:600}
+</style>
+<div style="min-height: 900px; display: flex; flex-direction: column; background: #0E1013; color: #E6E8EB; font-family: Inter, system-ui, sans-serif; font-size: 13px">
+  <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid #262A31; background: #111317">
+    <div style="display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#F5A524" stroke-width="2" aria-hidden="true"><path d="M4 14h16l-2 6H6z"/><path d="M8 14V8h8v6"/><path d="M12 8V3"/></svg>
+      Koudmen
+    </div>
+    <button class="btn" style="display: flex; align-items: center; gap: 8px">api-master <span style="color: #9BA3AE">▾</span></button>
+    <button class="btn" style="flex: 1 1 280px; max-width: 480px; text-align: left; color: #9BA3AE; display: flex; justify-content: space-between; align-items: center">Rechercher ou lancer une action… <span class="mono pill">Ctrl K</span></button>
+    <div style="margin-left: auto; display: flex; align-items: center; gap: 8px">
+      <span class="pill">Abonnement · interactif</span>
+      <span class="pill">5 / 6 sessions</span>
+      <a class="btn pri" href="objectif.html" style="display: inline-flex; align-items: center; text-decoration: none">+ Nouvel objectif</a>
+    </div>
+  </header>
+  <div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 0">
+    <nav aria-label="Navigation" style="flex: 1 1 200px; max-width: 220px; padding: 12px; display: flex; flex-direction: column; gap: 2px; background: #111317; border-right: 1px solid #262A31">
+      <a class="nav" href="index.html" style="background: #1F242B; color: #E6E8EB">▦ Kanban</a>
+      <a class="nav" href="session.html">▤ Sessions</a>
+      <a class="nav" href="conteneurs.html">◫ Conteneurs</a>
+      <a class="nav" href="objectif.html">◇ Objectifs</a>
+      <div style="margin: 16px 10px 6px; font-size: 11px; color: #9BA3AE; letter-spacing: .04em; text-transform: uppercase">Projets</div>
+      <a class="nav" href="index.html" style="color: #E6E8EB"><span style="width: 8px; height: 8px; border-radius: 50%; background: #F5A524"></span>api-master</a>
+      <a class="nav" href="index.html"><span style="width: 8px; height: 8px; border-radius: 50%; background: #5B9DFF"></span>navigateur-rust</a>
+      <a class="nav" href="index.html"><span style="width: 8px; height: 8px; border-radius: 50%; background: #3FB950"></span>dashboard-ia</a>
+    </nav>
+    <main style="flex: 999 1 560px; min-width: 0; padding: 20px 24px; display: flex; flex-direction: column; gap: 16px">
+      <div style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px">
+        <div>
+          <div style="color: #9BA3AE; font-size: 12px">Objectif en cours</div>
+          <h1 style="margin: 4px 0 0; font-size: 20px; font-weight: 600">Export CSV des devis par centre</h1>
+        </div>
+        <div style="display: flex; gap: 8px; align-items: center; color: #9BA3AE">
+          <span>1 PR mergée sur 6</span>
+          <div style="width: 160px; height: 6px; border-radius: 3px; background: #262A31"><div style="width: 17%; height: 6px; border-radius: 3px; background: #F5A524"></div></div>
+        </div>
+      </div>
+      <div style="overflow-x: auto">
+        <div style="display: grid; grid-template-columns: repeat(5, minmax(220px, 1fr)); gap: 12px; min-width: 1150px">
+          <section style="display: flex; flex-direction: column; gap: 8px">
+            <h2 style="margin: 0; font-size: 12px; font-weight: 600; color: #A9B1BC; display: flex; gap: 8px">En cours <span style="color: #5B9DFF">2</span></h2>
+            <a class="card" href="session.html" style="text-decoration: none; color: inherit">
+              <div style="font-weight: 600">Endpoint GET /devis/export</div>
+              <div class="mono" style="font-size: 11.5px; color: #9BA3AE">koudmen/devis-export</div>
+              <div style="display: flex; flex-wrap: wrap; gap: 6px"><span class="pill">Claude Code</span><span class="pill">box · php 8.4 + pg16</span></div>
+              <div style="display: flex; justify-content: space-between; color: #9BA3AE; font-size: 12px"><span style="color: #5B9DFF">● écrit DevisCsvRow.php</span><span>7 min</span></div>
+            </a>
+            <div class="card">
+              <div style="font-weight: 600">Entité Devis + migration</div>
+              <div class="mono" style="font-size: 11.5px; color: #9BA3AE">koudmen/devis-entite</div>
+              <div style="display: flex; flex-wrap: wrap; gap: 6px"><span class="pill">Claude Code</span><span class="pill">box · php 8.4 + pg16</span></div>
+              <div style="display: flex; justify-content: space-between; color: #9BA3AE; font-size: 12px"><span style="color: #5B9DFF">● lance phpunit</span><span>12 min</span></div>
+            </div>
+          </section>
+          <section style="display: flex; flex-direction: column; gap: 8px">
+            <h2 style="margin: 0; font-size: 12px; font-weight: 600; color: #A9B1BC; display: flex; gap: 8px">Attend ton action <span style="color: #F5A524">1</span></h2>
+            <div class="card" style="border-color: #F5A524; background: #1E1A11">
+              <div style="font-weight: 600">Tests fonctionnels export</div>
+              <div class="mono" style="font-size: 11.5px; color: #9BA3AE">koudmen/devis-tests</div>
+              <div style="font-size: 12.5px; line-height: 1.45">Autoriser <span class="mono" style="color: #FFC35C">doctrine:migrations:migrate</span> dans le conteneur ?</div>
+              <div style="display: flex; gap: 8px"><button class="btn pri" style="flex: 1">Autoriser</button><button class="btn" style="flex: 1">Refuser</button></div>
+            </div>
+          </section>
+          <section style="display: flex; flex-direction: column; gap: 8px">
+            <h2 style="margin: 0; font-size: 12px; font-weight: 600; color: #A9B1BC; display: flex; gap: 8px">À corriger <span style="color: #F26D6D">1</span></h2>
+            <div class="card">
+              <div style="font-weight: 600">Refacto DevisRepository</div>
+              <div class="mono" style="font-size: 11.5px; color: #9BA3AE">koudmen/devis-repo · PR #414</div>
+              <div style="font-size: 12.5px; color: #F26D6D">CI : 2 tests PHPUnit en échec</div>
+              <div style="display: flex; justify-content: space-between; color: #9BA3AE; font-size: 12px"><span>Log renvoyé au worker</span><span>tentative 2</span></div>
+            </div>
+          </section>
+          <section style="display: flex; flex-direction: column; gap: 8px">
+            <h2 style="margin: 0; font-size: 12px; font-weight: 600; color: #A9B1BC; display: flex; gap: 8px">En revue <span style="color: #A9B1BC">1</span></h2>
+            <div class="card">
+              <div style="font-weight: 600">Filtre API Platform par centre</div>
+              <div class="mono" style="font-size: 11.5px; color: #9BA3AE">koudmen/filtre-centre · PR #412</div>
+              <div style="display: flex; flex-wrap: wrap; gap: 6px"><span class="pill" style="color: #3FB950; border-color: #24502E">CI verte</span><span class="pill">1 commentaire</span></div>
+              <div style="color: #9BA3AE; font-size: 12px">Agent relecteur : 2 remarques mineures</div>
+            </div>
+          </section>
+          <section style="display: flex; flex-direction: column; gap: 8px">
+            <h2 style="margin: 0; font-size: 12px; font-weight: 600; color: #A9B1BC; display: flex; gap: 8px">Prêt à merger <span style="color: #3FB950">1</span></h2>
+            <div class="card">
+              <div style="font-weight: 600">DTO DevisCsvRow</div>
+              <div class="mono" style="font-size: 11.5px; color: #9BA3AE">koudmen/devis-dto · PR #411</div>
+              <div style="display: flex; flex-wrap: wrap; gap: 6px"><span class="pill" style="color: #3FB950; border-color: #24502E">CI verte</span><span class="pill" style="color: #3FB950; border-color: #24502E">Approuvée</span></div>
+              <button class="btn" style="border-color: #3FB950; color: #3FB950">Merger et nettoyer</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+  <footer class="mono" style="display: flex; flex-wrap: wrap; gap: 20px; padding: 6px 16px; border-top: 1px solid #262A31; background: #111317; color: #9BA3AE; font-size: 11.5px">
+    <span style="color: #3FB950">● koudmend connecté</span><span>WSL2 · Ubuntu 24.04</span><span>5 sessions · 7 conteneurs</span><span>runtime libcontainer rootless</span>
+  </footer>
+</div>
+</body>
+</html>
