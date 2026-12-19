@@ -9,6 +9,7 @@
 pub mod bundle;
 pub mod config;
 pub mod image;
+pub mod sandbox;
 pub mod service;
 
 #[cfg(target_os = "linux")]

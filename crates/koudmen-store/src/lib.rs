@@ -144,6 +144,7 @@ fn session_from_row(r: &SqliteRow) -> SessionRecord {
             }),
             // Les services vivent avec le daemon : rien à relire.
             services: Vec::new(),
+            sandbox: None,
         },
         prompt: r.get("prompt"),
         agent_session_id: r.get("agent_session_id"),
@@ -497,6 +498,7 @@ mod tests {
                 pr: None,
                 usage: None,
                 services: Vec::new(),
+                sandbox: None,
             },
             prompt: Some("Fais ceci".into()),
             agent_session_id: Some("0b5c…".into()),

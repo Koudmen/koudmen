@@ -69,6 +69,12 @@ Protocole v6, sur une seule adresse TCP locale. Chaque connexion commence par
   dans un sous-cgroup du lanceur, qui doit être délégué : `systemd-run --user --scope
   -p Delegate=yes` quand systemd est là. Services arrêtés (SIGTERM au lanceur) dès que la session
   est terminale. Hors Linux : services ignorés avec un message.
+- **Bac à sable de l'agent** (`[sandbox] image = "…"`, `mounts = ["src:dst[:ro]"]`) : le PTY
+  de la session lance `koudmend box-run`, qui lance l'agent dans le conteneur (il hérite du
+  terminal ; SIGWINCH, SIGINT, SIGHUP transmis). Montés : worktree et `.git` du dépôt (même
+  chemin), `~/.claude`, `~/.claude.json`, `~/.gitconfig`, le binaire `claude` de l'hôte et
+  `koudmend` (hooks) en lecture seule sous `/koudmen/bin`, le jeton sous `/koudmen/data`.
+  L'agent garde l'uid de l'hôte. Image à base glibc pour exécuter ces binaires.
 - **Coûts et quotas** : chaque hook transmet le chemin du transcript de Claude Code ; à chaque
   fin de tour ou notification, le daemon y additionne les tokens (un message par identifiant,
   dernière ligne retenue) et les range dans la table `usage` (décompte « abonnement »). La sortie
@@ -94,7 +100,7 @@ Paquets (cargo-packager, config dans `crates/koudmen-app/Cargo.toml`) : `koudmen
 tourne dans WSL2 (archive `koudmend-x86_64-unknown-linux-gnu.tar.gz`).
 
 À venir, d'après `docs/ARCHITECTURE.md` (ne pas implémenter avant l'étape concernée) :
-bac à sable de l'agent dans koudmen-box (étape 2d-2), réseau isolé par `pasta`, `koudmen-scm` (`octocrab`,
+réseau isolé par `pasta` (sortie restreinte du bac à sable), `koudmen-scm` (`octocrab`,
 Azure DevOps), agent relecteur avant PR. Le document nomme la crate
 du daemon `koudmend` ; ici c'est `koudmen-daemon`, binaire `koudmend`.
 

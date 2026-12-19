@@ -147,3 +147,15 @@
     sérialisés.
 - Vérifié dans le labo : Redis et PostgreSQL rootless, deux bases isolées pour deux sessions,
   `DATABASE_URL` reçu par l'agent, arrêt avec la session. Job CI `conteneurs` ajouté.
+
+## 2026-12-19 (suite) — étape 2d-2 : bac à sable de l'agent
+
+- Le PTY lance `koudmend box-run` ; le conteneur hérite du terminal. SIGWINCH ajouté aux signaux
+  transmis (redimensionnement). Le `.git` du dépôt est monté (le worktree y renvoie).
+- Vérifié dans le labo : l'agent tourne dans le conteneur (nom d'hôte `koudmen`), ne voit pas
+  le dossier de données du daemon, voit son worktree, reçoit la saisie, et ce qu'il écrit
+  appartient à l'utilisateur de l'hôte.
+- Bogue trouvé par la CI x86_64 : `oci-client` rend les couches dans l'ordre de fin de
+  téléchargement. Couches remises dans l'ordre du manifeste.
+- Pas testé : le vrai `claude` dans un bac à sable (dépend de l'image et de WSL2) — au test de
+  Jessie.

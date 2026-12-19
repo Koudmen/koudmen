@@ -293,6 +293,9 @@ pub struct SessionSummary {
     /// Services de dev (koudmen-box) de la session, partagés par projet compris.
     #[serde(default)]
     pub services: Vec<ServiceInfo>,
+    /// Image du bac à sable où tourne l'agent, s'il y en a un.
+    #[serde(default)]
+    pub sandbox: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -553,6 +556,7 @@ mod tests {
                 state: ServiceState::Running,
                 error: None,
             }],
+            sandbox: Some("debian:bookworm-slim".into()),
         }
     }
 

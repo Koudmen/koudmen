@@ -36,6 +36,14 @@ image = "postgres:16"
 port = 5432          # Koudmen choisit un port libre et donne DATABASE_URL à l'agent
 ```
 
+Et pour que l'agent ne voie que son worktree, un bac à sable (image à base glibc) :
+
+```toml
+[sandbox]
+image = "php:8.4-cli"
+mounts = ["~/.composer/cache:/root/.composer/cache"]
+```
+
 Il faut `uidmap` et une plage d'identifiants subordonnés (souvent déjà là) :
 `sudo apt install uidmap`, et si `grep $USER /etc/subuid` ne renvoie rien,
 `sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $USER`.

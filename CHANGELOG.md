@@ -3,6 +3,22 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié] — étape 2d-2 : bac à sable de l'agent
+
+### Ajouté
+
+- **Bac à sable** (`[sandbox]` de `koudmen.toml`) : l'agent tourne dans un conteneur rootless
+  qui ne voit que son worktree, sa configuration Claude et les dossiers déclarés dans
+  `mounts`. Un `rm -rf` malheureux ne touche pas le reste de la machine. Le terminal, la
+  saisie, le redimensionnement et les hooks marchent comme avant ; les fichiers écrits restent
+  à ton nom. Le binaire `claude` de l'hôte est monté : l'image doit être à base glibc (Debian,
+  Ubuntu…).
+- Vue Conteneurs : bacs à sable et services ; pastille « bac à sable » sur les sessions.
+
+### Limites
+
+- Pas encore de réseau restreint pour le bac à sable (le réseau est celui de l'hôte).
+
 ## [Non publié] — étape 2d-1 : services de dev (koudmen-box)
 
 ### Ajouté

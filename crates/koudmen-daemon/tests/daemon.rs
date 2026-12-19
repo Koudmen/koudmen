@@ -142,7 +142,12 @@ fn call(r: &mut BufReader<TcpStream>, req: &Request) -> Response {
 fn read_until(r: &mut BufReader<TcpStream>, needle: &str, seen: &mut Vec<u8>) {
     let mut buf = [0u8; 4096];
     while !String::from_utf8_lossy(seen).contains(needle) {
-        let n = r.read(&mut buf).expect("lecture terminal");
+        let n = r.read(&mut buf).unwrap_or_else(|e| {
+            panic!(
+                "lecture terminal ({e}), reçu : {}",
+                String::from_utf8_lossy(seen)
+            )
+        });
         assert!(
             n > 0,
             "flux fermé avant « {needle} » : {}",
@@ -906,4 +911,66 @@ fn postgres_per_session() {
         .join(&pa.container)
         .join("PG_VERSION");
     assert!(pgdata.exists(), "{}", pgdata.display());
+}
+
+/// Bac à sable de l'agent : il tourne dans le conteneur, voit son worktree, pas le reste.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "conteneurs réels"]
+fn agent_runs_in_its_sandbox() {
+    let repo = temp_repo("sandbox");
+    std::fs::write(
+        repo.join("koudmen.toml"),
+        "[sandbox]\nimage = \"debian:bookworm-slim\"\n",
+    )
+    .expect("toml");
+    for args in [&["add", "koudmen.toml"][..], &["commit", "-qm", "sbx"][..]] {
+        let ok = Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .status()
+            .expect("git")
+            .success();
+        assert!(ok);
+    }
+    let data = std::env::temp_dir().join(format!("koudmen-it-sandbox-{}", std::process::id()));
+    let script = format!(
+        "echo host=$(cat /proc/sys/kernel/hostname); test -e {db} && echo voit-le-daemon || echo isolé; \
+         test -f koudmen.toml && touch fait-dans-le-bac && echo wt=ok; read x; echo reçu:$x",
+        db = data.join("koudmen.db").display()
+    );
+    let _ = std::fs::remove_dir_all(&data);
+    let d = Daemon::start_in(data, &["bash", "-c", &script]);
+    let mut cmd = d.connect();
+    let mut events = subscribe(&d);
+    events
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(180)))
+        .expect("délai");
+    let project = add_project(&mut cmd, &repo);
+    let s = create(&mut cmd, &project, "Isolée");
+    assert_eq!(s.state, SessionState::Preparing);
+    wait_state(&mut events, &s.id, SessionState::Running);
+
+    let mut term = d.connect();
+    call(&mut term, &Request::AttachTerminal { id: s.id.clone() });
+    let mut seen = Vec::new();
+    read_until(&mut term, "wt=ok", &mut seen);
+    let out = String::from_utf8_lossy(&seen).into_owned();
+    assert!(out.contains("host=koudmen"), "{out}");
+    assert!(out.contains("isolé"), "{out}");
+    line(
+        term.get_mut(),
+        &TerminalInput::Input {
+            data: b"salut\r".to_vec(),
+        },
+    );
+    read_until(&mut term, "reçu:salut", &mut seen);
+    wait_state(&mut events, &s.id, SessionState::Done);
+    // Écrit dans le worktree depuis le conteneur, au nom de l'utilisateur de l'hôte.
+    let written = std::fs::metadata(s.worktree.join("fait-dans-le-bac")).expect("fichier écrit");
+    use std::os::unix::fs::MetadataExt;
+    assert_eq!(written.uid(), nix::unistd::getuid().as_raw());
 }
