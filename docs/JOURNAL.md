@@ -248,3 +248,14 @@
 - `SwitchAgent` de `claude` vers `gemini` : consigne de reprise passée par `-i`, question de
   confiance de Gemini signalée et maintenue. Défaut : son choix suivant (méthode de connexion,
   « (Use Enter to select) ») repassait la session « en cours ». Reconnu par `pending_choice`.
+
+## 2026-12-19 (nuit) — publication de la 1.1.0
+
+- Test de la 1.1 sous Windows + WSL2 terminé ; correctifs #24 à #27 mergés.
+- Gemini CLI : la connexion demande un compte que Jessie n'a pas. Testé jusqu'à l'écran de
+  connexion ; Codex et les autres agents non testés. Décision : publier en l'état et demander à
+  des collègues équipés de valider (les lignes de commande se corrigent dans `agents.toml`).
+- Pas vérifié à l'écran : la pastille « Relecteur » (il faut une PR ; couvert par
+  `reviewer_gates_the_merge`). Vu dans l'interface Windows : formulaire « Nouvelle session »
+  (Agent, Modèle, Effort), « Changer d'agent », pastille « Claude Code · haiku ».
+- Version 1.1.0, tag `v1.1.0`.
