@@ -84,6 +84,23 @@ cargo run -p koudmen-app                        # interface
 - **macOS** : Xcode suffit. `gpui_platform` a la fonctionnalité `runtime_shaders` : les shaders
   Metal sont compilés au lancement, pas besoin du Metal Toolchain au build (ni en CI).
 
+## Sécurité du dépôt (réglages GitHub, à ne pas défaire)
+
+- **`main` protégée** (ruleset « Protection de main ») : PR obligatoire, merge en squash
+  seulement, CI verte sur les 3 OS et branche à jour (`gh pr update-branch`), discussions résolues,
+  historique linéaire, ni force-push ni suppression. Aucune approbation exigée (développeur seul).
+  Les administrateurs de l'organisation peuvent contourner la règle : ne pas s'en servir pour
+  pousser directement, et ne jamais merger avec `--admin`.
+- **Tags `v*` immuables** : un tag de release ne se supprime ni ne se déplace. Pour corriger une
+  release, publier une nouvelle version.
+- Analyse des secrets avec blocage au push, alertes et correctifs Dependabot (3 dépôts).
+- Actions des workflows **épinglées par SHA** (`@<sha> # vN`), mises à jour par Dependabot
+  (`.github/dependabot.yml`). Une nouvelle action s'ajoute épinglée. Workflows en lecture seule
+  par défaut (`permissions: contents: read`).
+- `koudmen.github.io` et `.github` : ni force-push ni suppression de `main` (pushes directs permis).
+- Si le nom d'un job de CI change, mettre à jour les vérifications exigées du ruleset, sinon plus
+  aucune PR ne peut être mergée.
+
 ## Conventions
 
 - Commits en français, à l'impératif. Une branche et une PR par incrément, merge en squash quand

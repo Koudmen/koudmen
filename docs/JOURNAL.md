@@ -57,3 +57,18 @@
 - Test manuel sous macOS : Jessie confirme que le rendu est fidèle à la maquette.
 - Écarts relevés entre le document et le code : daemon en TCP local sans jeton (prévu : socket
   Unix sous Linux, jeton sous WSL2) ; polices Inter / JetBrains Mono non embarquées.
+
+## 2026-12-19 (suite) — sécurité des dépôts
+
+- `main` de `koudmen` n'était pas protégée. Ruleset « Protection de main » : PR obligatoire,
+  squash seulement, 3 vérifications de CI exigées et branche à jour, historique linéaire, ni
+  force-push ni suppression ; contournable par les administrateurs de l'organisation (choix de
+  Jessie). Pas d'approbation exigée : on ne peut pas approuver sa propre PR.
+- Tags `v*` immuables (ni suppression ni déplacement).
+- Sur les 3 dépôts : analyse des secrets avec blocage au push, alertes et correctifs Dependabot.
+  `koudmen.github.io` et `.github` : ni force-push ni suppression de `main`.
+- Dépôt `koudmen` : merge commit et rebase désactivés, branches supprimées après merge.
+- Actions des workflows épinglées par SHA, Dependabot pour les tenir à jour, permissions des
+  workflows en lecture seule explicites.
+- Reste conseillé, hors de ma portée : exiger la double authentification dans l'organisation
+  (Settings › Authentication security) une fois qu'elle est active sur ton compte.

@@ -1,0 +1,10 @@
+# Mises à jour des actions épinglées par SHA (le commentaire # vN suit la version).
+# Les failles des dépendances Cargo sont couvertes par les correctifs de sécurité Dependabot.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "CI"
