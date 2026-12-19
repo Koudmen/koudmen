@@ -150,8 +150,28 @@ impl ImageStore {
             .await
             .map_err(|e| format!("tirage de {reference} : {e}"))?;
         let config = parse_config(&data.config.data);
+        // `oci-client` rend les couches dans l'ordre d'arrivée (téléchargements parallèles) :
+        // on rétablit celui du manifeste, sans quoi une couche de base écrase les suivantes.
+        let order: Vec<String> = data
+            .manifest
+            .as_ref()
+            .map(|m| m.layers.iter().map(|l| l.digest.clone()).collect())
+            .ok_or("manifeste absent")?;
+        let mut layers = data.layers;
+        let digests: Vec<String> = layers.iter().map(|l| l.sha256_digest()).collect();
+        let mut ordered = Vec::with_capacity(order.len());
+        for want in &order {
+            let i = digests
+                .iter()
+                .position(|d| d == want)
+                .ok_or_else(|| format!("couche {want} manquante dans {reference}"))?;
+            ordered.push(std::mem::replace(
+                &mut layers[i],
+                ImageLayer::new(Vec::new(), String::new(), None),
+            ));
+        }
         let dir = self.root.join(key(reference));
-        let (root, layers, reference) = (dir.clone(), data.layers, reference.to_owned());
+        let (root, layers, reference) = (dir.clone(), ordered, reference.to_owned());
         tokio::task::spawn_blocking(move || -> Result<Image, String> {
             let tmp = root.with_extension("tmp");
             let _ = fs::remove_dir_all(&tmp);
