@@ -65,6 +65,10 @@ resume = ["--continue"]
 **Relecteur** : ajoute `[review]` à `koudmen.toml` (avec `instructions = "…"` si tu veux) ; chaque
 nouveau commit d'une PR est relu par Claude Code avant d'être prêt à merger.
 
+**En ligne de commande** (et pour tes agents) : `koudmend help`. Par exemple
+`koudmend task start . "Export CSV des devis" --wait`, ou
+`koudmend session new . "Corrige le test" --agent codex --wait --json`.
+
 Raccourcis : `Cmd+N` (macOS) ou `Ctrl+Maj+N` pour une nouvelle session, `Cmd+V` ou `Ctrl+Maj+V` pour coller dans le terminal.
 
 ## Ce que fait Koudmen

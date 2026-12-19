@@ -3,6 +3,26 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié] — 1.3 : CLI, mises à jour, paquets
+
+### Ajouté
+
+- **CLI** pour toi et pour tes agents : `koudmend status`, `agents`, `project add`, `session new`
+  (`--prompt`, `--agent`, `--model`, `--effort`, `--wait`), `session show|wait|stop|resume|remove`,
+  `send`, `pr open|merge`, `task start <projet> <objectif> --wait`, `--json` partout.
+  `koudmend help` les liste.
+- **Mise à jour** : Koudmen signale une nouvelle version dans la barre d'état ; un clic la
+  télécharge (empreinte SHA-256 vérifiée) et l'installe. `koudmend update` met à jour le daemon
+  dans WSL2.
+- **Paquet .rpm** (Fedora, RHEL) dans les releases ; cask Homebrew et manifestes winget prêts à
+  publier (`packaging/`).
+
+### Limites
+
+- Installeurs toujours non signés : l'empreinte protège d'un fichier abîmé, pas d'une release
+  compromise.
+- Après `koudmend update`, le daemon est à redémarrer (les sessions en cours se reprennent).
+
 ## [Non publié] — 1.2 : fenêtre de session
 
 ### Ajouté

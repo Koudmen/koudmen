@@ -34,6 +34,7 @@ visuelle : [`docs/maquette/`](docs/maquette/) (HTML statique ; `session.html` po
 | `koudmen-box` | Conteneurs rootless : `koudmen.toml`, images OCI (`oci-client`), bundles, lanceur `libcontainer` (Linux) |
 | `koudmen-daemon` | binaire `koudmend` (tokio) : projets, sessions, worktrees, PTY, hooks, événements |
 | `koudmen-app` | binaire `koudmen` : interface GPUI (Kanban, palette, terminal `alacritty_terminal`) |
+| `koudmen-update` | Dernière release GitHub, téléchargement par `curl`, empreintes `SHA256SUMS.txt` |
 
 Protocole v8, sur une seule adresse TCP locale. Chaque connexion commence par
 `Hello { protocol, token }` : le jeton est dans `<data_dir>/token` (0600), créé par le daemon.
@@ -102,6 +103,19 @@ Protocole v8, sur une seule adresse TCP locale. Chaque connexion commence par
   projet réservé `FREE_PROJECT` (`_libre`, caché de `projects()`), créé au premier usage ; chaque
   session a son dossier vide `<data_dir>/libre/<slug>`, sans Git ni PR ; retirée, son dossier
   reste s'il n'est pas vide.
+- **CLI** (`koudmend status|agents|project|session|send|pr|task|update`, `src/cli.rs`) : client
+  du daemon par le même protocole (jeton du dossier de données), `--json`, `--addr`. Projet « . » :
+  celui du dossier courant (dépôt ou worktree), « libre » : hors projet. `session new --wait` et
+  `session wait` suivent les événements jusqu'à un état où l'agent n'avance plus seul ;
+  `task start --wait` découpe, lance et attend la fin de l'objectif. Vit dans `koudmend` parce que
+  les agents tournent là où il tourne (WSL2 sous Windows).
+- **Mises à jour** : l'interface lit `releases/latest` au lancement ; un clic télécharge
+  l'installeur (empreinte vérifiée), remplace `Koudmen.app` (macOS) ou l'AppImage, ou lance le
+  `setup.exe` après `koudmend update` dans WSL2 ; sinon, ouvre la page de la release.
+  `koudmend update` remplace le binaire du daemon (Linux x86_64), à redémarrer.
+- **Paquets** : `.rpm` par `cargo generate-rpm` (métadonnées dans `crates/koudmen-app/Cargo.toml`) ;
+  `packaging/manifests.sh <version>` remplit le cask Homebrew et les manifestes winget depuis
+  `SHA256SUMS.txt` d'une release (à publier dans `Koudmen/homebrew-tap` et `microsoft/winget-pkgs`).
 - **Relecteur** (`[review]` de `koudmen.toml`, `ReviewSession`) : à chaque nouveau commit de tête
   d'une PR, `claude --output-format json --permission-mode plan -p` relit le diff (consigne
   `koudmen_orchestrator::review_prompt`, verdict `VERDICT: OK|CORRECTIONS`). Tant que la

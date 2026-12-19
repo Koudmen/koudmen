@@ -272,3 +272,14 @@
 - Vérifié par le protocole avec le vrai daemon : shell dans le worktree, fichiers, lecture hors
   worktree refusée, session hors projet. Pas vérifié : la saisie réelle au clavier (pas d'accès
   à l'écran du Mac).
+
+## 2026-12-20 — 1.3 : CLI, mises à jour, paquets
+
+- CLI dans `koudmend` (les agents tournent avec lui, WSL2 compris) ; tests : client de bout en bout,
+  et `task start --wait` avec le faux découpeur.
+- Mise à jour par `curl` + SHA-256 (pas de pile TLS ajoutée) ; `koudmend update --check` vérifié
+  contre GitHub. Le remplacement de `Koudmen.app` et de l'installeur Windows n'est vérifiable qu'avec
+  une release plus récente que l'application installée : à tester à la sortie de la 1.3.
+- `.rpm` par `cargo generate-rpm` ; cask Homebrew et manifestes winget générés par
+  `packaging/manifests.sh` (testé sur la 1.0.0). Publication du tap et de la PR winget : décision
+  de Jessie (nouveau dépôt public, PR chez Microsoft).
