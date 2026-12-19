@@ -213,3 +213,10 @@
   avec la consigne de reprise. Défaut trouvé : l'heuristique d'inactivité repassait la session
   « en cours » pendant un dialogue (Gemini redessine son écran) ; un dialogue attend maintenant
   une saisie.
+
+## 2026-12-19 (nuit) — test de la 1.1 : veille après relance
+
+- Passage de `claude` à un agent sans hooks dans le même daemon : sa question de confiance n'était
+  pas signalée (session « en cours »). La position de lecture de la veille restait celle de la
+  sortie de `claude`, plus longue : le début de la nouvelle sortie était sauté. Remise à zéro à
+  chaque lancement ; test `dialog_is_seen_after_switching_agent`.

@@ -22,6 +22,9 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 - Les questions de confiance et les choix des agents sans hooks (Gemini CLI…) gardent la
   session « Attend ton action » jusqu'à ta réponse.
+- Après « Changer d'agent » ou une reprise, la question de confiance ou l'annonce de quota du
+  nouvel agent est signalée : la veille ne repart plus de la position atteinte dans la sortie de
+  l'agent précédent.
 
 ### Limites
 
