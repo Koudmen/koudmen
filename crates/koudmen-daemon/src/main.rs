@@ -494,6 +494,12 @@ async fn respond(request: Request, daemon: &Arc<Daemon>) -> Response {
             },
         ),
         Request::ReviewSession { id } => reply(daemon.review_session(&id).await, |()| Response::Ok),
+        Request::PinProject { id, pinned } => {
+            reply(daemon.pin_project(&id, pinned).await, |()| Response::Ok)
+        }
+        Request::PinSession { id, pinned } => {
+            reply(daemon.pin_session(&id, pinned).await, |()| Response::Ok)
+        }
         Request::OpenShell { id, cols, rows } => {
             reply(daemon.open_shell(&id, cols, rows), |text| Response::Text {
                 text,

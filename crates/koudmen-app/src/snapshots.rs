@@ -59,6 +59,7 @@ fn session(
         review: None,
         prompt: None,
         shells: Vec::new(),
+        pinned: false,
     }
 }
 
@@ -100,6 +101,7 @@ fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
         path: "/home/jessie/code/api-master".into(),
         base_branch: "main".into(),
         agent: "claude".into(),
+        pinned: false,
     }];
     k.sessions = vec![
         session(
@@ -197,9 +199,10 @@ fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
     ];
     k.sessions[0].model = Some("opus".into());
     k.sessions[0].shells = vec!["devis-export:1".into()];
-    k.sessions[0].prompt = Some(
-        "Implémente GET /devis/export?centre=… en CSV, DTO dédié, tests fonctionnels.".into(),
-    );
+    k.sessions[4].pinned = true;
+    k.projects[0].pinned = true;
+    k.sessions[0].prompt =
+        Some("Implémente GET /devis/export?centre=… en CSV, DTO dédié, tests fonctionnels.".into());
     k.files = Some(Ok([
         "composer.json",
         "src/Controller/DevisExportController.php",

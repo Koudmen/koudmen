@@ -14,8 +14,9 @@ use gpui::{
     font, prelude::*, px, rgb,
 };
 use koudmen_proto::{
-    AgentInfo, Checks, DiffFile, Event, Goal, GoalStatus, JournalEntry, LineKind, Project, Request,
-    Response, Review, ReviewStatus, ServiceInfo, ServiceState, SessionState, SessionSummary, Task,
+    AgentInfo, Checks, DiffFile, Event, FREE_PROJECT, Goal, GoalStatus, JournalEntry, LineKind,
+    Project, Request, Response, Review, ReviewStatus, ServiceInfo, ServiceState, SessionState,
+    SessionSummary, Task,
 };
 
 use crate::board::{self, Column};
@@ -594,6 +595,12 @@ impl Koudmen {
                 });
             }
             Action::SwitchAgent(id) => self.open_switch_agent(id, window, cx),
+            Action::PinSession(id, pinned) => {
+                self.send_simple(Request::PinSession { id, pinned }, cx)
+            }
+            Action::PinProject(id, pinned) => {
+                self.send_simple(Request::PinProject { id, pinned }, cx)
+            }
             Action::Review(id) => {
                 self.notice = Some("Relecture lancée…".into());
                 self.send(Request::ReviewSession { id }, cx, |this, result, _| {
@@ -657,7 +664,8 @@ impl Koudmen {
                 ),
             ],
             choice,
-            self.projects.len(),
+            // Le dernier choix : hors projet.
+            self.projects.len() + 1,
         ));
         window.focus(&self.form_focus, cx);
         cx.notify();
@@ -952,9 +960,10 @@ impl Koudmen {
                 let (cols, rows) = self.term_size;
                 let optional = |s: &str| Some(s.to_owned()).filter(|s| !s.is_empty());
                 Request::CreateSession {
-                    project_id: self.projects[form.choice.min(self.projects.len() - 1)]
-                        .id
-                        .clone(),
+                    project_id: self
+                        .projects
+                        .get(form.choice)
+                        .map_or_else(|| FREE_PROJECT.to_owned(), |p| p.id.clone()),
                     title: form.value(0).to_owned(),
                     prompt: optional(form.value(1)),
                     base_branch: optional(form.value(2)),
@@ -1311,6 +1320,9 @@ impl Koudmen {
     // ---- Rendu ----
 
     fn project_name(&self, id: &str) -> String {
+        if id == FREE_PROJECT {
+            return "Hors projet".into();
+        }
         self.projects
             .iter()
             .find(|p| p.id == id)
@@ -1490,7 +1502,9 @@ impl Koudmen {
                     this.show_board(cx);
                 })),
             );
-        for p in &self.projects {
+        let mut projects: Vec<&Project> = self.projects.iter().collect();
+        projects.sort_by_key(|p| !p.pinned);
+        for p in projects {
             let in_project = || self.sessions.iter().filter(|s| s.project_id == p.id);
             let dot = if in_project().any(|s| s.state == SessionState::WaitingForUser) {
                 ACCENT
@@ -1505,7 +1519,11 @@ impl Koudmen {
                     format!("project-{}", p.id),
                     self.project_filter.as_deref() == Some(p.id.as_str()),
                     Some(dot),
-                    p.name.clone(),
+                    if p.pinned {
+                        format!("★ {}", p.name)
+                    } else {
+                        p.name.clone()
+                    },
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.project_filter = Some(id.clone());
@@ -1518,16 +1536,18 @@ impl Koudmen {
                 .text_color(rgb(ACCENT))
                 .on_click(cx.listener(|this, _, window, cx| this.open_add_project(window, cx))),
         );
-        let live: Vec<_> = self
+        // Sessions actives, et épinglées (en tête, même terminées).
+        let mut live: Vec<_> = self
             .sessions
             .iter()
-            .filter(|s| !s.state.is_terminal())
+            .filter(|s| !s.state.is_terminal() || s.pinned)
             .filter(|s| {
                 self.project_filter
                     .as_ref()
                     .is_none_or(|p| &s.project_id == p)
             })
             .collect();
+        live.sort_by_key(|s| !s.pinned);
         if !live.is_empty() {
             nav = nav.child(section("SESSIONS ACTIVES"));
             for s in live {
@@ -1539,7 +1559,11 @@ impl Koudmen {
                         format!("session-{}", s.id),
                         selected,
                         Some(state_color(s.state)),
-                        s.id.clone(),
+                        if s.pinned {
+                            format!("★ {}", s.id)
+                        } else {
+                            s.id.clone()
+                        },
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_session(id.clone(), cx);
@@ -2510,7 +2534,7 @@ impl Koudmen {
                 button("open-pr-url", format!("PR #{} ↗", pr.number), false)
                     .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
             );
-        } else if !s.state.is_terminal() {
+        } else if !s.state.is_terminal() && s.project_id != FREE_PROJECT {
             let id = id.clone();
             actions = actions.child(
                 button("open-pr", "Ouvrir la PR", true).on_click(cx.listener(
@@ -3359,8 +3383,15 @@ impl Koudmen {
             FormKind::SwitchAgent => "Changer d'agent",
         };
         let mut fields = div().flex().flex_col().gap_3();
+        let project_label = match self.projects.get(form.choice) {
+            Some(p) => Some(format!("{} · {}", p.name, p.path.display())),
+            None if form.kind == FormKind::NewSession => {
+                Some("Hors projet · un dossier vide, sans Git ni PR".to_owned())
+            }
+            None => None,
+        };
         if matches!(form.kind, FormKind::NewSession | FormKind::Goal)
-            && let Some(p) = self.projects.get(form.choice)
+            && let Some(label) = project_label
         {
             let cycle =
                 |id: &'static str, label: &'static str, step: i32, cx: &mut Context<Self>| {
@@ -3395,11 +3426,7 @@ impl Koudmen {
                             .items_center()
                             .gap_2()
                             .child(cycle("project-prev", "◀", -1, cx))
-                            .child(div().flex_1().child(format!(
-                                "{} · {}",
-                                p.name,
-                                p.path.display()
-                            )))
+                            .child(div().flex_1().child(label))
                             .child(cycle("project-next", "▶", 1, cx)),
                     ),
             );

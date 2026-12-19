@@ -259,3 +259,16 @@
   `reviewer_gates_the_merge`). Vu dans l'interface Windows : formulaire « Nouvelle session »
   (Agent, Modèle, Effort), « Changer d'agent », pastille « Claude Code · haiku ».
 - Version 1.1.0, tag `v1.1.0`.
+
+## 2026-12-20 — 1.2 : fenêtre de session
+
+- Pendant que le poste Windows teste et publie la 1.1.0, la 1.2 avance sur sa branche ; rien n'est
+  mergé sur main avant le tag `v1.1.0`.
+- Terminal : sélection (alacritty `Selection`), copie, `EntityInputHandler` pour les touches mortes
+  (GPUI ne les donne qu'à un gestionnaire de saisie). À vérifier à l'œil sous Windows (pas de
+  double saisie, touches mortes du clavier français).
+- Shells du worktree, fichiers, résumé ; épinglage ; sessions hors projet (projet réservé caché,
+  la base impose un projet par session). Protocole v8, migration 6.
+- Vérifié par le protocole avec le vrai daemon : shell dans le worktree, fichiers, lecture hors
+  worktree refusée, session hors projet. Pas vérifié : la saisie réelle au clavier (pas d'accès
+  à l'écran du Mac).

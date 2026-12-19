@@ -11,13 +11,13 @@ use std::time::Duration;
 
 use koudmen_agents::{AgentAdapter, Catalog, Generic, LaunchContext, hook_transition, shell_quote};
 use koudmen_proto::{Event, Project, SessionState, SessionSummary};
-use koudmen_store::{SessionRecord, Store};
+use koudmen_store::{Pinnable, SessionRecord, Store};
 use tokio::sync::broadcast;
 
 use crate::pty::{self, Pty, lock, now};
 use crate::services::Services;
 use koudmen_git::{diff, worktree};
-use koudmen_proto::{AgentInfo, Review, ReviewStatus};
+use koudmen_proto::{AgentInfo, FREE_PROJECT, Review, ReviewStatus};
 use koudmen_proto::{DiffFile, Goal, GoalStatus, JournalEntry, PullRequest, Task};
 use koudmen_proto::{ServiceInfo, ServiceState};
 
@@ -38,6 +38,37 @@ pub struct Config {
     pub reviewer: Option<(String, Vec<String>)>,
     /// Dossier de koudmen-box : images, volumes, bundles, journaux des services.
     pub box_dir: PathBuf,
+}
+
+/// Fichiers sous `root` (chemins relatifs), sans `.git` ni `node_modules`.
+fn walk(root: &std::path::Path, max: usize) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let path = e.path();
+            let name = e.file_name();
+            if name == ".git" || name == "node_modules" {
+                continue;
+            }
+            match e.file_type() {
+                Ok(t) if t.is_dir() => dirs.push(path),
+                Ok(t) if t.is_file() => {
+                    if let Ok(rel) = path.strip_prefix(root) {
+                        files.push(rel.to_string_lossy().into_owned());
+                    }
+                    if files.len() >= max {
+                        return files;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    files
 }
 
 /// Agent, modèle et effort demandés pour une session ; vides : ceux du projet.
@@ -161,8 +192,66 @@ impl Daemon {
         self.config.max_sessions
     }
 
+    /// Projets visibles (le projet réservé aux sessions hors projet n'en fait pas partie).
     pub fn projects(&self) -> Vec<Project> {
-        lock(&self.projects).clone()
+        lock(&self.projects)
+            .iter()
+            .filter(|p| p.id != FREE_PROJECT)
+            .cloned()
+            .collect()
+    }
+
+    /// Dossier des sessions hors projet.
+    fn free_root(&self) -> PathBuf {
+        self.config.box_dir.with_file_name("libre")
+    }
+
+    /// Projet d'une session ; le projet réservé est créé au premier usage.
+    async fn project(&self, id: &str) -> Result<Project> {
+        if let Some(p) = lock(&self.projects).iter().find(|p| p.id == id) {
+            return Ok(p.clone());
+        }
+        if id != FREE_PROJECT {
+            return Err(format!("projet inconnu : {id}"));
+        }
+        let p = Project {
+            id: FREE_PROJECT.into(),
+            name: "Hors projet".into(),
+            path: self.free_root(),
+            base_branch: String::new(),
+            agent: "claude".into(),
+            pinned: false,
+        };
+        self.store.add_project(&p).await.map_err(err)?;
+        lock(&self.projects).push(p.clone());
+        Ok(p)
+    }
+
+    pub async fn pin_project(&self, id: &str, pinned: bool) -> Result<()> {
+        self.store
+            .set_pinned(Pinnable::Project, id, pinned)
+            .await
+            .map_err(err)?;
+        for p in lock(&self.projects).iter_mut().filter(|p| p.id == id) {
+            p.pinned = pinned;
+        }
+        self.publish(Event::Projects {
+            projects: self.projects(),
+        });
+        Ok(())
+    }
+
+    pub async fn pin_session(&self, id: &str, pinned: bool) -> Result<()> {
+        self.record(id)?;
+        self.store
+            .set_pinned(Pinnable::Session, id, pinned)
+            .await
+            .map_err(err)?;
+        if let Some(e) = lock(&self.sessions).get_mut(id) {
+            e.record.summary.pinned = pinned;
+        }
+        self.publish_session(id);
+        Ok(())
     }
 
     pub fn sessions(&self) -> Vec<SessionSummary> {
@@ -294,13 +383,15 @@ impl Daemon {
     /// Fichiers du worktree : suivis, et nouveaux non ignorés.
     pub async fn list_files(&self, id: &str) -> Result<Vec<String>> {
         let wt = self.record(id)?.summary.worktree;
-        let out = tokio::task::spawn_blocking(move || {
-            koudmen_git::git(&wt, &["ls-files", "-co", "--exclude-standard"])
+        let mut files = tokio::task::spawn_blocking(move || {
+            match koudmen_git::git(&wt, &["ls-files", "-co", "--exclude-standard"]) {
+                Ok(out) => out.lines().take(20_000).map(str::to_owned).collect(),
+                // Hors Git (session hors projet) : parcours du dossier.
+                Err(_) => walk(&wt, 20_000),
+            }
         })
         .await
-        .map_err(err)?
         .map_err(err)?;
-        let mut files: Vec<String> = out.lines().take(20_000).map(str::to_owned).collect();
         files.sort();
         files.dedup();
         Ok(files)
@@ -418,6 +509,7 @@ impl Daemon {
             path: root,
             base_branch,
             agent: "claude".into(),
+            pinned: false,
         };
         self.store.add_project(&project).await.map_err(err)?;
         let projects = {
@@ -458,11 +550,7 @@ impl Daemon {
         cols: u16,
         rows: u16,
     ) -> Result<SessionSummary> {
-        let project = self
-            .projects()
-            .into_iter()
-            .find(|p| p.id == project_id)
-            .ok_or_else(|| format!("projet inconnu : {project_id}"))?;
+        let project = self.project(project_id).await?;
         self.check_capacity()?;
         let agent = choice
             .agent
@@ -484,7 +572,26 @@ impl Daemon {
             .filter(|b| !b.trim().is_empty())
             .unwrap_or_else(|| project.base_branch.clone());
         let b = base.clone();
+        let free = project.id == FREE_PROJECT;
         let wt = tokio::task::spawn_blocking(move || {
+            if free {
+                // Hors projet : un dossier vide, sans Git.
+                let base_slug = worktree::slugify(&t);
+                let slug = (1..)
+                    .map(|n| match n {
+                        1 => base_slug.clone(),
+                        n => format!("{base_slug}-{n}"),
+                    })
+                    .find(|s| !ids.iter().any(|id| id == s) && !repo.join(s).exists())
+                    .unwrap_or(base_slug);
+                let path = repo.join(&slug);
+                std::fs::create_dir_all(&path)?;
+                return Ok(worktree::Worktree {
+                    slug,
+                    branch: String::new(),
+                    path,
+                });
+            }
             worktree::create(&repo, &b, &t, |slug| ids.iter().any(|id| id == slug))
         })
         .await
@@ -529,6 +636,7 @@ impl Daemon {
                 review: None,
                 prompt: prompt.clone().filter(|p| !p.trim().is_empty()),
                 shells: Vec::new(),
+                pinned: false,
             },
             prompt: prompt.filter(|p| !p.trim().is_empty()),
             agent_session_id: adapter
@@ -1178,7 +1286,10 @@ impl Daemon {
         if !summary.state.is_terminal() {
             return Err("Arrête la session avant de la retirer.".into());
         }
-        if let Some(repo) = repo {
+        if summary.project_id == FREE_PROJECT {
+            // Dossier hors projet : retiré s'il est vide, gardé sinon (rien ne s'y perd).
+            let _ = std::fs::remove_dir(&summary.worktree);
+        } else if let Some(repo) = repo {
             let path = summary.worktree.clone();
             tokio::task::spawn_blocking(move || worktree::remove(&repo, &path))
                 .await
@@ -2208,6 +2319,41 @@ mod tests {
                 .exists()
         );
         assert!(d.sessions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn free_sessions_and_pins() {
+        let (d, repo) = daemon(Some(("sleep", &["30"]))).await;
+        let p = d.add_project(repo).await.expect("projet");
+        let s = d
+            .create_session(
+                FREE_PROJECT,
+                "Question libre",
+                None,
+                None,
+                AgentChoice::default(),
+                80,
+                24,
+            )
+            .await
+            .expect("session hors projet");
+        assert_eq!(s.project_id, FREE_PROJECT);
+        assert!(s.branch.is_empty());
+        assert!(s.worktree.is_dir());
+        assert!(s.worktree.starts_with(d.free_root()));
+        assert_eq!(d.projects().len(), 1, "le projet réservé reste caché");
+        std::fs::write(s.worktree.join("notes.md"), "x").expect("écriture");
+        assert_eq!(d.list_files(&s.id).await.expect("fichiers"), ["notes.md"]);
+
+        d.pin_session(&s.id, true).await.expect("épingle");
+        assert!(d.sessions()[0].pinned);
+        d.pin_project(&p.id, true).await.expect("épingle");
+        assert!(d.projects()[0].pinned);
+
+        d.stop_session(&s.id, "fin").await.expect("arrêt");
+        d.remove_session(&s.id).await.expect("retrait");
+        assert!(s.worktree.join("notes.md").exists(), "ses fichiers restent");
+        let _ = std::fs::remove_dir_all(&s.worktree);
     }
 
     #[tokio::test]

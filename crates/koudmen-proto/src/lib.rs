@@ -14,6 +14,9 @@ use serde::{Deserialize, Serialize};
 /// Version du protocole, vérifiée à la connexion.
 pub const PROTOCOL_VERSION: u32 = 8;
 
+/// Projet réservé des sessions hors projet : chacune dans son propre dossier, sans Git.
+pub const FREE_PROJECT: &str = "_libre";
+
 /// Adresse TCP locale par défaut du daemon (Windows → WSL2).
 pub const DEFAULT_ADDR: &str = "127.0.0.1:47321";
 
@@ -148,6 +151,16 @@ pub enum Request {
     /// Ferme un terminal ouvert par `OpenShell`.
     CloseShell {
         id: String,
+    },
+    /// Épingle (ou désépingle) un projet.
+    PinProject {
+        id: String,
+        pinned: bool,
+    },
+    /// Épingle (ou désépingle) une session.
+    PinSession {
+        id: String,
+        pinned: bool,
     },
     /// Fichiers du worktree (suivis et non ignorés).
     ListFiles {
@@ -320,6 +333,9 @@ pub struct Project {
     pub base_branch: String,
     /// Agent par défaut : `claude`, ou la commande d'un autre agent.
     pub agent: String,
+    /// Gardé en haut de la colonne latérale.
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -368,6 +384,9 @@ pub struct SessionSummary {
     /// Terminaux ouverts dans le worktree (`OpenShell`).
     #[serde(default)]
     pub shells: Vec<String>,
+    /// Gardée en haut de la colonne latérale.
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 /// Un agent du catalogue (`agents.toml`).
@@ -670,6 +689,7 @@ mod tests {
             review: None,
             prompt: None,
             shells: Vec::new(),
+            pinned: false,
         }
     }
 
@@ -708,6 +728,7 @@ mod tests {
             path: "/home/j/code/api".into(),
             base_branch: "main".into(),
             agent: "claude".into(),
+            pinned: false,
         }
     }
 

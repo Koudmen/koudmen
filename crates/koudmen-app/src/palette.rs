@@ -20,6 +20,8 @@ pub enum Action {
     OpenGoal(String),
     SwitchAgent(String),
     Review(String),
+    PinSession(String, bool),
+    PinProject(String, bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +63,19 @@ pub fn items(projects: &[Project], sessions: &[SessionSummary], goals: &[Goal]) 
             "filtre",
             Action::FilterProject(Some(p.id.clone())),
         ));
+        items.push(item(
+            format!(
+                "{} le projet : {}",
+                if p.pinned {
+                    "Désépingler"
+                } else {
+                    "Épingler"
+                },
+                p.name
+            ),
+            "colonne latérale",
+            Action::PinProject(p.id.clone(), !p.pinned),
+        ));
     }
     for s in sessions {
         items.push(item(
@@ -82,7 +97,20 @@ pub fn items(projects: &[Project], sessions: &[SessionSummary], goals: &[Goal]) 
                 Action::Resume(s.id.clone()),
             ));
         }
-        if s.pr.is_none() && !s.state.is_terminal() {
+        items.push(item(
+            format!(
+                "{} : {}",
+                if s.pinned {
+                    "Désépingler"
+                } else {
+                    "Épingler"
+                },
+                s.title
+            ),
+            "colonne latérale",
+            Action::PinSession(s.id.clone(), !s.pinned),
+        ));
+        if s.pr.is_none() && !s.state.is_terminal() && s.project_id != koudmen_proto::FREE_PROJECT {
             items.push(item(
                 format!("Ouvrir la PR : {}", s.title),
                 "pousse la branche",
@@ -226,6 +254,7 @@ mod tests {
             review: None,
             prompt: None,
             shells: Vec::new(),
+            pinned: false,
         }
     }
 

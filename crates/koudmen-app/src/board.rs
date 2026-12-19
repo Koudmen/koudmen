@@ -92,6 +92,7 @@ mod tests {
             review: None,
             prompt: None,
             shells: Vec::new(),
+            pinned: false,
         }
     }
 
