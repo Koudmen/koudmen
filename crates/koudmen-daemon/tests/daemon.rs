@@ -131,7 +131,7 @@ fn fake_agent_session_round_trip() {
         panic!("création refusée : {created:?}");
     };
     assert_eq!(session.state, SessionState::Running);
-    assert_eq!(session.branch, "koudmen/essai-int-gration");
+    assert_eq!(session.branch, "koudmen/essai-integration");
     assert!(Path::new(&session.worktree).join(".git").exists());
 
     let mut term = BufReader::new(connect(&addr));
