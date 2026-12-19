@@ -38,7 +38,13 @@ Session : `git worktree add -b koudmen/<slug> <repo>/../.koudmen-worktrees/<slug
 l'agent dans un PTY (`portable-pty`). États : Running tant que le process vit, Done (code 0) ou
 Failed sinon, Stopped après `StopSession`. Machine complète dans `SessionState`.
 
-L'agent est configurable : `koudmend [--addr ADDR] [-- commande args…]` (défaut : `claude`).
+L'agent est configurable : `koudmend [--addr ADDR] [--version] [-- commande args…]` (défaut :
+`claude`). Le daemon complète le PATH des agents (`~/.local/bin`, `/opt/homebrew/bin`…) car,
+lancé depuis un menu, il n'hérite que d'un PATH minimal.
+
+Paquets (cargo-packager, config dans `crates/koudmen-app/Cargo.toml`) : `koudmend` est livré avec
+`koudmen` ; sous macOS et Linux l'interface le lance s'il ne répond pas. Sous Windows, le daemon
+tourne dans WSL2 (archive `koudmend-x86_64-unknown-linux-gnu.tar.gz`).
 
 À venir (ne pas implémenter avant l'étape concernée) : `koudmen-agents` (trait `AgentAdapter`),
 `koudmen-git`, `koudmen-store` (SQLite), `koudmen-box` (conteneurs rootless youki),
@@ -62,7 +68,8 @@ cargo run -p koudmen-app                        # interface
 - **Windows** : interface compilée côté Windows (chaîne MSVC : rustup + Visual Studio Build Tools,
   charge « Développement Desktop en C++ »). Daemon compilé et lancé dans WSL2.
 - **Linux** : GPUI demande les paquets listés dans `.github/workflows/ci.yml`.
-- **macOS** : Xcode (outil `metal`) pour compiler les shaders de GPUI.
+- **macOS** : Xcode suffit. `gpui_platform` a la fonctionnalité `runtime_shaders` : les shaders
+  Metal sont compilés au lancement, pas besoin du Metal Toolchain au build (ni en CI).
 
 ## Conventions
 

@@ -6,7 +6,28 @@
 
 > *Koudmen*, en créole antillais (de « coup de main ») : on se rassemble pour faire un travail ensemble.
 
-**Projet en cours de développement.** Le dépôt contient pour l'instant le squelette (protocole, daemon, application) et la chaîne de publication. Rien n'est encore utilisable au quotidien.
+**Préversion 0.1.0-alpha.1.** Elle sait une chose : piloter une session Claude Code dans un worktree Git, depuis un terminal intégré, via le daemon. Le reste (Kanban, sessions parallèles orchestrées, conteneurs, PR) arrive aux étapes suivantes.
+
+## Installer la préversion
+
+Télécharge le paquet de ton système sur [koudmen.github.io](https://koudmen.github.io) ou dans les [releases](https://github.com/Koudmen/koudmen/releases). Il te faut [Claude Code](https://claude.com/claude-code) installé (`claude` dans le PATH) et connecté à **ton** compte Claude, ainsi que `git`. Koudmen lance le binaire officiel `claude` : il ne touche jamais à tes identifiants.
+
+**Windows** (l'interface sous Windows, le daemon dans WSL2) :
+
+1. Installe `Koudmen_…_x64-setup.exe` (ou le `.msi`). SmartScreen avertit : « Informations complémentaires › Exécuter quand même ».
+2. Dans WSL2 (Ubuntu), installe le daemon et Claude Code :
+   ```sh
+   curl -LO https://github.com/Koudmen/koudmen/releases/download/v0.1.0-alpha.1/koudmend-x86_64-unknown-linux-gnu.tar.gz
+   mkdir -p ~/.local/bin && tar -xzf koudmend-x86_64-unknown-linux-gnu.tar.gz -C ~/.local/bin
+   ~/.local/bin/koudmend
+   ```
+3. Lance Koudmen depuis le menu Démarrer. Le chemin du repo se saisit côté WSL (`/home/toi/code/projet`).
+
+**Ubuntu / Debian** : `sudo apt install ./koudmen_…_amd64.deb`, puis lance Koudmen. Le daemon livré avec l'application démarre tout seul.
+
+**macOS** : ouvre le `.dmg` (`aarch64` pour Apple Silicon, `x64` pour Intel), glisse Koudmen dans Applications, puis clic droit › Ouvrir la première fois (application non signée). Le daemon démarre tout seul.
+
+Raccourcis : `Cmd+N` (macOS) ou `Ctrl+Maj+N` pour une nouvelle session, `Cmd+V` ou `Ctrl+Maj+V` pour coller dans le terminal.
 
 ## Ce que Koudmen fera
 
@@ -22,19 +43,20 @@
 | --- | --- |
 | `koudmen-proto` | Messages entre l'interface et le daemon (JSON, une ligne par message) |
 | `koudmen-daemon` | `koudmend` : pilote agents, worktrees, conteneurs (Linux natif ou WSL2) |
-| `koudmen-app` | `koudmen` : l'application de bureau (interface GPUI à venir) |
+| `koudmen-app` | `koudmen` : l'application de bureau (GPUI, terminal `alacritty_terminal`) |
 
 ## Développer
 
 ```sh
-cargo run -p koudmen-daemon   # terminal 1 : lance koudmend
-cargo run -p koudmen-app      # terminal 2 : l'application joint le daemon
+cargo run -p koudmen-daemon                  # terminal 1 : koudmend, agent claude
+cargo run -p koudmen-daemon -- -- bash       # ou avec bash comme agent, pour essayer
+cargo run -p koudmen-app                     # terminal 2 : l'application joint le daemon
 cargo test --workspace
 ```
 
 ## Publier une version
 
-Pousser un tag `vX.Y.Z` déclenche `.github/workflows/release.yml`, qui produit :
+Pousser un tag `vX.Y.Z` (ou `vX.Y.Z-alpha.N` pour une préversion) déclenche `.github/workflows/release.yml`, qui produit :
 
 | Plateforme | Fichiers |
 | --- | --- |
