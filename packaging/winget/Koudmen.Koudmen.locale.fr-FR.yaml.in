@@ -1,0 +1,12 @@
+# Manifeste winget (description), généré par packaging/manifests.sh.
+PackageIdentifier: Koudmen.Koudmen
+PackageVersion: @VERSION@
+PackageLocale: fr-FR
+Publisher: Koudmen
+PackageName: Koudmen
+License: MIT OR Apache-2.0
+ShortDescription: Orchestrateur d'agents de code, 100 % Rust
+Description: Koudmen pilote plusieurs agents de code en parallèle, chacun dans son worktree Git et son conteneur, de la tâche jusqu'à la PR mergée. Le daemon koudmend tourne dans WSL2.
+PackageUrl: https://koudmen.github.io
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

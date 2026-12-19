@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Koudmen
+Comment=Orchestrateur d'agents de code
+Exec=koudmen
+Icon=koudmen
+Categories=Development;
+Terminal=false
