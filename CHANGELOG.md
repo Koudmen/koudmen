@@ -3,7 +3,7 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
-## [Non publié] — 1.1 : agents et relecteur
+## [1.1.0] — 2026-12-19
 
 ### Ajouté
 
@@ -35,8 +35,11 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ### Limites
 
-- Seuls Claude Code et Gemini CLI sont vérifiés avec le vrai binaire ; les lignes de commande
-  des autres suivent leur documentation et se corrigent dans `agents.toml`.
+- Seul Claude Code est vérifié de bout en bout avec le vrai binaire. Gemini CLI l'est jusqu'à sa
+  connexion (lancement, consigne, question de confiance, choix de connexion), pas en travail réel
+  faute de compte. Codex et les autres ne sont pas testés : leurs lignes de commande suivent leur
+  documentation et se corrigent dans `agents.toml`, sans nouvelle version. Retours bienvenus de
+  ceux qui ont un compte.
 - Le relecteur est Claude Code (headless, crédit Agent SDK).
 
 ## [1.0.0] — 2026-12-19
@@ -211,5 +214,6 @@ Première préversion : l'étape 0, une session Claude Code pilotée dans un ter
 - La liste des sessions est interrogée chaque seconde ; elle n'est pas conservée au redémarrage
   du daemon.
 
+[1.1.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.1.0
 [1.0.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.0.0
 [0.1.0-alpha.1]: https://github.com/Koudmen/koudmen/releases/tag/v0.1.0-alpha.1
