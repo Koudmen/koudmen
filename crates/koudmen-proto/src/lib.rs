@@ -1,16 +1,18 @@
-//! Protocole interface ↔ daemon : une requête, une réponse ou un message terminal JSON par ligne.
+//! Protocole interface ↔ daemon : un message JSON par ligne.
 //!
-//! Deux sortes de connexions TCP vers le daemon, toutes deux ouvertes par [`Request::Hello`] :
+//! Trois sortes de connexions TCP vers le daemon, toutes ouvertes par [`Request::Hello`]
+//! (avec le jeton de session, voir [`read_token`]) :
 //! - **commandes** : requêtes [`Request`] et réponses [`Response`], ligne à ligne ;
+//! - **événements** : après [`Request::Subscribe`], le daemon n'envoie plus que des [`Event`] ;
 //! - **terminal** : après [`Request::AttachTerminal`] et la réponse [`Response::Attached`],
-//!   le daemon n'envoie plus que les octets bruts du PTY, et le client des lignes [`TerminalInput`].
+//!   le daemon n'envoie plus que les octets bruts du PTY, et le client des [`TerminalInput`].
 
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 /// Version du protocole, vérifiée à la connexion.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Adresse TCP locale par défaut du daemon (Windows → WSL2).
 pub const DEFAULT_ADDR: &str = "127.0.0.1:47321";
@@ -20,22 +22,55 @@ pub const DEFAULT_ADDR: &str = "127.0.0.1:47321";
 pub enum Request {
     Hello {
         protocol: u32,
+        token: String,
+    },
+    ListProjects,
+    /// Ajoute un dépôt Git local comme projet (branche de base détectée).
+    AddProject {
+        path: PathBuf,
+    },
+    RemoveProject {
+        id: String,
     },
     ListSessions,
-    /// Crée un worktree `koudmen/<slug>` depuis `base_branch` et y lance l'agent.
+    /// Crée un worktree `koudmen/<slug>` et y lance l'agent du projet.
     CreateSession {
-        repo_path: PathBuf,
-        base_branch: String,
+        project_id: String,
         title: String,
+        /// Consigne initiale transmise à l'agent.
+        #[serde(default)]
+        prompt: Option<String>,
+        /// Branche de départ ; celle du projet si absente.
+        #[serde(default)]
+        base_branch: Option<String>,
         cols: u16,
         rows: u16,
     },
     StopSession {
         id: String,
     },
+    /// Relance l'agent d'une session arrêtée, dans son worktree, en reprenant la conversation.
+    ResumeSession {
+        id: String,
+        cols: u16,
+        rows: u16,
+    },
+    /// Retire une session terminée et son worktree (la branche est conservée).
+    RemoveSession {
+        id: String,
+    },
     /// Fait de cette connexion un flux terminal pour la session `id`.
     AttachTerminal {
         id: String,
+    },
+    /// Fait de cette connexion un flux d'événements ([`Event::Snapshot`] d'abord).
+    Subscribe,
+    /// Envoyé par un hook de l'agent (`koudmend hook`).
+    Hook {
+        session_id: String,
+        event: String,
+        #[serde(default)]
+        message: Option<String>,
     },
 }
 
@@ -45,6 +80,14 @@ pub enum Response {
     Welcome {
         protocol: u32,
         daemon_version: String,
+        /// Nombre maximal de sessions actives en même temps.
+        max_sessions: usize,
+    },
+    Projects {
+        projects: Vec<Project>,
+    },
+    ProjectAdded {
+        project: Project,
     },
     Sessions {
         sessions: Vec<SessionSummary>,
@@ -57,8 +100,30 @@ pub enum Response {
     Attached {
         id: String,
     },
+    /// Suivie des [`Event`] sur la même connexion.
+    Subscribed,
     Error {
         message: String,
+    },
+}
+
+/// Ce que le daemon pousse aux abonnés.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    /// État complet, envoyé à l'abonnement.
+    Snapshot {
+        projects: Vec<Project>,
+        sessions: Vec<SessionSummary>,
+    },
+    Projects {
+        projects: Vec<Project>,
+    },
+    Session {
+        session: SessionSummary,
+    },
+    SessionRemoved {
+        id: String,
     },
 }
 
@@ -71,25 +136,41 @@ pub enum TerminalInput {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    pub path: PathBuf,
+    pub base_branch: String,
+    /// Agent par défaut : `claude`, ou la commande d'un autre agent.
+    pub agent: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionSummary {
     pub id: String,
+    pub project_id: String,
     pub title: String,
     pub branch: String,
     pub worktree: PathBuf,
     pub state: SessionState,
-    /// Commande de l'agent (`claude`, `codex`…). Absent des daemons plus anciens.
-    #[serde(default)]
+    /// Commande de l'agent (`claude`, `codex`…).
     pub agent: String,
-    /// Démarrage, en secondes depuis l'époque Unix. 0 si inconnu.
-    #[serde(default)]
+    /// Démarrage, en secondes depuis l'époque Unix.
     pub started_at: u64,
+    /// Dernier changement d'état, en secondes depuis l'époque Unix.
+    #[serde(default)]
+    pub updated_at: u64,
+    /// Ce que l'agent attend (permission, question) ou la cause d'un arrêt.
+    #[serde(default)]
+    pub attention: Option<String>,
 }
 
 /// Machine à états d'une session.
 ///
 /// Created → Preparing → Running ⇄ WaitingForUser → PrOpen → (NeedsFix → Running)
-/// → ReadyToMerge → Done ; Stopped et Failed depuis n'importe quel état non terminal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// → ReadyToMerge → Done ; Stopped et Failed depuis n'importe quel état non terminal,
+/// puis reprise (Running) depuis Stopped ou Failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionState {
     Created,
@@ -105,12 +186,20 @@ pub enum SessionState {
 }
 
 impl SessionState {
+    /// Plus d'agent vivant : Done, Stopped ou Failed.
     pub fn is_terminal(self) -> bool {
         matches!(self, Self::Done | Self::Stopped | Self::Failed)
     }
 
+    pub fn can_resume(self) -> bool {
+        matches!(self, Self::Stopped | Self::Failed)
+    }
+
     pub fn can_transition_to(self, next: Self) -> bool {
         use SessionState::*;
+        if self.can_resume() && next == Running {
+            return true;
+        }
         if self.is_terminal() {
             return false;
         }
@@ -120,12 +209,42 @@ impl SessionState {
                 | (Created, Preparing)
                 | (Preparing, Running)
                 | (Running, WaitingForUser | PrOpen | Done)
-                | (WaitingForUser, Running)
+                | (WaitingForUser, Running | Done)
                 | (PrOpen, NeedsFix | ReadyToMerge)
                 | (NeedsFix, Running)
                 | (ReadyToMerge, Done)
         )
     }
+}
+
+/// Dossier de données de Koudmen : base SQLite, jeton, réglages des agents.
+///
+/// `KOUDMEN_DATA_DIR` s'il est défini ; sinon `~/Library/Application Support/Koudmen` (macOS),
+/// `%APPDATA%\Koudmen` (Windows) ou `$XDG_DATA_HOME/koudmen` (`~/.local/share/koudmen`).
+pub fn data_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("KOUDMEN_DATA_DIR") {
+        return Some(dir.into());
+    }
+    if cfg!(target_os = "macos") {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        Some(home.join("Library/Application Support/Koudmen"))
+    } else if cfg!(windows) {
+        Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Koudmen"))
+    } else if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        Some(PathBuf::from(xdg).join("koudmen"))
+    } else {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        Some(home.join(".local/share/koudmen"))
+    }
+}
+
+/// Jeton de session écrit par le daemon (`<data_dir>/token`), ou `KOUDMEN_TOKEN`.
+pub fn read_token() -> Option<String> {
+    if let Ok(token) = std::env::var("KOUDMEN_TOKEN") {
+        return Some(token);
+    }
+    let token = std::fs::read_to_string(data_dir()?.join("token")).ok()?;
+    Some(token.trim().to_owned()).filter(|t| !t.is_empty())
 }
 
 #[cfg(test)]
@@ -145,41 +264,95 @@ mod tests {
     fn summary() -> SessionSummary {
         SessionSummary {
             id: "fix-bug".into(),
+            project_id: "api".into(),
             title: "Fix bug".into(),
             branch: "koudmen/fix-bug".into(),
             worktree: "/tmp/w/fix-bug".into(),
-            state: Running,
+            state: WaitingForUser,
             agent: "claude".into(),
             started_at: 1_766_150_000,
+            updated_at: 1_766_150_100,
+            attention: Some("Claude needs your permission to use Bash".into()),
+        }
+    }
+
+    fn project() -> Project {
+        Project {
+            id: "api".into(),
+            name: "api".into(),
+            path: "/home/j/code/api".into(),
+            base_branch: "main".into(),
+            agent: "claude".into(),
         }
     }
 
     #[test]
     fn every_message_round_trips() {
-        round_trip(Request::Hello { protocol: 2 });
-        round_trip(Request::ListSessions);
-        round_trip(Request::CreateSession {
-            repo_path: "/home/j/code/repo".into(),
-            base_branch: "main".into(),
-            title: "Fix bug".into(),
-            cols: 80,
-            rows: 24,
-        });
-        round_trip(Request::StopSession { id: "a".into() });
-        round_trip(Request::AttachTerminal { id: "a".into() });
-        round_trip(Response::Welcome {
-            protocol: 2,
-            daemon_version: "0".into(),
-        });
-        round_trip(Response::Sessions {
-            sessions: vec![summary()],
-        });
-        round_trip(Response::SessionCreated { session: summary() });
-        round_trip(Response::Ok);
-        round_trip(Response::Attached { id: "a".into() });
-        round_trip(Response::Error {
-            message: "non\nmais".into(),
-        });
+        let requests = [
+            Request::Hello {
+                protocol: 3,
+                token: "t".into(),
+            },
+            Request::ListProjects,
+            Request::AddProject { path: "/r".into() },
+            Request::RemoveProject { id: "api".into() },
+            Request::ListSessions,
+            Request::CreateSession {
+                project_id: "api".into(),
+                title: "Fix bug".into(),
+                prompt: Some("Corrige le bug".into()),
+                base_branch: None,
+                cols: 80,
+                rows: 24,
+            },
+            Request::StopSession { id: "a".into() },
+            Request::ResumeSession {
+                id: "a".into(),
+                cols: 80,
+                rows: 24,
+            },
+            Request::RemoveSession { id: "a".into() },
+            Request::AttachTerminal { id: "a".into() },
+            Request::Subscribe,
+            Request::Hook {
+                session_id: "a".into(),
+                event: "Notification".into(),
+                message: Some("permission".into()),
+            },
+        ];
+        requests.into_iter().for_each(round_trip);
+        let responses = [
+            Response::Welcome {
+                protocol: 3,
+                daemon_version: "0".into(),
+                max_sessions: 4,
+            },
+            Response::Projects {
+                projects: vec![project()],
+            },
+            Response::ProjectAdded { project: project() },
+            Response::Sessions {
+                sessions: vec![summary()],
+            },
+            Response::SessionCreated { session: summary() },
+            Response::Ok,
+            Response::Attached { id: "a".into() },
+            Response::Subscribed,
+            Response::Error {
+                message: "non\nmais".into(),
+            },
+        ];
+        responses.into_iter().for_each(round_trip);
+        let events = [
+            Event::Snapshot {
+                projects: vec![project()],
+                sessions: vec![summary()],
+            },
+            Event::Projects { projects: vec![] },
+            Event::Session { session: summary() },
+            Event::SessionRemoved { id: "a".into() },
+        ];
+        events.into_iter().for_each(round_trip);
         round_trip(TerminalInput::Input {
             data: vec![0, 3, 13, 255],
         });
@@ -204,10 +377,17 @@ mod tests {
     }
 
     #[test]
-    fn summary_from_older_daemon_still_parses() {
-        let old = r#"{"id":"a","title":"A","branch":"koudmen/a","worktree":"/w","state":"done"}"#;
-        let s: SessionSummary = serde_json::from_str(old).expect("ancien format");
-        assert_eq!((s.agent.as_str(), s.started_at), ("", 0));
+    fn create_session_defaults() {
+        let line = r#"{"type":"create_session","project_id":"p","title":"t","cols":1,"rows":1}"#;
+        let Request::CreateSession {
+            prompt,
+            base_branch,
+            ..
+        } = serde_json::from_str(line).expect("json")
+        else {
+            panic!("variante");
+        };
+        assert_eq!((prompt, base_branch), (None, None));
     }
 
     #[test]
@@ -237,6 +417,13 @@ mod tests {
         assert!(!Done.can_transition_to(Running));
         assert!(!Stopped.can_transition_to(Failed));
         assert!(!Failed.can_transition_to(Stopped));
+    }
+
+    #[test]
+    fn stopped_and_failed_sessions_can_resume() {
+        assert!(Stopped.can_transition_to(Running));
+        assert!(Failed.can_transition_to(Running));
+        assert!(!Done.can_resume());
     }
 
     #[test]
