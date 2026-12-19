@@ -22,6 +22,9 @@ pub enum Action {
     Review(String),
     PinSession(String, bool),
     PinProject(String, bool),
+    /// Change de machine : `None`, celle-ci ; sinon une destination SSH.
+    Host(Option<String>),
+    AddHost,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,7 +35,12 @@ pub struct Item {
 }
 
 /// Toutes les actions possibles avec les projets et sessions du moment.
-pub fn items(projects: &[Project], sessions: &[SessionSummary], goals: &[Goal]) -> Vec<Item> {
+pub fn items(
+    projects: &[Project],
+    sessions: &[SessionSummary],
+    goals: &[Goal],
+    hosts: &[String],
+) -> Vec<Item> {
     let item = |label: String, hint, action| Item {
         label,
         hint,
@@ -50,6 +58,19 @@ pub fn items(projects: &[Project], sessions: &[SessionSummary], goals: &[Goal]) 
             Action::FilterProject(None),
         ),
     ];
+    items.push(item(
+        "Machine : celle-ci".into(),
+        "daemon local",
+        Action::Host(None),
+    ));
+    for h in hosts {
+        items.push(item(
+            format!("Machine : {h}"),
+            "SSH",
+            Action::Host(Some(h.clone())),
+        ));
+    }
+    items.push(item("Ajouter une machine".into(), "SSH", Action::AddHost));
     for g in goals {
         items.push(item(
             format!("Objectif : {}", g.text),
@@ -287,6 +308,7 @@ mod tests {
                 session("c", Done),
             ],
             &[],
+            &["moi@serveur".to_owned()],
         );
         let has = |a: Action| all.iter().any(|i| i.action == a);
         assert!(has(Action::Stop("a".into())));
@@ -304,7 +326,9 @@ mod tests {
             !has(Action::OpenPr("b".into())),
             "session arrêtée : reprendre d'abord"
         );
-        let ready = items(&[], &[session("r", ReadyToMerge)], &[]);
+        assert!(has(Action::Host(Some("moi@serveur".into()))));
+        assert!(has(Action::Host(None)) && has(Action::AddHost));
+        let ready = items(&[], &[session("r", ReadyToMerge)], &[], &[]);
         assert!(
             ready
                 .iter()
@@ -319,6 +343,7 @@ mod tests {
             &(0..20)
                 .map(|i| session(&i.to_string(), SessionState::Running))
                 .collect::<Vec<_>>(),
+            &[],
             &[],
         );
         assert_eq!(filter(&all, "").len(), 12);

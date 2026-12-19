@@ -65,6 +65,11 @@ resume = ["--continue"]
 **Relecteur** : ajoute `[review]` à `koudmen.toml` (avec `instructions = "…"` si tu veux) ; chaque
 nouveau commit d'une PR est relu par Claude Code avant d'être prêt à merger.
 
+**Sur un serveur** : installe le daemon dessus (comme pour WSL2), lance
+`koudmend service install`, puis dans Koudmen : palette › « Ajouter une machine » ›
+`moi@serveur`. Il faut une clé SSH acceptée par le serveur ; le daemon n'est jamais exposé au
+réseau.
+
 **En ligne de commande** (et pour tes agents) : `koudmend help`. Par exemple
 `koudmend task start . "Export CSV des devis" --wait`, ou
 `koudmend session new . "Corrige le test" --agent codex --wait --json`.

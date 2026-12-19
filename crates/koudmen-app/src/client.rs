@@ -1,7 +1,9 @@
 //! Connexions au daemon : commandes (bloquantes, courtes), flux d'événements, flux terminal.
 //!
 //! Chaque connexion commence par `Hello` avec le jeton du daemon : lu dans son dossier de
-//! données (macOS, Linux), ou dans WSL2 par `wsl.exe` (Windows).
+//! données (macOS, Linux), dans WSL2 par `wsl.exe` (Windows), ou par `ssh` sur une machine
+//! distante. Une machine distante est jointe par un tunnel `ssh -L` : son daemon n'écoute
+//! toujours que sur `127.0.0.1`, et l'accès passe par les clés SSH de l'utilisateur.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -80,9 +82,48 @@ fn call(conn: &mut BufReader<TcpStream>, request: &Request) -> io::Result<Respon
     }
 }
 
+/// Commande sans fenêtre de console (Windows).
+fn quiet(program: &str) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd
+}
+
+/// Options SSH : jamais de question (clés ou agent SSH seulement), coupure détectée vite.
+const SSH_OPTS: [&str; 6] = [
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+];
+
+/// `ssh` avec nos options ; `KOUDMEN_SSH_CONFIG` désigne un fichier de configuration SSH à part.
+fn ssh_command() -> std::process::Command {
+    let mut cmd = quiet("ssh");
+    if let Some(config) = std::env::var_os("KOUDMEN_SSH_CONFIG") {
+        cmd.arg("-F").arg(config);
+    }
+    cmd.args(SSH_OPTS);
+    cmd
+}
+
+/// Machine distante : destination SSH et tunnel vers son daemon.
+struct Ssh {
+    dest: String,
+    tunnel: Mutex<Option<std::process::Child>>,
+}
+
 pub struct Client {
     addr: String,
     token: Mutex<Option<String>>,
+    ssh: Option<Ssh>,
 }
 
 impl Client {
@@ -90,11 +131,33 @@ impl Client {
         Self {
             addr,
             token: Mutex::new(None),
+            ssh: None,
         }
+    }
+
+    /// Daemon d'une machine distante (`moi@serveur`), joint par un tunnel SSH vers un port local
+    /// libre.
+    pub fn ssh(dest: String) -> io::Result<Self> {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")?
+            .local_addr()?
+            .port();
+        Ok(Self {
+            addr: format!("127.0.0.1:{port}"),
+            token: Mutex::new(None),
+            ssh: Some(Ssh {
+                dest,
+                tunnel: Mutex::new(None),
+            }),
+        })
     }
 
     pub fn addr(&self) -> &str {
         &self.addr
+    }
+
+    /// Destination SSH de la machine distante ; `None` : cette machine.
+    pub fn remote(&self) -> Option<&str> {
+        self.ssh.as_ref().map(|s| s.dest.as_str())
     }
 
     fn token(&self) -> io::Result<String> {
@@ -102,13 +165,76 @@ impl Client {
         if let Some(t) = cached.as_ref() {
             return Ok(t.clone());
         }
-        let t = fetch_token()?;
+        let t = match &self.ssh {
+            Some(ssh) => {
+                let out = ssh_command()
+                    .arg(&ssh.dest)
+                    .arg(r#"cat "${XDG_DATA_HOME:-$HOME/.local/share}/koudmen/token""#)
+                    .output()?;
+                let token = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+                if !out.status.success() || token.is_empty() {
+                    let why = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                    return Err(io::Error::other(format!(
+                        "jeton de {} illisible ({why}) : koudmend y a-t-il démarré ?",
+                        ssh.dest
+                    )));
+                }
+                token
+            }
+            None => fetch_token()?,
+        };
         *cached = Some(t.clone());
         Ok(t)
     }
 
+    /// Tunnel SSH vers le daemon distant, relancé s'il est tombé.
+    fn ensure_tunnel(&self) -> io::Result<()> {
+        let Some(ssh) = &self.ssh else {
+            return Ok(());
+        };
+        let mut tunnel = ssh.tunnel.lock().map_err(|_| io::Error::other("verrou"))?;
+        if let Some(child) = tunnel.as_mut()
+            && child.try_wait()?.is_none()
+        {
+            return Ok(());
+        }
+        let port = self.addr.rsplit(':').next().unwrap_or_default();
+        let forward = format!("{port}:{}", koudmen_proto::DEFAULT_ADDR);
+        let child = ssh_command()
+            .args(["-N", "-o", "ExitOnForwardFailure=yes", "-L", &forward])
+            .arg(&ssh.dest)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| io::Error::other(format!("ssh introuvable : {e}")))?;
+        *tunnel = Some(child);
+        // Le tunnel écoute quand la connexion SSH est établie.
+        let deadline = std::time::Instant::now() + Duration::from_secs(12);
+        while TcpStream::connect(&self.addr).is_err() {
+            if let Some(child) = tunnel.as_mut()
+                && child.try_wait()?.is_some()
+            {
+                *tunnel = None;
+                return Err(io::Error::other(format!(
+                    "connexion SSH à {} impossible (clé SSH acceptée ?)",
+                    ssh.dest
+                )));
+            }
+            if std::time::Instant::now() > deadline {
+                return Err(io::Error::other(format!(
+                    "tunnel vers {} trop lent",
+                    ssh.dest
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(())
+    }
+
     /// Ouvre une connexion saluée ; renvoie aussi la version et la limite du daemon.
     fn hello(&self) -> io::Result<(BufReader<TcpStream>, ConnState)> {
+        self.ensure_tunnel()?;
         let sock = self
             .addr
             .to_socket_addrs()?
@@ -185,6 +311,18 @@ impl Client {
     }
 }
 
+impl Drop for Client {
+    fn drop(&mut self) {
+        if let Some(ssh) = &self.ssh
+            && let Ok(mut tunnel) = ssh.tunnel.lock()
+            && let Some(mut child) = tunnel.take()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 /// Flux d'événements d'un abonnement.
 pub struct Events(BufReader<TcpStream>);
 
@@ -254,6 +392,31 @@ mod tests {
         let c = Client::new(addr);
         *c.token.lock().expect("verrou") = Some("jeton".into());
         c
+    }
+
+    /// Daemon distant par SSH : `KOUDMEN_TEST_SSH=<destination> cargo test -p koudmen-app ssh --
+    /// --ignored` (clé SSH acceptée, koudmend lancé là-bas).
+    #[test]
+    #[ignore = "machine distante"]
+    fn remote_daemon_over_ssh() {
+        let dest = std::env::var("KOUDMEN_TEST_SSH").expect("KOUDMEN_TEST_SSH");
+        let c = Client::ssh(dest.clone()).expect("client");
+        assert_eq!(c.remote(), Some(dest.as_str()));
+        let (state, _events) = c.subscribe().expect("abonnement");
+        assert!(matches!(state, ConnState::Connected { .. }), "{state:?}");
+        assert!(matches!(
+            c.request(&Request::ListProjects),
+            Ok(Response::Projects { .. })
+        ));
+        let addr = c.addr().to_owned();
+        drop(c);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            TcpStream::connect(&addr).is_err(),
+            "tunnel fermé avec le client"
+        );
+        let bad = Client::ssh("koudmen-hote-inexistant.invalid".into()).expect("client");
+        assert!(bad.request(&Request::ListProjects).is_err());
     }
 
     #[test]

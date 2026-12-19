@@ -109,6 +109,13 @@ Protocole v8, sur une seule adresse TCP locale. Chaque connexion commence par
   `session wait` suivent les événements jusqu'à un état où l'agent n'avance plus seul ;
   `task start --wait` découpe, lance et attend la fin de l'objectif. Vit dans `koudmend` parce que
   les agents tournent là où il tourne (WSL2 sous Windows).
+- **Hôtes distants** : l'interface joint le daemon d'une autre machine Linux par SSH
+  (`Client::ssh`) : tunnel `ssh -N -L <port libre>:127.0.0.1:47321`, jeton lu par `ssh … cat`,
+  `BatchMode=yes` (clé ou agent SSH, jamais de mot de passe), `KOUDMEN_SSH_CONFIG` pour un
+  fichier de configuration à part. Le daemon distant n'écoute toujours que sur `127.0.0.1`.
+  Machines connues et machine courante dans le dossier de données de l'interface (`hosts`,
+  `host`), choix par la palette ou la pastille « Machine ». `koudmend service install` : service
+  systemd utilisateur (plus `loginctl enable-linger` sur un serveur).
 - **Mises à jour** : l'interface lit `releases/latest` au lancement ; un clic télécharge
   l'installeur (empreinte vérifiée), remplace `Koudmen.app` (macOS) ou l'AppImage, ou lance le
   `setup.exe` après `koudmend update` dans WSL2 ; sinon, ouvre la page de la release.
