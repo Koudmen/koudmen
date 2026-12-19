@@ -1946,10 +1946,14 @@ const ORIGINAL: &str = "Consigne d'origine : ";
 /// Consigne de l'agent qui reprend le travail du worktree. Celle qu'il reçoit garde la consigne
 /// d'origine, pas la consigne de reprise d'un changement d'agent précédent.
 fn handoff_prompt(branch: &str, base: &str, previous: &str) -> String {
-    let original = previous
+    // Toutes les couches : une session peut en avoir accumulé plusieurs avant ce correctif.
+    let mut original = previous;
+    while let Some((_, inner)) = original
         .strip_prefix(HANDOFF)
         .and_then(|rest| rest.split_once(ORIGINAL))
-        .map_or(previous, |(_, original)| original);
+    {
+        original = inner;
+    }
     format!(
         "{HANDOFF} (branche {branch}). Regarde où elle en est (`git status`, \
          `git log {base}..HEAD`, `git diff`) et termine-la. {ORIGINAL}{original}"
@@ -1971,6 +1975,11 @@ mod tests {
         );
         // Deuxième changement d'agent : la consigne n'est pas enveloppée deux fois.
         assert_eq!(handoff_prompt("koudmen/x", "main", &first), first);
+        // Consigne déjà enveloppée plusieurs fois (enregistrée avant ce correctif).
+        let nested = format!(
+            "{HANDOFF} (branche b). {ORIGINAL}{HANDOFF} (branche b). {ORIGINAL}Ajoute mul."
+        );
+        assert_eq!(handoff_prompt("koudmen/x", "main", &nested), first);
         let quoted = "Cite « Consigne d'origine : » dans le README.";
         let again = handoff_prompt(
             "koudmen/x",
