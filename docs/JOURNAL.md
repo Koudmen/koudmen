@@ -229,3 +229,9 @@
   tapée après 1,5 s de silence, répondait à la question de confiance (et la session repassait
   « en cours »). Corrigé : si l'écran montre un dialogue, la consigne attend ta réponse. Test
   d'intégration `prompt_waits_for_the_answer_to_a_dialog`.
+## 2026-12-19 (nuit) — test de la 1.1 : veille après relance
+
+- Passage de `claude` à un agent sans hooks dans le même daemon : sa question de confiance n'était
+  pas signalée (session « en cours »). La position de lecture de la veille restait celle de la
+  sortie de `claude`, plus longue : le début de la nouvelle sortie était sauté. Remise à zéro à
+  chaque lancement ; test `dialog_is_seen_after_switching_agent`.

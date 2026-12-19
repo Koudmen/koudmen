@@ -522,6 +522,9 @@ impl Daemon {
         .map_err(err)?;
         if let Some(entry) = lock(&self.sessions).get_mut(id) {
             entry.pty = Some(pty);
+            // Nouvelle sortie : la veille (dialogues, quota) la lit depuis son début, pas depuis
+            // la position atteinte dans celle de l'agent précédent.
+            entry.output_seen = 0;
             entry.generation = generation;
             entry.reports_state = adapter.reports_state();
         }

@@ -759,6 +759,79 @@ fn tokens_and_quota_are_followed() {
 }
 
 #[test]
+fn dialog_is_seen_after_switching_agent() {
+    // Un premier agent bavard, puis un agent qui pose une question de confiance : la veille doit
+    // lire la sortie du second depuis son début, pas depuis la position atteinte dans la première.
+    let data = std::env::temp_dir().join(format!("koudmen-it-switch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    std::fs::create_dir_all(&data).expect("dossier de données");
+    std::fs::write(
+        data.join("agents.toml"),
+        r#"[bavard]
+name = "Bavard"
+program = "bash"
+args = ["-c", "for i in $(seq 200); do echo ligne $i de sortie; done; sleep 60"]
+prompt = []
+
+[prudent]
+name = "Prudent"
+program = "bash"
+args = ["-c", "printf 'Do you trust the files in this folder?\\nenter to confirm\\n'; sleep 60"]
+prompt = []
+"#,
+    )
+    .expect("agents.toml");
+    let d = Daemon::start_in(data, &[]);
+    let repo = temp_repo("switch");
+    let mut cmd = d.connect();
+    let mut events = subscribe(&d);
+    let project = add_project(&mut cmd, &repo);
+    let req = Request::CreateSession {
+        project_id: project,
+        title: "Relais".into(),
+        prompt: None,
+        base_branch: None,
+        agent: Some("bavard".into()),
+        model: None,
+        effort: None,
+        cols: 80,
+        rows: 24,
+    };
+    let Response::SessionCreated { session } = call(&mut cmd, &req) else {
+        panic!("création refusée");
+    };
+    let mut term = d.connect();
+    call(
+        &mut term,
+        &Request::AttachTerminal {
+            id: session.id.clone(),
+        },
+    );
+    read_until(&mut term, "ligne 200", &mut Vec::new());
+    // Laisse la veille parcourir toute la sortie du premier agent.
+    std::thread::sleep(Duration::from_secs(2));
+
+    let switch = Request::SwitchAgent {
+        id: session.id.clone(),
+        agent: "prudent".into(),
+        model: None,
+        effort: None,
+        cols: 80,
+        rows: 24,
+    };
+    assert!(matches!(
+        call(&mut cmd, &switch),
+        Response::SessionCreated { .. }
+    ));
+    loop {
+        let s = wait_state(&mut events, &session.id, SessionState::WaitingForUser);
+        if s.attention.as_deref().unwrap_or("").contains("confiance") {
+            break;
+        }
+    }
+}
+
+#[test]
 fn prompt_waits_for_the_answer_to_a_dialog() {
     // Agent du catalogue sans hooks ni argument de consigne : Koudmen la tape quand il est prêt.
     // Il commence par une question de confiance, à laquelle la consigne ne doit pas répondre.

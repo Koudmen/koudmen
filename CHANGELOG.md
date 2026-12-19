@@ -25,6 +25,9 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - La consigne d'un agent qui la reçoit au clavier (Aider, opencode…, ou l'agent repreneur après
   « Changer d'agent ») n'est plus tapée dans sa question de confiance : elle part une fois que
   tu y as répondu.
+- Après « Changer d'agent » ou une reprise, la question de confiance ou l'annonce de quota du
+  nouvel agent est signalée : la veille ne repart plus de la position atteinte dans la sortie de
+  l'agent précédent.
 
 ### Limites
 
