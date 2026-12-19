@@ -393,6 +393,15 @@ fn snapshots() {
         k.selected_goal = Some("notifications".into());
     });
     capture("8-objectifs", |k, _, _| k.view = View::Goals);
+    capture("11-selection", |k, window, _| {
+        k.view = View::Session;
+        // Le redimensionnement du premier rendu efface la sélection : on le fait avant.
+        k.fit_terminal(window);
+        if let Some(t) = k.terminal.as_mut() {
+            t.model.select_start(2, 2);
+            t.model.select_to(20, 3);
+        }
+    });
     capture("10-changer-agent", |k, window, cx| {
         k.view = View::Session;
         k.open_switch_agent("devis-export".into(), window, cx);

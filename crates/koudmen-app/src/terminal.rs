@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex};
 use alacritty_terminal::Term;
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{Config, TermMode};
@@ -21,6 +23,13 @@ pub const BACKGROUND: Rgb = Rgb {
     r: 0x0A,
     g: 0x0C,
     b: 0x0E,
+};
+
+/// Fond d'une sélection à la souris.
+pub const SELECTION: Rgb = Rgb {
+    r: 0x26,
+    g: 0x4F,
+    b: 0x78,
 };
 
 /// Les 16 couleurs ANSI, accordées au thème.
@@ -280,11 +289,44 @@ impl TerminalModel {
         *self.term.mode()
     }
 
+    /// Case de la grille sous une cellule de l'écran visible (`col`, `row` depuis le haut).
+    fn grid_point(&self, col: usize, row: usize) -> Point {
+        let offset = self.term.grid().display_offset() as i32;
+        Point::new(
+            Line(row.min(self.size.rows.saturating_sub(1)) as i32 - offset),
+            Column(col.min(self.size.cols.saturating_sub(1))),
+        )
+    }
+
+    /// Début d'une sélection à la souris.
+    pub fn select_start(&mut self, col: usize, row: usize) {
+        let point = self.grid_point(col, row);
+        self.term.selection = Some(Selection::new(SelectionType::Simple, point, Side::Left));
+    }
+
+    /// Prolonge la sélection jusqu'à cette cellule (incluse).
+    pub fn select_to(&mut self, col: usize, row: usize) {
+        let point = self.grid_point(col, row);
+        if let Some(sel) = self.term.selection.as_mut() {
+            sel.update(point, Side::Right);
+        }
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.term.selection = None;
+    }
+
+    /// Texte sélectionné, s'il y en a.
+    pub fn selected_text(&self) -> Option<String> {
+        self.term.selection_to_string().filter(|t| !t.is_empty())
+    }
+
     /// L'écran visible, ligne par ligne, avec le curseur incrusté (couleurs inversées).
     pub fn lines(&self) -> Vec<Vec<Run>> {
         let content = self.term.renderable_content();
         let offset = content.display_offset as i32;
         let cursor = (content.cursor.shape != CursorShape::Hidden).then_some(content.cursor.point);
+        let selection = content.selection;
         let mut lines: Vec<Vec<Run>> = vec![Vec::new(); self.size.rows];
         for item in content.display_iter {
             let cell = &item.cell;
@@ -311,6 +353,9 @@ impl TerminalModel {
                 if fg == bg {
                     (fg, bg) = (BACKGROUND, FOREGROUND);
                 }
+            }
+            if selection.is_some_and(|s| s.contains(item.point)) {
+                (fg, bg) = (FOREGROUND, SELECTION);
             }
             let c = if cell.flags.contains(Flags::HIDDEN) {
                 ' '
@@ -557,6 +602,25 @@ mod tests {
         };
         assert_eq!(key_to_bytes("v", Some("v"), cmd, false), None);
         assert_eq!(key_to_bytes("shift", None, none, false), None);
+    }
+
+    #[test]
+    fn mouse_selection_is_copied() {
+        let mut t = TerminalModel::new(20, 3);
+        t.feed(b"bonjour le monde\r\nseconde ligne");
+        assert_eq!(t.selected_text(), None);
+        t.select_start(8, 0);
+        t.select_to(15, 0);
+        assert_eq!(t.selected_text().as_deref(), Some("le monde"));
+        t.select_to(6, 1);
+        assert_eq!(t.selected_text().as_deref(), Some("le monde\nseconde"));
+        let line: Vec<_> = t.lines().remove(0);
+        assert!(
+            line.iter()
+                .any(|r| r.bg == SELECTION && r.text.contains("le monde"))
+        );
+        t.clear_selection();
+        assert_eq!(t.selected_text(), None);
     }
 
     #[test]

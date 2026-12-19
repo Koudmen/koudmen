@@ -8,8 +8,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Context, FocusHandle, Focusable, FontWeight, KeyDownEvent, Pixels, ScrollEvent,
-    SharedString, SystemNotification, Window, div, font, prelude::*, px, rgb,
+    App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, FocusHandle,
+    Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    Point, ScrollEvent, SharedString, SystemNotification, UTF16Selection, Window, canvas, div,
+    font, prelude::*, px, rgb,
 };
 use koudmen_proto::{
     AgentInfo, Checks, DiffFile, Event, Goal, GoalStatus, JournalEntry, LineKind, Project, Request,
@@ -119,6 +121,12 @@ pub struct Koudmen {
     box_config: Option<(String, String)>,
     /// Agents du catalogue du daemon.
     agents: Vec<AgentInfo>,
+    /// Coin du texte du terminal à l'écran (mis à jour au rendu), pour la souris.
+    term_origin: std::rc::Rc<std::cell::Cell<Point<Pixels>>>,
+    /// Sélection à la souris en cours.
+    selecting: bool,
+    /// Texte en cours de composition (touche morte, méthode de saisie).
+    marked: Option<String>,
 }
 
 impl Koudmen {
@@ -168,6 +176,9 @@ impl Koudmen {
             selected_goal: None,
             box_config: None,
             agents: Vec::new(),
+            term_origin: Default::default(),
+            selecting: false,
+            marked: None,
         }
     }
 
@@ -1069,9 +1080,47 @@ impl Koudmen {
 
     // ---- Terminal ----
 
+    /// Cellule du terminal sous la souris.
+    fn cell_at(&self, position: Point<Pixels>) -> Option<(usize, usize)> {
+        let origin = self.term_origin.get();
+        let cell_w = self.cell_width?;
+        let x = (position.x - origin.x - px(TERM_PAD_X)) / cell_w;
+        let y = (position.y - origin.y - px(TERM_PAD_Y)) / px(LINE_H);
+        Some((x.max(0.) as usize, y.max(0.) as usize))
+    }
+
+    fn on_term_mouse_down(
+        &mut self,
+        e: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus, cx);
+        let Some((col, row)) = self.cell_at(e.position) else {
+            return;
+        };
+        if let Some(t) = self.terminal.as_mut() {
+            t.model.select_start(col, row);
+            self.selecting = true;
+            cx.notify();
+        }
+    }
+
+    fn on_term_mouse_move(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.selecting || e.pressed_button != Some(MouseButton::Left) {
+            self.selecting = false;
+            return;
+        }
+        if let (Some((col, row)), Some(t)) = (self.cell_at(e.position), self.terminal.as_mut()) {
+            t.model.select_to(col, row);
+            cx.notify();
+        }
+    }
+
     fn send_input(&mut self, bytes: &[u8]) {
         if let Some(t) = self.terminal.as_mut().filter(|t| !t.ended) {
             t.model.scroll_to_bottom();
+            t.model.clear_selection();
             if let Err(err) = t.writer.input(bytes) {
                 eprintln!("koudmen : saisie : {err}");
             }
@@ -1099,12 +1148,21 @@ impl Koudmen {
         } else {
             m.control && m.shift && ks.key == "v"
         };
+        let copy = if mac {
+            m.platform && ks.key == "c"
+        } else {
+            m.control && m.shift && ks.key == "c"
+        };
         if palette {
             self.open_palette("", window, cx);
         } else if new_session {
             self.open_new_session(window, cx);
         } else if self.view != View::Session {
             return;
+        } else if copy {
+            if let Some(text) = self.terminal.as_ref().and_then(|t| t.model.selected_text()) {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
         } else if paste {
             let text = cx.read_from_clipboard().and_then(|item| item.text());
             if let (Some(text), Some(t)) = (text, self.terminal.as_ref()) {
@@ -2487,6 +2545,7 @@ impl Koudmen {
         });
         let body = div()
             .flex_1()
+            .relative()
             .px(px(TERM_PAD_X))
             .py(px(TERM_PAD_Y))
             .overflow_hidden()
@@ -2496,6 +2555,27 @@ impl Koudmen {
             .text_color(rgb(TERM_TEXT));
         let body = match (self.terminal.as_ref(), &self.attach_error) {
             (Some(t), _) => {
+                // Repère pour la souris, et saisie de texte composé (touches mortes, IME).
+                let (origin, focus, entity) =
+                    (self.term_origin.clone(), self.focus.clone(), cx.entity());
+                let input = canvas(
+                    move |bounds, _, _| origin.set(bounds.origin),
+                    move |bounds, _, window, cx| {
+                        window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx)
+                    },
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full();
+                let body = body
+                    .child(input)
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::on_term_mouse_down))
+                    .on_mouse_move(cx.listener(Self::on_term_mouse_move))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, _| this.selecting = false),
+                    );
                 let mut body = body.on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
                     let dy = e.delta.pixel_delta(px(LINE_H)).y;
                     let lines = (dy / px(LINE_H)).round() as i32;
@@ -3353,4 +3433,91 @@ fn service_pill(svc: &ServiceInfo) -> gpui::Div {
     let (_, color) = service_state(svc);
     let port = svc.port.map(|p| format!(" :{p}")).unwrap_or_default();
     pill(format!("box · {}{port}", svc.name)).text_color(rgb(color))
+}
+
+/// Saisie de texte composé dans le terminal : une touche morte (^ puis e) ou une méthode de
+/// saisie passe par ici ; les autres touches passent par `on_key`.
+impl EntityInputHandler for Koudmen {
+    fn text_for_range(
+        &mut self,
+        _: std::ops::Range<usize>,
+        _: &mut Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        None
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let end = self.marked.as_ref().map_or(0, |m| m.encode_utf16().count());
+        Some(UTF16Selection {
+            range: end..end,
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<std::ops::Range<usize>> {
+        self.marked.as_ref().map(|m| 0..m.encode_utf16().count())
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        self.marked = None;
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        _: Option<std::ops::Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.marked = None;
+        if self.view == View::Session && !text.is_empty() {
+            self.send_input(text.as_bytes());
+            cx.notify();
+        }
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<std::ops::Range<usize>>,
+        text: &str,
+        _: Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        self.marked = Some(text.to_owned()).filter(|t| !t.is_empty());
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _: std::ops::Range<usize>,
+        element_bounds: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        Some(element_bounds)
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
+    }
+
+    fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        self.view == View::Session && self.terminal.as_ref().is_some_and(|t| !t.ended)
+    }
 }
