@@ -27,11 +27,11 @@ jobs:
             target: x86_64-pc-windows-msvc
             formats: nsis,wix
           - name: macOS Apple Silicon (.dmg)
-            os: macos-14
+            os: macos-latest
             target: aarch64-apple-darwin
             formats: dmg
           - name: macOS Intel (.dmg)
-            os: macos-14
+            os: macos-latest
             target: x86_64-apple-darwin
             formats: dmg
     steps:
@@ -48,6 +48,12 @@ jobs:
         shell: bash
         run: |
           cargo build --release --target ${{ matrix.target }} -p koudmen-app -p koudmen-daemon
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            # appimagetool exige AppRun en 0755 : un premier passage télécharge les outils,
+            # on corrige les droits du cache, puis on empaquette pour de bon.
+            cargo packager --release -p koudmen-app --target ${{ matrix.target }} --formats ${{ matrix.formats }} || true
+            chmod 755 ~/.cache/.cargo-packager/AppImage/AppRun-* || true
+          fi
           cargo packager --release -p koudmen-app --target ${{ matrix.target }} --formats ${{ matrix.formats }}
       - name: Archiver le daemon (Linux, à installer dans WSL2 sous Windows)
         if: runner.os == 'Linux'
