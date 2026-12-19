@@ -1,28 +1,47 @@
-//! koudmend — daemon Koudmen : sessions d'agents dans des worktrees, terminaux PTY.
+//! koudmend — daemon Koudmen : projets, sessions d'agents dans des worktrees, terminaux PTY.
 //!
-//! Usage : `koudmend [--addr ADDR] [--version] [-- commande args…]` (agent par défaut : `claude`).
+//! ```text
+//! koudmend [--addr ADDR] [--max-sessions N] [--version] [-- commande args…]
+//! koudmend hook [--addr ADDR] <session>      (appelé par les hooks de Claude Code)
+//! ```
+//!
+//! N'écoute que sur une adresse locale, et exige le jeton de `<data_dir>/token` à chaque
+//! connexion (`docs/ARCHITECTURE.md`, « Règles de sécurité »).
 
-mod session;
+mod daemon;
+mod hook;
+mod pty;
 mod worktree;
 
+use std::path::Path;
 use std::sync::Arc;
 
-use koudmen_proto::{DEFAULT_ADDR, PROTOCOL_VERSION, Request, Response, TerminalInput};
-use session::{Agent, Sessions};
+use daemon::{Config, Daemon};
+use koudmen_proto::{DEFAULT_ADDR, Event, PROTOCOL_VERSION, Request, Response, TerminalInput};
+use koudmen_store::Store;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast::error::RecvError;
 
-struct Args {
-    addr: String,
-    agent: Agent,
+const USAGE: &str = "usage : koudmend [--addr ADDR] [--max-sessions N] [--version] [-- commande args…]\n        koudmend hook [--addr ADDR] <session>";
+
+enum Mode {
+    Serve(Config),
+    Hook { addr: String, session: String },
 }
 
-fn parse_args() -> Result<Option<Args>, String> {
+fn parse_args() -> Result<Option<Mode>, String> {
     let mut addr = std::env::var("KOUDMEN_ADDR").unwrap_or_else(|_| DEFAULT_ADDR.to_owned());
-    let mut agent = Agent::default();
-    let mut it = std::env::args().skip(1);
+    let mut max_sessions = 4;
+    let mut agent_override = None;
+    let mut hook_session = None;
+    let mut is_hook = false;
+    let mut it = std::env::args().skip(1).peekable();
+    if it.peek().map(String::as_str) == Some("hook") {
+        is_hook = true;
+        it.next();
+    }
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--version" | "-V" => {
@@ -30,79 +49,147 @@ fn parse_args() -> Result<Option<Args>, String> {
                 return Ok(None);
             }
             "--addr" => addr = it.next().ok_or("--addr attend une adresse")?,
-            "--" => {
-                agent.program = it.next().ok_or("`--` doit être suivi d'une commande")?;
-                agent.args = it.by_ref().collect();
+            "--max-sessions" => {
+                max_sessions = it
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .filter(|n| *n > 0)
+                    .ok_or("--max-sessions attend un entier positif")?;
             }
-            other => {
-                return Err(format!(
-                    "argument inconnu : {other}\nusage : koudmend [--addr ADDR] [--version] [-- commande args…]"
-                ));
+            "--" if !is_hook => {
+                let program = it.next().ok_or("`--` doit être suivi d'une commande")?;
+                agent_override = Some((program, it.by_ref().collect()));
             }
+            other if is_hook && hook_session.is_none() && !other.starts_with('-') => {
+                hook_session = Some(other.to_owned());
+            }
+            other => return Err(format!("argument inconnu : {other}\n{USAGE}")),
         }
     }
-    Ok(Some(Args { addr, agent }))
+    if is_hook {
+        let session = hook_session.ok_or_else(|| format!("session manquante\n{USAGE}"))?;
+        return Ok(Some(Mode::Hook { addr, session }));
+    }
+    Ok(Some(Mode::Serve(Config {
+        addr,
+        max_sessions,
+        agent_override,
+    })))
+}
+
+/// Lit le jeton du dossier de données, ou en crée un (lisible par l'utilisateur seul).
+fn load_or_create_token(dir: &Path) -> std::io::Result<String> {
+    let path = dir.join("token");
+    if let Ok(token) = std::fs::read_to_string(&path)
+        && !token.trim().is_empty()
+    {
+        return Ok(token.trim().to_owned());
+    }
+    let token = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    std::io::Write::write_all(&mut options.open(&path)?, token.as_bytes())?;
+    Ok(token)
 }
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .init();
-    let args = match parse_args() {
-        Ok(Some(args)) => args,
+    let mode = match parse_args() {
+        Ok(Some(mode)) => mode,
         Ok(None) => return std::process::ExitCode::SUCCESS,
         Err(msg) => {
             eprintln!("{msg}");
             return std::process::ExitCode::from(2);
         }
     };
-    if let Err(err) = serve(args).await {
+    let config = match mode {
+        Mode::Hook { addr, session } => {
+            hook::run(&addr, &session);
+            return std::process::ExitCode::SUCCESS;
+        }
+        Mode::Serve(config) => config,
+    };
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .init();
+    if let Err(err) = serve(config).await {
         tracing::error!("{err}");
         return std::process::ExitCode::FAILURE;
     }
     std::process::ExitCode::SUCCESS
 }
 
-async fn serve(args: Args) -> std::io::Result<()> {
-    let listener = TcpListener::bind(&args.addr).await?;
+async fn serve(config: Config) -> Result<(), String> {
+    let dir = koudmen_proto::data_dir().ok_or("dossier de données introuvable (HOME absent)")?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{} : {e}", dir.display()))?;
+    let token = load_or_create_token(&dir).map_err(|e| format!("jeton : {e}"))?;
+    let store = Store::open(&dir.join("koudmen.db"))
+        .await
+        .map_err(|e| format!("base {} : {e}", dir.join("koudmen.db").display()))?;
+    let addr = config.addr.clone();
+    let listener = TcpListener::bind(&addr)
+        .await
+        .map_err(|e| format!("écoute sur {addr} : {e}"))?;
+    let agent = config
+        .agent_override
+        .as_ref()
+        .map_or("agent du projet".to_owned(), |(p, a)| {
+            format!("{p} {}", a.join(" "))
+        });
+    let daemon = Daemon::open(store, config).await?;
+    daemon.watch_idle();
     tracing::info!(
-        "koudmend {} à l'écoute sur {} (agent : {} {})",
+        "koudmend {} à l'écoute sur {addr}, données dans {} ({agent}, {} sessions actives au plus)",
         env!("CARGO_PKG_VERSION"),
-        args.addr,
-        args.agent.program,
-        args.agent.args.join(" ")
+        dir.display(),
+        daemon.max_sessions(),
     );
-    let sessions = Arc::new(Sessions::new(args.agent));
+    let token = Arc::new(token);
     loop {
         tokio::select! {
             accepted = listener.accept() => {
-                let (stream, peer) = accepted?;
-                let sessions = sessions.clone();
+                let (stream, peer) = accepted.map_err(|e| e.to_string())?;
+                let (daemon, token) = (daemon.clone(), token.clone());
                 tokio::spawn(async move {
-                    if let Err(err) = handle(stream, sessions).await {
+                    if let Err(err) = handle(stream, daemon, &token).await {
                         tracing::debug!(%peer, "connexion fermée : {err}");
                     }
                 });
             }
             _ = tokio::signal::ctrl_c() => {
-                tracing::info!("arrêt demandé : fin des sessions");
-                sessions.stop_all();
+                tracing::info!("arrêt demandé : les sessions passent en « Arrêtée »");
+                daemon.stop_all().await;
                 return Ok(());
             }
         }
     }
 }
 
-async fn send(write: &mut OwnedWriteHalf, response: &Response) -> std::io::Result<()> {
-    let mut out = serde_json::to_vec(response).map_err(std::io::Error::other)?;
+async fn send<T: serde::Serialize>(write: &mut OwnedWriteHalf, msg: &T) -> std::io::Result<()> {
+    let mut out = serde_json::to_vec(msg).map_err(std::io::Error::other)?;
     out.push(b'\n');
     write.write_all(&out).await
 }
 
-async fn handle(stream: TcpStream, sessions: Arc<Sessions>) -> std::io::Result<()> {
+/// Compare deux jetons en temps constant.
+fn same_token(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+async fn handle(stream: TcpStream, daemon: Arc<Daemon>, token: &str) -> std::io::Result<()> {
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
+    let mut authenticated = false;
     while let Some(line) = lines.next_line().await? {
         let request = match serde_json::from_str::<Request>(&line) {
             Ok(request) => request,
@@ -117,28 +204,97 @@ async fn handle(stream: TcpStream, sessions: Arc<Sessions>) -> std::io::Result<(
                 continue;
             }
         };
-        if let Request::AttachTerminal { id } = request {
-            let Some(session) = sessions.get(&id) else {
-                let message = format!("session inconnue : {id}");
-                send(&mut write, &Response::Error { message }).await?;
-                continue;
+        if let Request::Hello { protocol, token: t } = &request {
+            let response = if *protocol != PROTOCOL_VERSION {
+                Response::Error {
+                    message: format!(
+                        "protocole {protocol} non pris en charge (attendu {PROTOCOL_VERSION}) : \
+                         mets à jour Koudmen et koudmend"
+                    ),
+                }
+            } else if !same_token(t, token) {
+                Response::Error {
+                    message: "jeton refusé : relance Koudmen (jeton du daemon dans son dossier de données)"
+                        .into(),
+                }
+            } else {
+                authenticated = true;
+                Response::Welcome {
+                    protocol: PROTOCOL_VERSION,
+                    daemon_version: env!("CARGO_PKG_VERSION").to_owned(),
+                    max_sessions: daemon.max_sessions(),
+                }
             };
-            send(&mut write, &Response::Attached { id }).await?;
-            return terminal(lines, write, session).await;
+            send(&mut write, &response).await?;
+            if !authenticated {
+                return Ok(());
+            }
+            continue;
         }
-        let response = respond(request, &sessions).await;
-        send(&mut write, &response).await?;
+        if !authenticated {
+            send(
+                &mut write,
+                &Response::Error {
+                    message: "Hello d'abord".into(),
+                },
+            )
+            .await?;
+            return Ok(());
+        }
+        match request {
+            Request::AttachTerminal { id } => {
+                let Some(pty) = daemon.pty(&id) else {
+                    let message = format!("pas de terminal pour {id} : la session est arrêtée");
+                    send(&mut write, &Response::Error { message }).await?;
+                    continue;
+                };
+                send(&mut write, &Response::Attached { id }).await?;
+                return terminal(lines, write, pty).await;
+            }
+            Request::Subscribe => {
+                send(&mut write, &Response::Subscribed).await?;
+                return events(lines, write, daemon).await;
+            }
+            request => {
+                let response = respond(request, &daemon).await;
+                send(&mut write, &response).await?;
+            }
+        }
     }
     Ok(())
+}
+
+/// La connexion devient un flux d'événements, jusqu'à ce que le client la ferme.
+async fn events(
+    mut lines: Lines<BufReader<OwnedReadHalf>>,
+    mut write: OwnedWriteHalf,
+    daemon: Arc<Daemon>,
+) -> std::io::Result<()> {
+    let (snapshot, mut rx) = daemon.subscribe();
+    send(&mut write, &snapshot).await?;
+    loop {
+        tokio::select! {
+            event = rx.recv() => match event {
+                Ok(event) => send(&mut write, &event).await?,
+                // Abonné en retard : on renvoie l'état complet plutôt que de perdre des changements.
+                Err(RecvError::Lagged(_)) => {
+                    let snapshot = Event::Snapshot { projects: daemon.projects(), sessions: daemon.sessions() };
+                    send(&mut write, &snapshot).await?;
+                }
+                Err(RecvError::Closed) => return Ok(()),
+            },
+            line = lines.next_line() => if line?.is_none() { return Ok(()) },
+        }
+    }
 }
 
 /// La connexion devient un flux terminal : octets bruts vers le client, `TerminalInput` en retour.
 async fn terminal(
     mut lines: Lines<BufReader<OwnedReadHalf>>,
     mut write: OwnedWriteHalf,
-    session: Arc<session::Session>,
+    pty: Arc<pty::Pty>,
 ) -> std::io::Result<()> {
-    let attachment = session.attach();
+    let attachment = pty.attach();
     let output = tokio::spawn(async move {
         write.write_all(&attachment.history).await?;
         if let Some(mut live) = attachment.live {
@@ -157,8 +313,8 @@ async fn terminal(
     });
     while let Some(line) = lines.next_line().await? {
         let result = match serde_json::from_str::<TerminalInput>(&line) {
-            Ok(TerminalInput::Input { data }) => session.write(&data),
-            Ok(TerminalInput::Resize { cols, rows }) => session.resize(cols, rows),
+            Ok(TerminalInput::Input { data }) => pty.write(&data),
+            Ok(TerminalInput::Resize { cols, rows }) => pty.resize(cols, rows),
             Err(err) => Err(std::io::Error::other(err)),
         };
         if let Err(err) = result {
@@ -169,55 +325,61 @@ async fn terminal(
     Ok(())
 }
 
-async fn respond(request: Request, sessions: &Arc<Sessions>) -> Response {
+fn reply<T>(result: Result<T, String>, ok: impl FnOnce(T) -> Response) -> Response {
+    match result {
+        Ok(v) => ok(v),
+        Err(message) => Response::Error { message },
+    }
+}
+
+async fn respond(request: Request, daemon: &Arc<Daemon>) -> Response {
     match request {
-        Request::Hello { protocol } if protocol == PROTOCOL_VERSION => Response::Welcome {
-            protocol: PROTOCOL_VERSION,
-            daemon_version: env!("CARGO_PKG_VERSION").to_owned(),
+        Request::ListProjects => Response::Projects {
+            projects: daemon.projects(),
         },
-        Request::Hello { protocol } => Response::Error {
-            message: format!(
-                "protocole {protocol} non pris en charge (attendu {PROTOCOL_VERSION}) : \
-                 mets à jour Koudmen et koudmend"
-            ),
-        },
+        Request::AddProject { path } => reply(daemon.add_project(path).await, |project| {
+            Response::ProjectAdded { project }
+        }),
+        Request::RemoveProject { id } => reply(daemon.remove_project(&id).await, |()| Response::Ok),
         Request::ListSessions => Response::Sessions {
-            sessions: sessions.list(),
+            sessions: daemon.sessions(),
         },
         Request::CreateSession {
-            repo_path,
-            base_branch,
+            project_id,
             title,
+            prompt,
+            base_branch,
             cols,
             rows,
-        } => {
-            let sessions = sessions.clone();
-            let created = tokio::task::spawn_blocking(move || {
-                sessions.create(&repo_path, &base_branch, &title, cols, rows)
+        } => reply(
+            daemon
+                .create_session(&project_id, &title, prompt, base_branch, cols, rows)
+                .await,
+            |session| Response::SessionCreated { session },
+        ),
+        Request::StopSession { id } => reply(
+            daemon.stop_session(&id, "Arrêtée à ta demande.").await,
+            |()| Response::Ok,
+        ),
+        Request::ResumeSession { id, cols, rows } => {
+            reply(daemon.resume_session(&id, cols, rows).await, |session| {
+                Response::SessionCreated { session }
             })
-            .await;
-            match created {
-                Ok(Ok(session)) => Response::SessionCreated { session },
-                Ok(Err(err)) => Response::Error {
-                    message: err.to_string(),
-                },
-                Err(err) => Response::Error {
-                    message: err.to_string(),
-                },
+        }
+        Request::RemoveSession { id } => reply(daemon.remove_session(&id).await, |()| Response::Ok),
+        Request::Hook {
+            session_id,
+            event,
+            message,
+        } => reply(
+            daemon.hook(&session_id, &event, message.as_deref()).await,
+            |()| Response::Ok,
+        ),
+        Request::Hello { .. } | Request::AttachTerminal { .. } | Request::Subscribe => {
+            Response::Error {
+                message: "requête traitée par la connexion".into(),
             }
         }
-        Request::StopSession { id } => match sessions.get(&id) {
-            Some(s) => {
-                s.stop();
-                Response::Ok
-            }
-            None => Response::Error {
-                message: format!("session inconnue : {id}"),
-            },
-        },
-        Request::AttachTerminal { .. } => Response::Error {
-            message: "AttachTerminal est traité par la connexion".into(),
-        },
     }
 }
 
@@ -225,12 +387,30 @@ async fn respond(request: Request, sessions: &Arc<Sessions>) -> Response {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn hello_with_wrong_protocol_is_refused() {
-        let sessions = Arc::new(Sessions::new(Agent::default()));
-        assert!(matches!(
-            respond(Request::Hello { protocol: 0 }, &sessions).await,
-            Response::Error { .. }
-        ));
+    #[test]
+    fn tokens_compare_exactly() {
+        assert!(same_token("abc", "abc"));
+        assert!(!same_token("abc", "abd"));
+        assert!(!same_token("abc", "abcd"));
+        assert!(!same_token("", "a"));
+    }
+
+    #[test]
+    fn token_file_is_created_once_and_private() {
+        let dir = std::env::temp_dir().join(format!("koudmen-token-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dossier");
+        let a = load_or_create_token(&dir).expect("création");
+        assert_eq!(a.len(), 64);
+        assert_eq!(load_or_create_token(&dir).expect("relecture"), a);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir.join("token"))
+                .expect("meta")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
     }
 }
