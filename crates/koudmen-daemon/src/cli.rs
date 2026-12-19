@@ -16,7 +16,7 @@ use koudmen_proto::{
 
 /// Premiers mots qui font de `koudmend` un client.
 pub const COMMANDS: &[&str] = &[
-    "status", "agents", "project", "session", "send", "pr", "task", "help",
+    "status", "agents", "project", "session", "send", "pr", "task", "update", "help",
 ];
 
 pub const USAGE: &str = "\
@@ -32,6 +32,7 @@ koudmend send <id> <texte>                   tape un message dans le terminal de
 koudmend pr open|merge <id>
 koudmend task start <projet> <objectif> [--parallel N] [--wait]
                                              découpe l'objectif, lance ses tâches
+koudmend update [--check]                    installe la dernière version du daemon (Linux, WSL2)
 Options communes : --addr ADDR (sinon KOUDMEN_ADDR, puis 127.0.0.1:47321), --json.";
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -114,7 +115,7 @@ struct Args {
     flags: Vec<String>,
 }
 
-const FLAGS: &[&str] = &["--json", "--wait"];
+const FLAGS: &[&str] = &["--json", "--wait", "--check"];
 
 fn parse(args: Vec<String>) -> Result<Args, String> {
     let (mut words, mut opts, mut flags) = (Vec::new(), Vec::new(), Vec::new());
@@ -314,6 +315,7 @@ fn run_inner(args: Vec<String>) -> Result<(), String> {
             };
             run_goal(&addr, &goal.id, a.opt("parallel"), a.flag("--wait"), json)
         }
+        ["update", ..] => update(a.flag("--check")),
         _ => Err(format!("commande inconnue\n\n{USAGE}")),
     }
 }
@@ -473,6 +475,57 @@ fn finish_goal(goal: &Goal, json: bool) -> Result<(), String> {
             println!("  {}. {}", i + 1, t.title);
         }
     }
+    Ok(())
+}
+
+/// Remplace ce binaire par celui de la dernière release (archive Linux, empreinte vérifiée).
+fn update(check: bool) -> Result<(), String> {
+    let current = env!("CARGO_PKG_VERSION");
+    let release = koudmen_update::latest().map_err(err)?;
+    if !koudmen_update::is_newer(&release, current) {
+        println!("koudmend {current} est à jour.");
+        return Ok(());
+    }
+    println!(
+        "koudmend {} disponible ({current} installé).",
+        release.version
+    );
+    if check {
+        return Ok(());
+    }
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return Err("ici, koudmend est livré avec l'application : mets-la à jour.".into());
+    }
+    let dir = std::env::temp_dir().join(format!("koudmend-update-{}", std::process::id()));
+    let archive =
+        koudmen_update::download(&release, koudmen_update::DAEMON_ASSET, &dir).map_err(err)?;
+    let ok = std::process::Command::new("tar")
+        .arg("-xzf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&dir)
+        .status()
+        .map_err(err)?
+        .success();
+    let fresh = dir.join("koudmend");
+    if !ok || !fresh.exists() {
+        return Err("archive du daemon illisible".into());
+    }
+    let exe = std::env::current_exe().map_err(err)?;
+    // Copie à côté puis renommage : le daemon en cours garde l'ancien fichier jusqu'au redémarrage.
+    let staged = exe.with_extension("nouveau");
+    std::fs::copy(&fresh, &staged).map_err(err)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(&staged, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .map_err(err)?;
+    std::fs::rename(&staged, &exe).map_err(err)?;
+    let _ = std::fs::remove_dir_all(&dir);
+    println!(
+        "koudmend {} installé dans {}. Redémarre-le : les sessions en cours passeront « \
+         Interrompues » et se reprennent.",
+        release.version,
+        exe.display()
+    );
     Ok(())
 }
 

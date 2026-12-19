@@ -1,0 +1,12 @@
+[package]
+name = "koudmen-update"
+description = "Mise à jour de Koudmen depuis les releases GitHub (curl, empreintes SHA-256)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+sha2 = "0.10"
+semver = "1"
