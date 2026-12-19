@@ -33,7 +33,7 @@ impl Daemon {
             .args(["--addr", &addr, "--"])
             .args(agent)
             .env("KOUDMEN_DATA_DIR", &data)
-            .stderr(Stdio::null())
+            .stderr(log_file(&data))
             .spawn()
             .expect("lancement de koudmend");
         let d = Self { child, addr, data };
@@ -70,10 +70,25 @@ impl Daemon {
     }
 }
 
+/// Journal du daemon, dans son dossier de données (affiché si le test échoue).
+fn log_file(data: &Path) -> Stdio {
+    std::fs::create_dir_all(data).expect("dossier");
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data.join("koudmend.log"))
+        .expect("journal");
+    Stdio::from(log)
+}
+
 impl Drop for Daemon {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if std::thread::panicking() {
+            let log = std::fs::read_to_string(self.data.join("koudmend.log")).unwrap_or_default();
+            eprintln!("--- journal de koudmend ({}) ---\n{log}", self.addr);
+        }
     }
 }
 
