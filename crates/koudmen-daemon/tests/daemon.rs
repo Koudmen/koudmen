@@ -503,7 +503,7 @@ fn pull_request_loop() {
         .expect("koudmend");
     let d = Daemon { child, addr, data };
     let deadline = Instant::now() + Duration::from_secs(10);
-    while TcpStream::connect(&d.addr).is_err() {
+    while !d.data.join("token").exists() || TcpStream::connect(&d.addr).is_err() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -656,7 +656,7 @@ fn reviewer_gates_the_merge() {
         .expect("koudmend");
     let d = Daemon { child, addr, data };
     let deadline = Instant::now() + Duration::from_secs(10);
-    while TcpStream::connect(&d.addr).is_err() {
+    while !d.data.join("token").exists() || TcpStream::connect(&d.addr).is_err() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -960,7 +960,7 @@ fn orchestrator_plans_and_schedules_tasks() {
         .expect("koudmend");
     let d = Daemon { child, addr, data };
     let deadline = Instant::now() + Duration::from_secs(10);
-    while TcpStream::connect(&d.addr).is_err() {
+    while !d.data.join("token").exists() || TcpStream::connect(&d.addr).is_err() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(50));
     }
