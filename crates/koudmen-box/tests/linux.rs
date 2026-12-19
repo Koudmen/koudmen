@@ -30,7 +30,19 @@ async fn redis_runs_rootless_and_stops_on_sigterm() {
     std::fs::create_dir_all(&data).expect("données");
     let host = koudmen_box::runner::host().expect("utilisateur et plages subordonnées");
     let plan = service::plan("cache", &svc, &image, &data, &host, Some(port));
-    assert_eq!(plan.spec.uid, 999, "utilisateur redis de l'image alpine");
+    let passwd = std::fs::read_to_string(image.rootfs.join("etc/passwd"));
+    let etc: Vec<String> = std::fs::read_dir(image.rootfs.join("etc"))
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        plan.spec.uid, 999,
+        "utilisateur redis de l'image alpine ; config {:?} ; passwd {passwd:?} ; etc {etc:?}",
+        image.config
+    );
     let dir = root.join("bundle");
     bundle::write(&dir, &plan.spec).expect("bundle");
 

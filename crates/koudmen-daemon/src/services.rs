@@ -260,6 +260,8 @@ impl Services {
         }
         for (id, pid) in stop {
             running.remove(&id);
+            #[cfg(not(unix))]
+            let _ = pid;
             #[cfg(unix)]
             let _ = nix::sys::signal::kill(
                 nix::unistd::Pid::from_raw(pid as i32),
