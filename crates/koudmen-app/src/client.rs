@@ -19,6 +19,9 @@ pub enum ConnState {
     Connected {
         version: String,
         max_sessions: usize,
+        /// Conteneurs disponibles côté daemon (Linux, WSL2).
+        containers: bool,
+        host: String,
     },
     Unreachable {
         error: String,
@@ -123,12 +126,16 @@ impl Client {
             Ok(Response::Welcome {
                 daemon_version,
                 max_sessions,
+                containers,
+                host,
                 ..
             }) => Ok((
                 conn,
                 ConnState::Connected {
                     version: daemon_version,
                     max_sessions,
+                    containers,
+                    host,
                 },
             )),
             Ok(other) => Err(io::Error::other(format!("réponse inattendue : {other:?}"))),
@@ -289,6 +296,8 @@ mod tests {
                     protocol: PROTOCOL_VERSION,
                     daemon_version: "9.9".into(),
                     max_sessions: 4,
+                    containers: false,
+                    host: String::new(),
                 };
                 send_line(conn.get_mut(), &welcome).expect("welcome");
                 let _: Request = read_line(&mut conn).expect("subscribe");
@@ -311,7 +320,9 @@ mod tests {
             state,
             ConnState::Connected {
                 version: "9.9".into(),
-                max_sessions: 4
+                max_sessions: 4,
+                containers: false,
+                host: String::new(),
             }
         );
         assert!(matches!(events.next(), Some(Ok(Event::Snapshot { .. }))));

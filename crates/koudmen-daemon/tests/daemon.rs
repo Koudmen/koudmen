@@ -88,6 +88,14 @@ impl Drop for Daemon {
         if std::thread::panicking() {
             let log = std::fs::read_to_string(self.data.join("koudmend.log")).unwrap_or_default();
             eprintln!("--- journal de koudmend ({}) ---\n{log}", self.addr);
+            if let Ok(logs) = std::fs::read_dir(self.data.join("box/logs")) {
+                for f in logs.flatten() {
+                    let text = std::fs::read_to_string(f.path()).unwrap_or_default();
+                    let tail: Vec<&str> = text.lines().rev().take(15).collect();
+                    let tail: Vec<&str> = tail.into_iter().rev().collect();
+                    eprintln!("--- {} ---\n{}", f.path().display(), tail.join("\n"));
+                }
+            }
         }
     }
 }
@@ -742,4 +750,160 @@ fn orchestrator_plans_and_schedules_tasks() {
         endpoint.started_at >= entite.updated_at,
         "la 2 attend la fin de la 1"
     );
+}
+
+/// Vrais conteneurs : `cargo test -p koudmen-daemon --test daemon services -- --ignored`
+/// (Linux, réseau, uidmap et plages subordonnées, cgroup délégué).
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "conteneurs réels"]
+fn services_start_before_the_agent_and_stop_with_it() {
+    use koudmen_proto::ServiceState;
+    let repo = temp_repo("services");
+    std::fs::write(
+        repo.join("koudmen.toml"),
+        "[services.cache]\nimage = \"redis:7-alpine\"\nport = 6379\n",
+    )
+    .expect("koudmen.toml");
+    for args in [
+        &["add", "koudmen.toml"][..],
+        &["commit", "-qm", "services"][..],
+    ] {
+        let ok = Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .status()
+            .expect("git")
+            .success();
+        assert!(ok);
+    }
+    let d = Daemon::start(
+        "services",
+        &["bash", "-c", "echo \"url=$REDIS_URL\"; sleep 60"],
+    );
+    let mut cmd = d.connect();
+    let mut events = subscribe(&d);
+    let project = add_project(&mut cmd, &repo);
+    let s = create(&mut cmd, &project, "Avec Redis");
+    assert_eq!(s.state, SessionState::Preparing);
+
+    let running = wait_state(&mut events, &s.id, SessionState::Running);
+    let svc = &running.services[0];
+    assert_eq!(
+        (svc.name.as_str(), svc.state),
+        ("cache", ServiceState::Running)
+    );
+    let port = svc.port.expect("port publié");
+
+    let mut term = d.connect();
+    call(&mut term, &Request::AttachTerminal { id: s.id.clone() });
+    read_until(
+        &mut term,
+        &format!("url=redis://127.0.0.1:{port}"),
+        &mut Vec::new(),
+    );
+    let mut redis = TcpStream::connect(("127.0.0.1", port)).expect("Redis");
+    redis.write_all(b"PING\r\n").expect("PING");
+    let mut pong = [0u8; 7];
+    redis.read_exact(&mut pong).expect("PONG");
+    assert_eq!(&pong, b"+PONG\r\n");
+
+    // La session s'arrête : son service aussi.
+    assert_eq!(
+        call(&mut cmd, &Request::StopSession { id: s.id.clone() }),
+        Response::Ok
+    );
+    loop {
+        if let Event::Session { session } = read::<Event>(&mut events)
+            && session.id == s.id
+            && session
+                .services
+                .first()
+                .is_some_and(|x| x.state == ServiceState::Stopped)
+        {
+            break;
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while TcpStream::connect(("127.0.0.1", port)).is_ok() {
+        assert!(Instant::now() < deadline, "Redis tourne encore");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// PostgreSQL isolé par session (critère de la v1) : même parcours qu'avec Redis.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "conteneurs réels"]
+fn postgres_per_session() {
+    use koudmen_proto::ServiceState;
+    let repo = temp_repo("postgres");
+    std::fs::write(
+        repo.join("koudmen.toml"),
+        "[services.postgres]\nimage = \"postgres:16-alpine\"\nport = 5432\nenv = { POSTGRES_PASSWORD = \"dev\", POSTGRES_DB = \"api\" }\n",
+    )
+    .expect("koudmen.toml");
+    for args in [&["add", "koudmen.toml"][..], &["commit", "-qm", "pg"][..]] {
+        let ok = Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .status()
+            .expect("git")
+            .success();
+        assert!(ok);
+    }
+    let d = Daemon::start(
+        "postgres",
+        &["bash", "-c", "echo \"db=$DATABASE_URL\"; sleep 60"],
+    );
+    let mut cmd = d.connect();
+    let mut events = subscribe(&d);
+    // Premier tirage de l'image et initdb : bien plus que les 10 s habituelles.
+    events
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(180)))
+        .expect("délai");
+    let project = add_project(&mut cmd, &repo);
+    let a = create(&mut cmd, &project, "Session A");
+    let b = create(&mut cmd, &project, "Session B");
+    // Les deux sessions démarrent dans un ordre quelconque : on attend les deux ensemble.
+    let (mut pa, mut pb) = (None, None);
+    while pa.is_none() || pb.is_none() {
+        if let Event::Session { session } = read::<Event>(&mut events)
+            && session.state == SessionState::Running
+        {
+            let svc = session.services.first().cloned();
+            if session.id == a.id {
+                pa = svc;
+            } else if session.id == b.id {
+                pb = svc;
+            }
+        }
+    }
+    let (pa, pb) = (pa.expect("service A"), pb.expect("service B"));
+    assert_eq!(pa.state, ServiceState::Running);
+    assert_ne!(pa.port, pb.port, "une base par session");
+    assert_ne!(pa.container, pb.container);
+
+    let port = pa.port.expect("port");
+    let mut term = d.connect();
+    call(&mut term, &Request::AttachTerminal { id: a.id.clone() });
+    read_until(
+        &mut term,
+        &format!("db=postgresql://postgres:dev@127.0.0.1:{port}/api"),
+        &mut Vec::new(),
+    );
+    // Le serveur accepte une connexion (le protocole lui-même est l'affaire de l'agent).
+    TcpStream::connect(("127.0.0.1", port)).expect("PostgreSQL");
+    // Les données appartiennent à l'utilisateur de l'hôte.
+    let pgdata = d
+        .data
+        .join("box/volumes")
+        .join(&pa.container)
+        .join("PG_VERSION");
+    assert!(pgdata.exists(), "{}", pgdata.display());
 }

@@ -142,6 +142,8 @@ fn session_from_row(r: &SqliteRow) -> SessionRecord {
                 cache_read: r.get::<i64, _>("u_cache_read") as u64,
                 cache_write: r.get::<i64, _>("u_cache_write") as u64,
             }),
+            // Les services vivent avec le daemon : rien à relire.
+            services: Vec::new(),
         },
         prompt: r.get("prompt"),
         agent_session_id: r.get("agent_session_id"),
@@ -494,6 +496,7 @@ mod tests {
                 base_branch: "main".into(),
                 pr: None,
                 usage: None,
+                services: Vec::new(),
             },
             prompt: Some("Fais ceci".into()),
             agent_session_id: Some("0b5c…".into()),

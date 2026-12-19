@@ -17,8 +17,10 @@ use koudmen_store::{SessionRecord, Store};
 use tokio::sync::broadcast;
 
 use crate::pty::{self, Pty, lock, now};
+use crate::services::Services;
 use koudmen_git::{diff, worktree};
 use koudmen_proto::{DiffFile, Goal, GoalStatus, JournalEntry, PullRequest, Task};
+use koudmen_proto::{ServiceInfo, ServiceState};
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -33,6 +35,8 @@ pub struct Config {
     /// Découpeur imposé (`koudmend --planner "cmd args"`), qui reçoit la consigne en dernier
     /// argument ; sinon `claude -p` en lecture seule.
     pub planner: Option<(String, Vec<String>)>,
+    /// Dossier de koudmen-box : images, volumes, bundles, journaux des services.
+    pub box_dir: PathBuf,
 }
 
 struct Entry {
@@ -47,6 +51,8 @@ struct Entry {
     transcript: Option<PathBuf>,
     /// Sortie de l'agent déjà examinée par la veille du quota (octets).
     output_seen: u64,
+    /// Variables d'accès aux services de dev, données à l'agent.
+    agent_env: Vec<(String, String)>,
 }
 
 pub struct Daemon {
@@ -59,6 +65,7 @@ pub struct Daemon {
     generations: AtomicU64,
     /// Binaire `koudmend` appelé par les hooks des agents.
     exe: PathBuf,
+    services: Services,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -107,11 +114,13 @@ impl Daemon {
                     evaluated: None,
                     transcript: None,
                     output_seen: 0,
+                    agent_env: Vec::new(),
                 },
             );
         }
         let goals = store.goals().await.map_err(err)?;
         let exe = std::env::current_exe().map_err(err)?;
+        let services = Services::new(config.box_dir.clone());
         Ok(Arc::new(Self {
             store,
             config,
@@ -121,6 +130,7 @@ impl Daemon {
             events: broadcast::channel(256).0,
             generations: AtomicU64::new(1),
             exe,
+            services,
         }))
     }
 
@@ -297,6 +307,17 @@ impl Daemon {
         .map_err(err)?
         .map_err(err)?;
 
+        // Services de dev déclarés dans koudmen.toml : préparés avant l'agent, en tâche de fond.
+        let wanted = match koudmen_box::config::load(&wt.path) {
+            Ok(c) => c.map(|c| c.services).unwrap_or_default(),
+            Err(e) => {
+                if let Err(err) = worktree::discard(&project.path, &wt) {
+                    tracing::warn!("nettoyage du worktree : {err}");
+                }
+                return Err(e);
+            }
+        };
+        let preparing = !wanted.is_empty();
         let at = now();
         let record = SessionRecord {
             summary: SessionSummary {
@@ -305,14 +326,19 @@ impl Daemon {
                 title: title.to_owned(),
                 branch: wt.branch.clone(),
                 worktree: wt.path.clone(),
-                state: SessionState::Running,
+                state: if preparing {
+                    SessionState::Preparing
+                } else {
+                    SessionState::Running
+                },
                 agent: adapter.name().to_owned(),
                 started_at: at,
                 updated_at: at,
-                attention: None,
+                attention: preparing.then(|| "Préparation des services…".to_owned()),
                 base_branch: base.clone(),
                 pr: None,
                 usage: None,
+                services: Vec::new(),
             },
             prompt: prompt.filter(|p| !p.trim().is_empty()),
             agent_session_id: adapter
@@ -340,8 +366,16 @@ impl Daemon {
                 evaluated: None,
                 transcript: None,
                 output_seen: 0,
+                agent_env: Vec::new(),
             },
         );
+        if preparing {
+            self.publish_session(&id);
+            let (d, sid) = (self.clone(), id.clone());
+            tokio::spawn(async move { d.prepare_and_launch(&sid, false, cols, rows).await });
+            tracing::info!(%id, "session créée, services en préparation");
+            return self.record(&id).map(|r| r.summary);
+        }
         if let Err(e) = self.launch(&id, adapter.as_ref(), &program, false, cols, rows) {
             lock(&self.sessions).remove(&id);
             if let Err(e) = self.store.remove_session(&id).await {
@@ -377,6 +411,10 @@ impl Daemon {
             shell_quote(id)
         );
         let agent_session_id = record.agent_session_id.clone().unwrap_or_default();
+        let agent_env = lock(&self.sessions)
+            .get(id)
+            .map(|e| e.agent_env.clone())
+            .unwrap_or_default();
         let ctx = LaunchContext {
             session_id: id,
             agent_session_id: &agent_session_id,
@@ -400,6 +438,7 @@ impl Daemon {
                 args: &args,
                 cwd: &record.summary.worktree,
                 path: &path,
+                env: &agent_env,
                 cols,
                 rows,
             },
@@ -471,6 +510,20 @@ impl Daemon {
         let path = pty::agent_path();
         let program = pty::find_in_path(adapter.program(), &path)
             .ok_or_else(|| format!("agent introuvable : `{}`", adapter.program()))?;
+        let wanted = koudmen_box::config::load(&record.summary.worktree)?
+            .map(|c| c.services)
+            .unwrap_or_default();
+        if !wanted.is_empty() {
+            self.set_state(
+                id,
+                SessionState::Preparing,
+                Some("Préparation des services…".into()),
+            )
+            .await;
+            let (d, sid) = (self.clone(), id.to_owned());
+            tokio::spawn(async move { d.prepare_and_launch(&sid, true, cols, rows).await });
+            return self.record(id).map(|r| r.summary);
+        }
         self.launch(id, adapter.as_ref(), &program, true, cols, rows)?;
         self.set_state(id, SessionState::Running, None).await;
         self.sessions()
@@ -499,6 +552,138 @@ impl Daemon {
         Ok(())
     }
 
+    /// Démarre les services de la session, puis lance (ou relance) l'agent avec leur accès.
+    async fn prepare_and_launch(self: &Arc<Self>, id: &str, resume: bool, cols: u16, rows: u16) {
+        let Ok(record) = self.record(id) else { return };
+        let s = record.summary;
+        let wanted = match koudmen_box::config::load(&s.worktree) {
+            Ok(c) => c.map(|c| c.services).unwrap_or_default(),
+            Err(e) => {
+                self.set_state(id, SessionState::Failed, Some(e)).await;
+                return;
+            }
+        };
+        let set_services = |d: &Self, list: Vec<ServiceInfo>| {
+            if let Some(e) = lock(&d.sessions).get_mut(id) {
+                e.record.summary.services = list;
+            }
+            d.publish_session(id);
+        };
+        let mut infos: Vec<ServiceInfo> = wanted
+            .iter()
+            .map(|(name, svc)| ServiceInfo {
+                name: name.clone(),
+                container: crate::services::container_id(name, id),
+                image: svc.image.clone(),
+                port: None,
+                shared: svc.scope == koudmen_box::config::Scope::Project,
+                state: ServiceState::Starting,
+                error: None,
+            })
+            .collect();
+        set_services(self, infos.clone());
+        let mut env = Vec::new();
+        let mut note = None;
+        for (i, (name, svc)) in wanted.iter().enumerate() {
+            let why = format!("Démarrage de {name} ({})…", svc.image);
+            self.set_state(id, SessionState::Preparing, Some(why)).await;
+            let weak = Arc::downgrade(self);
+            let on_exit = move |container: String, code: Option<i32>| {
+                if let Some(d) = weak.upgrade() {
+                    d.service_exited(&container, code);
+                }
+            };
+            match self
+                .services
+                .start(id, &s.project_id, name, svc, on_exit)
+                .await
+            {
+                Ok(started) => {
+                    env.extend(started.env);
+                    infos[i] = started.info;
+                }
+                Err(e) if !koudmen_box::supported() => {
+                    infos[i].state = ServiceState::Failed;
+                    infos[i].error = Some(e.clone());
+                    note = Some(format!("Services ignorés : {e}"));
+                }
+                Err(e) => {
+                    infos[i].state = ServiceState::Failed;
+                    infos[i].error = Some(e.clone());
+                    set_services(self, infos);
+                    self.services.release(id);
+                    self.set_state(
+                        id,
+                        SessionState::Failed,
+                        Some(format!("Service {name} : {e}")),
+                    )
+                    .await;
+                    return;
+                }
+            }
+            set_services(self, infos.clone());
+        }
+        if let Some(e) = lock(&self.sessions).get_mut(id) {
+            e.agent_env = env;
+        }
+        let adapter = self.adapter(&s.agent);
+        let path = pty::agent_path();
+        let launched = pty::find_in_path(adapter.program(), &path)
+            .ok_or_else(|| format!("agent introuvable : `{}`", adapter.program()))
+            .and_then(|program| self.launch(id, adapter.as_ref(), &program, resume, cols, rows));
+        match launched {
+            Ok(()) => self.set_state(id, SessionState::Running, note).await,
+            Err(e) => {
+                self.services.release(id);
+                self.set_state(id, SessionState::Failed, Some(e)).await;
+            }
+        }
+    }
+
+    /// Un conteneur de service s'est arrêté.
+    fn service_exited(&self, container: &str, code: Option<i32>) {
+        self.services.forget(container);
+        let mut touched = Vec::new();
+        for (id, e) in lock(&self.sessions).iter_mut() {
+            let live = !e.record.summary.state.is_terminal();
+            for info in e
+                .record
+                .summary
+                .services
+                .iter_mut()
+                .filter(|i| i.container == container)
+            {
+                // Arrêt voulu (session finie, code 0) ou panne pendant que la session tourne.
+                let failed = live && code != Some(0);
+                info.state = if failed {
+                    ServiceState::Failed
+                } else {
+                    ServiceState::Stopped
+                };
+                if failed {
+                    info.error = Some(format!(
+                        "arrêté (code {})",
+                        code.map_or("?".into(), |c| c.to_string())
+                    ));
+                }
+                touched.push(id.clone());
+            }
+        }
+        for id in touched {
+            self.publish_session(&id);
+        }
+    }
+
+    /// Contenu de `koudmen.toml` du projet.
+    pub fn box_config(&self, project_id: &str) -> Result<String> {
+        let project = self
+            .projects()
+            .into_iter()
+            .find(|p| p.id == project_id)
+            .ok_or_else(|| format!("projet inconnu : {project_id}"))?;
+        Ok(std::fs::read_to_string(project.path.join("koudmen.toml")).unwrap_or_default())
+    }
+
     pub async fn stop_all(&self) {
         let ids: Vec<String> = self
             .sessions()
@@ -511,6 +696,7 @@ impl Daemon {
                 .stop_session(&id, "koudmend arrêté : reprends la session.")
                 .await;
         }
+        self.services.release_all();
     }
 
     pub async fn remove_session(&self, id: &str) -> Result<()> {
@@ -1233,6 +1419,10 @@ impl Daemon {
             s.updated_at = at;
             s.clone()
         };
+        // Session finie : ses services s'arrêtent (les partagés, s'ils n'ont plus d'utilisateur).
+        if state.is_terminal() {
+            self.services.release(id);
+        }
         if let Err(e) = self
             .store
             .update_state(id, state, summary.attention.as_deref(), at)
@@ -1280,6 +1470,7 @@ mod tests {
                 agent_override: agent
                     .map(|(p, a)| (p.to_owned(), a.iter().map(|s| (*s).to_owned()).collect())),
                 planner: None,
+                box_dir: std::env::temp_dir().join("koudmen-box-tests"),
             },
         )
         .await

@@ -27,6 +27,19 @@ Télécharge le paquet de ton système sur [koudmen.github.io](https://koudmen.g
 
 **macOS** : ouvre le `.dmg` (`aarch64` pour Apple Silicon, `x64` pour Intel), glisse Koudmen dans Applications, puis clic droit › Ouvrir la première fois (application non signée). Le daemon démarre tout seul.
 
+**Services de dev (Linux et WSL2)** : déclare-les dans un `koudmen.toml` versionné à la racine
+du dépôt ; chaque session aura sa base, sans Docker :
+
+```toml
+[services.postgres]
+image = "postgres:16"
+port = 5432          # Koudmen choisit un port libre et donne DATABASE_URL à l'agent
+```
+
+Il faut `uidmap` et une plage d'identifiants subordonnés (souvent déjà là) :
+`sudo apt install uidmap`, et si `grep $USER /etc/subuid` ne renvoie rien,
+`sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $USER`.
+
 Raccourcis : `Cmd+N` (macOS) ou `Ctrl+Maj+N` pour une nouvelle session, `Cmd+V` ou `Ctrl+Maj+V` pour coller dans le terminal.
 
 ## Ce que Koudmen fera

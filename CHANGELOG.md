@@ -3,6 +3,28 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié] — étape 2d-1 : services de dev (koudmen-box)
+
+### Ajouté
+
+- **koudmen-box** : conteneurs rootless sans Docker ni démon root (`libcontainer`, la
+  bibliothèque de youki), Linux et WSL2. Images tirées depuis Docker Hub, GHCR ou un registre
+  privé, gardées en cache.
+- **Services par session** déclarés dans `koudmen.toml` (`[services.postgres]`,
+  `[services.redis]`…) : une base PostgreSQL isolée par session, ou un service partagé par le
+  projet (`scope = "projet"`). Koudmen choisit un port libre et donne à l'agent
+  `DATABASE_URL`, `REDIS_URL` et `<NOM>_PORT`. Les services s'arrêtent avec la session et
+  repartent à la reprise. Les données restent à toi (fichiers à ton nom).
+- État « Préparation » le temps de tirer les images et de démarrer les services.
+- **Vue Conteneurs** (`docs/maquette/conteneurs.html`) : runtime, hôte, services en marche,
+  `koudmen.toml` du projet ; pastilles « box · postgres :54321 » sur les sessions.
+
+### Limites
+
+- Services sur le réseau de l'hôte (chacun sur un port libre) ; isolation réseau à venir.
+- Prérequis : `uidmap` et une plage dans `/etc/subuid` (présente par défaut pour le premier
+  utilisateur d'Ubuntu), systemd utilisateur (actif par défaut dans WSL2 récent).
+
 ## [Non publié] — étape 2c : orchestrateur
 
 ### Ajouté

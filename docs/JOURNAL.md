@@ -130,3 +130,20 @@
   hors écran : panneau d'options rogné par un titre long, corrigé (`min_w(0)`).
 - Pas testé en vrai : le découpage par `claude -p` (crédit Agent SDK de Jessie, à vérifier lors
   du test de l'étape).
+
+## 2026-12-19 (suite) — étape 2d-1 : services de dev (koudmen-box)
+
+- Labo Linux sur le Mac : conteneur Docker Desktop privilégié (arm64), utilisateur `dev` non
+  root, `uidmap`, plage subordonnée, cgroup délégué. Koudmen n'utilise pas Docker ; seul le labo.
+- Obstacles rencontrés et levés :
+  - `libcontainer` crée ses processus par `clone` : `koudmend box-run` tourne avant tout runtime
+    tokio, dans un processus mono-thread ;
+  - en rootless, `libcontainer` passe par systemd sauf si le chemin de cgroup est absolu : le
+    lanceur place le conteneur sous son propre cgroup (délégué par `systemd-run --user --scope
+    -p Delegate=yes`, ou à la main dans le labo et la CI) ;
+  - l'uid 0 doit être associé : root du conteneur sur un uid subordonné (`newuidmap`),
+    utilisateur du service sur l'utilisateur de l'hôte (ses données lui appartiennent) ;
+  - deux sessions qui tiraient la même image en même temps se marchaient dessus : tirages
+    sérialisés.
+- Vérifié dans le labo : Redis et PostgreSQL rootless, deux bases isolées pour deux sessions,
+  `DATABASE_URL` reçu par l'agent, arrêt avec la session. Job CI `conteneurs` ajouté.
