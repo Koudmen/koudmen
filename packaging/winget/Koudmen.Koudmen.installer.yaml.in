@@ -1,0 +1,11 @@
+# Manifeste winget (installeur), généré par packaging/manifests.sh.
+PackageIdentifier: Koudmen.Koudmen
+PackageVersion: @VERSION@
+InstallerType: nullsoft
+Scope: user
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/Koudmen/koudmen/releases/download/v@VERSION@/koudmen_@VERSION@_x64-setup.exe
+    InstallerSha256: @SHA_EXE@
+ManifestType: installer
+ManifestVersion: 1.6.0

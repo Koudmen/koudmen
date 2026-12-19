@@ -1,0 +1,6 @@
+# Manifeste winget (version), généré par packaging/manifests.sh.
+PackageIdentifier: Koudmen.Koudmen
+PackageVersion: @VERSION@
+DefaultLocale: fr-FR
+ManifestType: version
+ManifestVersion: 1.6.0

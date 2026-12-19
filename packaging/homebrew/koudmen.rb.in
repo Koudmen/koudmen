@@ -1,0 +1,22 @@
+# Cask Homebrew de Koudmen, généré par packaging/manifests.sh pour la version @VERSION@.
+cask "koudmen" do
+  arch arm: "aarch64", intel: "x64"
+
+  version "@VERSION@"
+  sha256 arm:   "@SHA_ARM@",
+         intel: "@SHA_INTEL@"
+
+  url "https://github.com/Koudmen/koudmen/releases/download/v#{version}/Koudmen_#{version}_#{arch}.dmg"
+  name "Koudmen"
+  desc "Orchestrateur d'agents de code, 100 % Rust"
+  homepage "https://koudmen.github.io"
+
+  depends_on macos: ">= :ventura"
+
+  app "Koudmen.app"
+  binary "#{appdir}/Koudmen.app/Contents/MacOS/koudmend"
+
+  caveats <<~EOS
+    Koudmen n'est pas signé : la première fois, ouvre-le par clic droit › Ouvrir.
+  EOS
+end

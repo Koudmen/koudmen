@@ -81,11 +81,19 @@ jobs:
           target/${{ matrix.target }}/release/koudmend --version
           readelf -d target/${{ matrix.target }}/release/koudmen | grep NEEDED
           tar -czf koudmend-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release koudmend
+      - name: Installer cargo-generate-rpm
+        if: runner.os == 'Linux'
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
+        with:
+          tool: cargo-generate-rpm
+      - name: Paquet .rpm (Fedora, RHEL)
+        if: runner.os == 'Linux'
+        run: cargo generate-rpm -p crates/koudmen-app --target ${{ matrix.target }}
       - name: Rassembler les fichiers
         shell: bash
         run: |
           mkdir -p dist
-          find target -maxdepth 4 -type f \( -name '*.deb' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \) -exec cp {} dist/ \;
+          find target -maxdepth 4 -type f \( -name '*.deb' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' -o -name '*.rpm' \) -exec cp {} dist/ \;
           cp koudmend-*.tar.gz dist/ 2>/dev/null || true
           ls -la dist
           test -n "$(ls -A dist)"
