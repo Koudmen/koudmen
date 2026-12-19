@@ -57,7 +57,17 @@ fn set_cgroup_path(bundle: &Path, id: &str) -> Result<(), String> {
     let mut config: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).map_err(err)?).map_err(err)?;
     let parent = own_cgroup()?;
-    let cgroup = format!("{}/koudmen-{id}", parent.trim_end_matches('/'));
+    let parent = parent.trim_end_matches('/');
+    // Le lanceur passe dans une feuille de son cgroup : le parent n'a plus de processus, et la
+    // règle « pas de processus internes » de cgroup v2 laisse le conteneur s'y installer.
+    // Sans effet (et sans erreur) si le cgroup n'est pas délégué.
+    let leaf = std::path::Path::new("/sys/fs/cgroup")
+        .join(parent.trim_start_matches('/'))
+        .join("koudmen-runner");
+    if std::fs::create_dir_all(&leaf).is_ok() {
+        let _ = std::fs::write(leaf.join("cgroup.procs"), std::process::id().to_string());
+    }
+    let cgroup = format!("{parent}/koudmen-{id}");
     config["linux"]["cgroupsPath"] = serde_json::Value::String(cgroup);
     std::fs::write(&path, serde_json::to_vec_pretty(&config).map_err(err)?).map_err(err)
 }

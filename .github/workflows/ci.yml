@@ -47,12 +47,15 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           sudo apt-get update -qq && sudo apt-get install -y -qq uidmap
           grep -q "^$USER:" /etc/subuid || sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$USER"
+          # Instance systemd utilisateur, comme sur un poste (WSL2 compris) : chaque conteneur
+          # a son scope délégué (systemd-run --user --scope -p Delegate=yes).
+          sudo loginctl enable-linger "$USER"
+          for _ in $(seq 30); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 1; done
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
       - run: cargo build -p koudmen-daemon
-      # Un cgroup délégué à l'utilisateur, comme le scope systemd --user d'un poste de travail.
       - name: Tirer, lancer et arrêter Redis et PostgreSQL rootless
         run: |
-          sudo mkdir -p /sys/fs/cgroup/koudmen
-          sudo chown -R "$USER" /sys/fs/cgroup/koudmen
-          echo $$ | sudo tee /sys/fs/cgroup/koudmen/cgroup.procs >/dev/null
+          systemd-run --user --scope --quiet -p Delegate=yes true
           KOUDMEND="$PWD/target/debug/koudmend" cargo test -p koudmen-box --test linux -- --ignored
           cargo test -p koudmen-daemon --test daemon -- --ignored

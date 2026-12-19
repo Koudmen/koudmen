@@ -47,7 +47,27 @@ async fn redis_runs_rootless_and_stops_on_sigterm() {
     bundle::write(&dir, &plan.spec).expect("bundle");
 
     let log = std::fs::File::create(root.join("cache.log")).expect("journal");
-    let mut child = Command::new(&koudmend)
+    // Comme le daemon : un scope systemd --user délégué quand c'est possible.
+    let systemd = Command::new("systemd-run")
+        .args(["--user", "--scope", "--quiet", "-p", "Delegate=yes", "true"])
+        .status()
+        .is_ok_and(|s| s.success());
+    let mut cmd = if systemd {
+        let mut c = Command::new("systemd-run");
+        c.args([
+            "--user",
+            "--scope",
+            "--quiet",
+            "--collect",
+            "-p",
+            "Delegate=yes",
+        ])
+        .arg(&koudmend);
+        c
+    } else {
+        Command::new(&koudmend)
+    };
+    let mut child = cmd
         .arg("box-run")
         .arg(&dir)
         .arg("koudmen-test-cache")
