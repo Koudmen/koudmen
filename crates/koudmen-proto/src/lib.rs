@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 /// Version du protocole, vérifiée à la connexion.
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// Adresse TCP locale par défaut du daemon (Windows → WSL2).
 pub const DEFAULT_ADDR: &str = "127.0.0.1:47321";
@@ -138,6 +138,26 @@ pub enum Request {
     ReviewSession {
         id: String,
     },
+    /// Ouvre un terminal (shell) dans le worktree de la session ; répond `Text` avec son
+    /// identifiant, à passer à `AttachTerminal`.
+    OpenShell {
+        id: String,
+        cols: u16,
+        rows: u16,
+    },
+    /// Ferme un terminal ouvert par `OpenShell`.
+    CloseShell {
+        id: String,
+    },
+    /// Fichiers du worktree (suivis et non ignorés).
+    ListFiles {
+        id: String,
+    },
+    /// Contenu d'un fichier du worktree (texte, 512 Kio au plus).
+    ReadFile {
+        id: String,
+        path: String,
+    },
     /// Envoyé par un hook de l'agent (`koudmend hook`).
     Hook {
         session_id: String,
@@ -198,6 +218,9 @@ pub enum Response {
     },
     Agents {
         agents: Vec<AgentInfo>,
+    },
+    Files {
+        files: Vec<String>,
     },
     Error {
         message: String,
@@ -339,6 +362,12 @@ pub struct SessionSummary {
     /// Dernière relecture de la PR par l'agent relecteur.
     #[serde(default)]
     pub review: Option<Review>,
+    /// Consigne donnée à l'agent.
+    #[serde(default)]
+    pub prompt: Option<String>,
+    /// Terminaux ouverts dans le worktree (`OpenShell`).
+    #[serde(default)]
+    pub shells: Vec<String>,
 }
 
 /// Un agent du catalogue (`agents.toml`).
@@ -639,6 +668,8 @@ mod tests {
             model: None,
             effort: None,
             review: None,
+            prompt: None,
+            shells: Vec::new(),
         }
     }
 

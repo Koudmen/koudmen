@@ -159,6 +159,8 @@ fn session_from_row(r: &SqliteRow) -> SessionRecord {
             review: r
                 .get::<Option<String>, _>("review")
                 .and_then(|j| serde_json::from_str(&j).ok()),
+            prompt: r.get("prompt"),
+            shells: Vec::new(),
         },
         prompt: r.get("prompt"),
         agent_session_id: r.get("agent_session_id"),
@@ -552,6 +554,8 @@ mod tests {
                 model: None,
                 effort: None,
                 review: None,
+                prompt: None,
+                shells: Vec::new(),
             },
             prompt: Some("Fais ceci".into()),
             agent_session_id: Some("0b5c…".into()),

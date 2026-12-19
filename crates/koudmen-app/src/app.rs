@@ -73,7 +73,9 @@ struct AttachedTerminal {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Side {
+    Summary,
     Diff,
+    Files,
     Journal,
 }
 
@@ -127,6 +129,11 @@ pub struct Koudmen {
     selecting: bool,
     /// Texte en cours de composition (touche morte, méthode de saisie).
     marked: Option<String>,
+    /// Onglet du terminal : un shell du worktree (`<session>:<n>`), sinon l'agent.
+    term_tab: Option<String>,
+    /// Fichiers du worktree, et celui affiché.
+    files: Option<Result<Vec<String>, String>>,
+    file_view: Option<(String, Result<String, String>)>,
 }
 
 impl Koudmen {
@@ -179,6 +186,9 @@ impl Koudmen {
             term_origin: Default::default(),
             selecting: false,
             marked: None,
+            term_tab: None,
+            files: None,
+            file_view: None,
         }
     }
 
@@ -380,6 +390,20 @@ impl Koudmen {
                 this.diff_file = this.diff_file.min(n.saturating_sub(1));
             }
         });
+        let fid = id.clone();
+        self.send(
+            Request::ListFiles { id: id.clone() },
+            cx,
+            move |this, result, _| {
+                if this.selected.as_deref() == Some(fid.as_str()) {
+                    this.files = Some(match result {
+                        Ok(Response::Files { files }) => Ok(files),
+                        Ok(other) => Err(format!("réponse inattendue : {other:?}")),
+                        Err(e) => Err(e),
+                    });
+                }
+            },
+        );
         self.send(
             Request::GetJournal { id: id.clone() },
             cx,
@@ -398,6 +422,9 @@ impl Koudmen {
             self.diff = None;
             self.diff_file = 0;
             self.journal.clear();
+            self.files = None;
+            self.file_view = None;
+            self.term_tab = None;
         }
         self.fetch_side(id.clone(), cx);
         self.view = View::Session;
@@ -434,14 +461,20 @@ impl Koudmen {
         cx.notify();
     }
 
+    /// S'attache au terminal de l'onglet courant de la session `id`.
     fn attach(&mut self, id: String, cx: &mut Context<Self>) {
+        let target = self.term_tab.clone().unwrap_or_else(|| id.clone());
+        self.attach_to(id, target, cx);
+    }
+
+    fn attach_to(&mut self, id: String, target: String, cx: &mut Context<Self>) {
         let (cols, rows) = self.term_size;
         self.selected = Some(id.clone());
         self.terminal = None;
         self.attach_error = None;
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
-            let attach_id = id.clone();
+            let attach_id = target.clone();
             let stream = cx
                 .background_executor()
                 .spawn(async move { client.attach(&attach_id) })
@@ -473,8 +506,11 @@ impl Koudmen {
                 if this.selected.as_deref() != Some(id.as_str()) {
                     return false;
                 }
+                if this.term_tab.clone().unwrap_or_else(|| id.clone()) != target {
+                    return false;
+                }
                 this.terminal = Some(AttachedTerminal {
-                    id: id.clone(),
+                    id: target.clone(),
                     model: TerminalModel::new(cols, rows),
                     writer: stream.writer,
                     ended: false,
@@ -491,7 +527,7 @@ impl Koudmen {
                     bytes.extend_from_slice(&more);
                 }
                 let ok = this.update(cx, |this, cx| {
-                    let Some(t) = this.terminal.as_mut().filter(|t| t.id == id) else {
+                    let Some(t) = this.terminal.as_mut().filter(|t| t.id == target) else {
                         return false;
                     };
                     t.model.feed(&bytes);
@@ -507,7 +543,7 @@ impl Koudmen {
                 }
             }
             let _ = this.update(cx, |this, cx| {
-                if let Some(t) = this.terminal.as_mut().filter(|t| t.id == id) {
+                if let Some(t) = this.terminal.as_mut().filter(|t| t.id == target) {
                     t.ended = true;
                     cx.notify();
                 }
@@ -1079,6 +1115,36 @@ impl Koudmen {
     }
 
     // ---- Terminal ----
+
+    fn open_shell(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.selected.clone() else {
+            return;
+        };
+        let (cols, rows) = self.term_size;
+        let request = Request::OpenShell {
+            id: id.clone(),
+            cols,
+            rows,
+        };
+        self.send(request, cx, move |this, result, cx| match result {
+            Ok(Response::Text { text }) if this.selected.as_deref() == Some(id.as_str()) => {
+                this.term_tab = Some(text);
+                this.attach(id, cx);
+            }
+            Ok(_) => {}
+            Err(e) => this.notice = Some(e),
+        });
+    }
+
+    fn close_shell(&mut self, shell: String, cx: &mut Context<Self>) {
+        if self.term_tab.as_deref() == Some(shell.as_str())
+            && let Some(id) = self.selected.clone()
+        {
+            self.term_tab = None;
+            self.attach(id, cx);
+        }
+        self.send_simple(Request::CloseShell { id: shell }, cx);
+    }
 
     /// Cellule du terminal sous la souris.
     fn cell_at(&self, position: Point<Pixels>) -> Option<(usize, usize)> {
@@ -2527,21 +2593,87 @@ impl Koudmen {
     }
 
     fn render_terminal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        // Onglets : l'agent, les terminaux ouverts dans le worktree, et « + Terminal ».
         let strip = self.selected_session().map(|s| {
-            div()
+            let tab = |key: String, label: String, target: Option<String>| {
+                let selected = self.term_tab == target;
+                div()
+                    .id(SharedString::from(key))
+                    .h_full()
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .border_b_2()
+                    .border_color(rgb(if selected { ACCENT } else { TERM_BG }))
+                    .text_color(rgb(if selected { TEXT } else { MUTED }))
+                    .cursor_pointer()
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.term_tab != target
+                            && let Some(id) = this.selected.clone()
+                        {
+                            this.term_tab = target.clone();
+                            this.attach(id, cx);
+                        }
+                    }))
+            };
+            let mut strip = div()
                 .h(px(PTY_STRIP_H))
                 .flex_none()
                 .flex()
                 .items_center()
-                .px_4()
+                .px_2()
                 .border_b_1()
                 .border_color(rgb(TERM_RULE))
-                .font_family(MONO)
-                .text_size(px(11.5))
-                .text_color(rgb(MUTED))
+                .text_size(px(12.))
                 .whitespace_nowrap()
                 .overflow_hidden()
-                .child(format!("PTY · {}", s.worktree.display()))
+                .child(tab("tab-agent".into(), "Agent".into(), None));
+            for shell in &s.shells {
+                let n = shell.rsplit(':').next().unwrap_or("").to_owned();
+                let close = {
+                    let shell = shell.clone();
+                    div()
+                        .id(SharedString::from(format!("close-{shell}")))
+                        .text_color(rgb(MUTED))
+                        .hover(|d| d.text_color(rgb(RED)))
+                        .child("×")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.close_shell(shell.clone(), cx);
+                        }))
+                };
+                strip = strip.child(
+                    tab(
+                        format!("tab-{shell}"),
+                        format!("Terminal {n}"),
+                        Some(shell.clone()),
+                    )
+                    .child(close),
+                );
+            }
+            if s.state != SessionState::Done {
+                strip = strip.child(
+                    div()
+                        .id("new-shell")
+                        .px_3()
+                        .text_color(rgb(MUTED))
+                        .cursor_pointer()
+                        .hover(|d| d.text_color(rgb(TEXT)))
+                        .child("+ Terminal")
+                        .on_click(cx.listener(|this, _, _, cx| this.open_shell(cx))),
+                );
+            }
+            strip.child(
+                div()
+                    .ml_auto()
+                    .pr_2()
+                    .font_family(MONO)
+                    .text_size(px(11.))
+                    .text_color(rgb(MUTED))
+                    .child(s.worktree.display().to_string()),
+            )
         });
         let body = div()
             .flex_1()
@@ -2590,12 +2722,13 @@ impl Koudmen {
                     body = body.child(terminal_line(&line));
                 }
                 if t.ended {
-                    body = body.child(
-                        div()
-                            .mt_2()
-                            .text_color(rgb(MUTED))
-                            .child("— l'agent s'est terminé —"),
-                    );
+                    body = body.child(div().mt_2().text_color(rgb(MUTED)).child(
+                        if self.term_tab.is_some() {
+                            "— le terminal est fermé —"
+                        } else {
+                            "— l'agent s'est terminé —"
+                        },
+                    ));
                 }
                 body
             }
@@ -2699,16 +2832,15 @@ impl Koudmen {
             .px_3()
             .border_b_1()
             .border_color(rgb(BORDER))
-            .child(tab(
-                "tab-diff",
-                format!("Diff · {n} fichier{}", if n > 1 { "s" } else { "" }),
-                Side::Diff,
-                cx,
-            ))
+            .child(tab("tab-summary", "Résumé".into(), Side::Summary, cx))
+            .child(tab("tab-diff", format!("Diff · {n}"), Side::Diff, cx))
+            .child(tab("tab-files", "Fichiers".into(), Side::Files, cx))
             .child(tab("tab-journal", "Journal".into(), Side::Journal, cx))
             .child(refresh);
         let body = match self.side {
+            Side::Summary => self.render_summary().into_any_element(),
             Side::Diff => self.render_diff(cx).into_any_element(),
+            Side::Files => self.render_files(cx).into_any_element(),
             Side::Journal => self.render_journal().into_any_element(),
         };
         div()
@@ -2872,6 +3004,197 @@ impl Koudmen {
             .overflow_hidden()
             .child(list)
             .child(lines)
+    }
+
+    /// Résumé de la session : consigne, agent, PR, relecteur, coûts, services.
+    fn render_summary(&self) -> impl IntoElement {
+        let mut list = div()
+            .id("summary")
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .overflow_y_scroll()
+            .text_size(px(12.5));
+        let Some(s) = self.selected_session() else {
+            return list;
+        };
+        let row = |label: &'static str, value: String| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(label))
+                .child(div().text_color(rgb(TEXT)).child(value))
+        };
+        list = list.child(row(
+            "Consigne",
+            s.prompt.clone().unwrap_or_else(|| "aucune".into()),
+        ));
+        let mut agent = self.agent_name(&s.agent);
+        for v in [&s.model, &s.effort].into_iter().flatten() {
+            agent.push_str(&format!(" · {v}"));
+        }
+        list = list.child(row("Agent", agent));
+        let mut state = state_label(s.state).to_owned();
+        if let Some(a) = &s.attention {
+            state.push_str(&format!(" — {a}"));
+        }
+        list = list.child(row("État", state));
+        list = list.child(row("Branche", format!("{} ← {}", s.branch, s.base_branch)));
+        if let Some(pr) = &s.pr {
+            let mut text = format!("#{} · {}", pr.number, pr.url);
+            if !pr.failed.is_empty() {
+                text.push_str(&format!(" · en échec : {}", pr.failed.join(", ")));
+            }
+            list = list.child(row("PR", text));
+        }
+        if let Some(r) = &s.review {
+            let status = match r.status {
+                ReviewStatus::Running => "en cours",
+                ReviewStatus::Approved => "approuvée",
+                ReviewStatus::ChangesRequested => "corrections demandées",
+                ReviewStatus::Failed => "en échec",
+            };
+            let text = if r.text.is_empty() {
+                status.to_owned()
+            } else {
+                format!("{status}\n{}", r.text)
+            };
+            list = list.child(row("Relecteur", text));
+        }
+        if let Some(u) = &s.usage {
+            list = list.child(row(
+                "Tokens",
+                format!(
+                    "{} (entrée {}, sortie {}, cache {})",
+                    format_tokens(tokens(u)),
+                    format_tokens(u.input),
+                    format_tokens(u.output),
+                    format_tokens(u.cache_read + u.cache_write)
+                ),
+            ));
+        }
+        if let Some(t) = elapsed(s.started_at) {
+            list = list.child(row("Démarrée", format!("il y a {t}")));
+        }
+        if !s.services.is_empty() {
+            let services: Vec<String> = s
+                .services
+                .iter()
+                .map(|v| match v.port {
+                    Some(port) => format!("{} ({}) :{port}", v.name, v.image),
+                    None => format!("{} ({})", v.name, v.image),
+                })
+                .collect();
+            list = list.child(row("Services", services.join(", ")));
+        }
+        list
+    }
+
+    /// Fichiers du worktree, et le contenu de celui choisi (lecture seule).
+    fn render_files(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut list = div()
+            .id("files")
+            .flex_1()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .font_family(MONO)
+            .text_size(px(12.));
+        if let Some((path, content)) = &self.file_view {
+            let back = div()
+                .id("files-back")
+                .flex()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .border_b_1()
+                .border_color(rgb(BORDER))
+                .cursor_pointer()
+                .text_color(rgb(MUTED))
+                .hover(|d| d.text_color(rgb(TEXT)))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.file_view = None;
+                    cx.notify();
+                }))
+                .child("←")
+                .child(div().text_color(rgb(TEXT)).child(path.clone()));
+            list = list.child(back);
+            match content {
+                Err(e) => list = list.child(div().p_3().text_color(rgb(RED)).child(e.clone())),
+                Ok(text) => {
+                    for (i, line) in text.lines().take(3000).enumerate() {
+                        list = list.child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .px_3()
+                                .whitespace_nowrap()
+                                .child(
+                                    div()
+                                        .w(px(36.))
+                                        .flex_none()
+                                        .text_color(rgb(MUTED))
+                                        .child((i + 1).to_string()),
+                                )
+                                .child(div().text_color(rgb(TEXT)).child(line.to_owned())),
+                        );
+                    }
+                }
+            }
+            return list;
+        }
+        match &self.files {
+            None => list.child(div().p_3().text_color(rgb(MUTED)).child("Chargement…")),
+            Some(Err(e)) => list.child(div().p_3().text_color(rgb(RED)).child(e.clone())),
+            Some(Ok(files)) if files.is_empty() => {
+                list.child(div().p_3().text_color(rgb(MUTED)).child("Aucun fichier."))
+            }
+            Some(Ok(files)) => {
+                for (i, f) in files.iter().enumerate() {
+                    let path = f.clone();
+                    list = list.child(
+                        div()
+                            .id(("file", i))
+                            .px_3()
+                            .py(px(3.))
+                            .whitespace_nowrap()
+                            .text_color(rgb(TEXT))
+                            .cursor_pointer()
+                            .hover(|d| d.bg(rgb(SELECTED)))
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.open_file(path.clone(), cx)),
+                            )
+                            .child(f.clone()),
+                    );
+                }
+                list
+            }
+        }
+    }
+
+    fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(id) = self.selected.clone() else {
+            return;
+        };
+        self.file_view = Some((path.clone(), Ok("Chargement…".into())));
+        let request = Request::ReadFile {
+            id,
+            path: path.clone(),
+        };
+        self.send(request, cx, move |this, result, _| {
+            if this.file_view.as_ref().is_some_and(|(p, _)| *p == path) {
+                let content = match result {
+                    Ok(Response::Text { text }) => Ok(text),
+                    Ok(other) => Err(format!("réponse inattendue : {other:?}")),
+                    Err(e) => Err(e),
+                };
+                this.file_view = Some((path, content));
+            }
+        });
+        cx.notify();
     }
 
     fn render_journal(&self) -> impl IntoElement {

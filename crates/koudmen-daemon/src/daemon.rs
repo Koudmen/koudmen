@@ -64,6 +64,8 @@ struct Entry {
     agent_env: Vec<(String, String)>,
     /// Bac à sable de l'agent (`[sandbox]`), image prête.
     sandbox: Option<(koudmen_box::config::Sandbox, koudmen_box::image::Image)>,
+    /// Terminaux ouverts dans le worktree : identifiant `<session>:<n>`.
+    shells: Vec<(String, Arc<Pty>)>,
 }
 
 pub struct Daemon {
@@ -134,6 +136,7 @@ impl Daemon {
                     output_seen: 0,
                     agent_env: Vec::new(),
                     sandbox: None,
+                    shells: Vec::new(),
                 },
             );
         }
@@ -189,8 +192,146 @@ impl Daemon {
         lock(&self.goals).clone()
     }
 
+    /// Terminal de l'agent (`<session>`) ou d'un shell ouvert dans son worktree (`<session>:<n>`).
     pub fn pty(&self, id: &str) -> Option<Arc<Pty>> {
-        lock(&self.sessions).get(id).and_then(|e| e.pty.clone())
+        let session = id.split(':').next().unwrap_or(id);
+        let sessions = lock(&self.sessions);
+        let e = sessions.get(session)?;
+        if session == id {
+            return e.pty.clone();
+        }
+        e.shells
+            .iter()
+            .find(|(s, _)| s == id)
+            .map(|(_, p)| p.clone())
+    }
+
+    /// Ouvre un shell dans le worktree de la session (avec l'accès aux services de dev).
+    pub fn open_shell(self: &Arc<Self>, id: &str, cols: u16, rows: u16) -> Result<String> {
+        let (record, env, n) = {
+            let sessions = lock(&self.sessions);
+            let e = sessions
+                .get(id)
+                .ok_or_else(|| format!("session inconnue : {id}"))?;
+            let n = e
+                .shells
+                .iter()
+                .filter_map(|(s, _)| s.rsplit(':').next()?.parse::<u32>().ok())
+                .max()
+                .unwrap_or(0)
+                + 1;
+            (e.record.clone(), e.agent_env.clone(), n)
+        };
+        if !record.summary.worktree.exists() {
+            return Err("Le worktree n'existe plus.".into());
+        }
+        let shell_id = format!("{id}:{n}");
+        let program = std::env::var_os("SHELL")
+            .map(PathBuf::from)
+            .filter(|p| p.exists())
+            .unwrap_or_else(|| PathBuf::from("/bin/sh"));
+        let weak: Weak<Self> = Arc::downgrade(self);
+        let handle = tokio::runtime::Handle::current();
+        let exit_id = shell_id.clone();
+        let path = pty::agent_path();
+        let pty = Pty::spawn(
+            pty::Command {
+                program: &program,
+                args: &["-l".to_owned()],
+                cwd: &record.summary.worktree,
+                path: &path,
+                env: &env,
+                cols,
+                rows,
+            },
+            move |_| {
+                handle.spawn(async move {
+                    if let Some(d) = weak.upgrade() {
+                        d.forget_shell(&exit_id);
+                    }
+                });
+            },
+        )
+        .map_err(err)?;
+        if let Some(e) = lock(&self.sessions).get_mut(id) {
+            e.shells.push((shell_id.clone(), pty));
+            e.record.summary.shells.push(shell_id.clone());
+        }
+        self.publish_session(id);
+        Ok(shell_id)
+    }
+
+    /// Ferme un shell (SIGHUP) ; il disparaît de la session à sa sortie.
+    pub fn close_shell(&self, shell_id: &str) -> Result<()> {
+        let pty = self.pty(shell_id).ok_or("terminal inconnu")?;
+        pty.kill();
+        self.forget_shell(shell_id);
+        Ok(())
+    }
+
+    fn forget_shell(&self, shell_id: &str) {
+        let session = shell_id.split(':').next().unwrap_or(shell_id).to_owned();
+        if let Some(e) = lock(&self.sessions).get_mut(&session) {
+            e.shells.retain(|(s, _)| s != shell_id);
+            e.record.summary.shells.retain(|s| s != shell_id);
+        }
+        self.publish_session(&session);
+    }
+
+    fn kill_shells(&self, id: &str) {
+        let shells = lock(&self.sessions)
+            .get_mut(id)
+            .map(|e| {
+                e.record.summary.shells.clear();
+                std::mem::take(&mut e.shells)
+            })
+            .unwrap_or_default();
+        for (_, pty) in shells {
+            pty.kill();
+        }
+    }
+
+    /// Fichiers du worktree : suivis, et nouveaux non ignorés.
+    pub async fn list_files(&self, id: &str) -> Result<Vec<String>> {
+        let wt = self.record(id)?.summary.worktree;
+        let out = tokio::task::spawn_blocking(move || {
+            koudmen_git::git(&wt, &["ls-files", "-co", "--exclude-standard"])
+        })
+        .await
+        .map_err(err)?
+        .map_err(err)?;
+        let mut files: Vec<String> = out.lines().take(20_000).map(str::to_owned).collect();
+        files.sort();
+        files.dedup();
+        Ok(files)
+    }
+
+    /// Contenu d'un fichier du worktree, sans sortir du worktree.
+    pub async fn read_file(&self, id: &str, path: &str) -> Result<String> {
+        const MAX: u64 = 512 * 1024;
+        let wt = self.record(id)?.summary.worktree;
+        let rel = std::path::Path::new(path);
+        if rel.is_absolute()
+            || rel
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            return Err("chemin refusé".into());
+        }
+        let root = wt.canonicalize().map_err(err)?;
+        let file = root.join(rel).canonicalize().map_err(err)?;
+        if !file.starts_with(&root) {
+            return Err("chemin refusé".into());
+        }
+        let len = std::fs::metadata(&file).map_err(err)?.len();
+        if len > MAX {
+            return Err(format!("fichier trop grand ({} Kio)", len / 1024));
+        }
+        let bytes = tokio::fs::read(&file).await.map_err(err)?;
+        if bytes.contains(&0) {
+            return Err("fichier binaire".into());
+        }
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     fn live_count(&self) -> usize {
@@ -386,6 +527,8 @@ impl Daemon {
                 model: choice.model.filter(|m| !m.trim().is_empty()),
                 effort: choice.effort.filter(|e| !e.trim().is_empty()),
                 review: None,
+                prompt: prompt.clone().filter(|p| !p.trim().is_empty()),
+                shells: Vec::new(),
             },
             prompt: prompt.filter(|p| !p.trim().is_empty()),
             agent_session_id: adapter
@@ -415,6 +558,7 @@ impl Daemon {
                 output_seen: 0,
                 agent_env: Vec::new(),
                 sandbox: None,
+                shells: Vec::new(),
             },
         );
         if preparing {
@@ -755,6 +899,7 @@ impl Daemon {
             e.record.summary.model = record.summary.model.clone();
             e.record.summary.effort = record.summary.effort.clone();
             e.record.prompt = record.prompt.clone();
+            e.record.summary.prompt = record.prompt.clone();
             e.record.agent_session_id = record.agent_session_id.clone();
             e.transcript = None;
         }
@@ -1017,6 +1162,7 @@ impl Daemon {
     }
 
     pub async fn remove_session(&self, id: &str) -> Result<()> {
+        self.kill_shells(id);
         let (summary, repo) = {
             let sessions = lock(&self.sessions);
             let entry = sessions
@@ -1920,6 +2066,10 @@ impl Daemon {
         if state.is_terminal() {
             self.services.release(id);
         }
+        // Terminée : le worktree s'en va, ses terminaux aussi.
+        if state == SessionState::Done {
+            self.kill_shells(id);
+        }
         if let Err(e) = self
             .store
             .update_state(id, state, summary.attention.as_deref(), at)
@@ -2058,6 +2208,41 @@ mod tests {
                 .exists()
         );
         assert!(d.sessions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn shells_and_files() {
+        let (d, repo) = daemon(Some(("sleep", &["30"]))).await;
+        let p = d.add_project(repo).await.expect("projet");
+        let s = d
+            .create_session(&p.id, "Un", None, None, AgentChoice::default(), 80, 24)
+            .await
+            .expect("session");
+        std::fs::write(s.worktree.join("nouveau.txt"), "bonjour\n").expect("écriture");
+
+        let files = d.list_files(&s.id).await.expect("fichiers");
+        assert!(files.contains(&"nouveau.txt".to_owned()), "{files:?}");
+        assert_eq!(
+            d.read_file(&s.id, "nouveau.txt").await.expect("lecture"),
+            "bonjour\n"
+        );
+        for bad in ["../secret", "/etc/passwd", "a/../../b"] {
+            assert!(d.read_file(&s.id, bad).await.is_err(), "{bad}");
+        }
+
+        let sh = d.open_shell(&s.id, 80, 24).expect("shell");
+        assert_eq!(sh, format!("{}:1", s.id));
+        assert!(d.pty(&sh).is_some());
+        assert_eq!(d.sessions()[0].shells, vec![sh.clone()]);
+        let sh2 = d.open_shell(&s.id, 80, 24).expect("shell 2");
+        assert_eq!(sh2, format!("{}:2", s.id));
+        d.close_shell(&sh).expect("fermeture");
+        assert!(d.pty(&sh).is_none());
+        assert_eq!(d.sessions()[0].shells, vec![sh2.clone()]);
+        d.stop_session(&s.id, "fin").await.expect("arrêt");
+        std::fs::remove_file(s.worktree.join("nouveau.txt")).expect("nettoyage");
+        d.remove_session(&s.id).await.expect("retrait");
+        assert!(d.pty(&sh2).is_none());
     }
 
     #[tokio::test]
