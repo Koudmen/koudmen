@@ -5,7 +5,9 @@
 use std::path::Path;
 use std::str::FromStr;
 
-use koudmen_proto::{Project, PullRequest, SessionState, SessionSummary, Usage};
+use koudmen_proto::{
+    Goal, GoalStatus, Project, PullRequest, SessionState, SessionSummary, Task, Usage,
+};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions, SqliteRow};
 use sqlx::{AssertSqlSafe, Row};
 
@@ -58,6 +60,26 @@ CREATE TABLE usage (
     cache_write INTEGER NOT NULL,
     counting    TEXT NOT NULL,
     updated_at  INTEGER NOT NULL
+);
+"#,
+    r#"
+CREATE TABLE goal (
+    id           TEXT PRIMARY KEY,
+    project_id   TEXT NOT NULL REFERENCES project(id),
+    text         TEXT NOT NULL,
+    status       TEXT NOT NULL,
+    max_parallel INTEGER NOT NULL,
+    error        TEXT,
+    created_at   INTEGER NOT NULL
+);
+CREATE TABLE task (
+    goal_id    TEXT NOT NULL REFERENCES goal(id) ON DELETE CASCADE,
+    ord        INTEGER NOT NULL,
+    title      TEXT NOT NULL,
+    prompt     TEXT NOT NULL,
+    depends_on TEXT NOT NULL,
+    session_id TEXT,
+    PRIMARY KEY (goal_id, ord)
 );
 "#,
 ];
@@ -289,6 +311,96 @@ impl Store {
         Ok(())
     }
 
+    /// Enregistre l'objectif et remplace ses tâches.
+    pub async fn save_goal(&self, g: &Goal) -> Result<()> {
+        let status = serde_json::to_value(g.status)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "INSERT INTO goal (id, project_id, text, status, max_parallel, error, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET text = excluded.text, \
+             status = excluded.status, max_parallel = excluded.max_parallel, error = excluded.error",
+        )
+        .bind(&g.id)
+        .bind(&g.project_id)
+        .bind(&g.text)
+        .bind(status)
+        .bind(g.max_parallel as i64)
+        .bind(&g.error)
+        .bind(g.created_at as i64)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM task WHERE goal_id = ?")
+            .bind(&g.id)
+            .execute(&mut *tx)
+            .await?;
+        for (i, t) in g.tasks.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO task (goal_id, ord, title, prompt, depends_on, session_id) \
+                 VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .bind(&g.id)
+            .bind(i as i64)
+            .bind(&t.title)
+            .bind(&t.prompt)
+            .bind(serde_json::to_string(&t.depends_on).unwrap_or_else(|_| "[]".into()))
+            .bind(&t.session_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await
+    }
+
+    pub async fn goals(&self) -> Result<Vec<Goal>> {
+        let rows = sqlx::query("SELECT * FROM goal ORDER BY created_at, id")
+            .fetch_all(&self.pool)
+            .await?;
+        let mut goals = Vec::new();
+        for r in rows {
+            let id: String = r.get("id");
+            let tasks = sqlx::query("SELECT * FROM task WHERE goal_id = ? ORDER BY ord")
+                .bind(&id)
+                .fetch_all(&self.pool)
+                .await?
+                .iter()
+                .map(|t| Task {
+                    title: t.get("title"),
+                    prompt: t.get("prompt"),
+                    depends_on: serde_json::from_str(&t.get::<String, _>("depends_on"))
+                        .unwrap_or_default(),
+                    session_id: t.get("session_id"),
+                })
+                .collect();
+            goals.push(Goal {
+                id,
+                project_id: r.get("project_id"),
+                text: r.get("text"),
+                status: serde_json::from_value(serde_json::Value::String(r.get("status")))
+                    .unwrap_or(GoalStatus::Draft),
+                tasks,
+                max_parallel: r.get::<i64, _>("max_parallel") as usize,
+                error: r.get("error"),
+                created_at: r.get::<i64, _>("created_at") as u64,
+            });
+        }
+        Ok(goals)
+    }
+
+    pub async fn remove_goal(&self, id: &str) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("DELETE FROM task WHERE goal_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM goal WHERE id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await
+    }
+
     pub async fn remove_session(&self, id: &str) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         sqlx::query("DELETE FROM usage WHERE session_id = ?")
@@ -443,6 +555,43 @@ mod tests {
             .remove_session("a")
             .await
             .expect("suppression avec usage");
+    }
+
+    #[tokio::test]
+    async fn goals_and_tasks_round_trip() {
+        let store = Store::open_in_memory().await.expect("base");
+        store.add_project(&project()).await.expect("projet");
+        let mut g = Goal {
+            id: "export".into(),
+            project_id: "api".into(),
+            text: "Export CSV".into(),
+            status: GoalStatus::Draft,
+            tasks: vec![
+                Task {
+                    title: "a".into(),
+                    prompt: "pa".into(),
+                    depends_on: vec![],
+                    session_id: None,
+                },
+                Task {
+                    title: "b".into(),
+                    prompt: "pb".into(),
+                    depends_on: vec![0],
+                    session_id: None,
+                },
+            ],
+            max_parallel: 2,
+            error: None,
+            created_at: 5,
+        };
+        store.save_goal(&g).await.expect("objectif");
+        g.status = GoalStatus::Running;
+        g.tasks[0].session_id = Some("a".into());
+        g.tasks.pop();
+        store.save_goal(&g).await.expect("mise à jour");
+        assert_eq!(store.goals().await.expect("objectifs"), vec![g]);
+        store.remove_goal("export").await.expect("retrait");
+        assert!(store.goals().await.expect("objectifs").is_empty());
     }
 
     #[tokio::test]

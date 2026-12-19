@@ -17,6 +17,7 @@ koudmen-store.workspace = true
 koudmen-agents.workspace = true
 koudmen-git.workspace = true
 koudmen-scm.workspace = true
+koudmen-orchestrator.workspace = true
 uuid = { version = "1", features = ["v4"] }
 serde_json.workspace = true
 tokio.workspace = true

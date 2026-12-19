@@ -116,3 +116,17 @@
   la veille du quota (seule la nouvelle sortie est examinée, pas l'historique).
 - Tests d'intégration : un faux agent qui affiche « Usage limit reached » passe en attente ; un
   faux transcript donne les bons totaux.
+
+## 2026-12-19 (suite) — étape 2c : orchestrateur
+
+- `koudmen-orchestrator` (`petgraph`) : consigne de découpage, lecture du plan (enveloppe de
+  `claude -p --output-format json` ou JSON brut, éventuellement entouré de texte), validation
+  (cycles, indices), ordonnancement pur et testé.
+- Migration 4 : tables `goal` et `task`. Protocole v5 : objectifs.
+- Daemon : découpage en tâche de fond, ordonnanceur dans la veille d'une seconde.
+  `--planner` pour les tests. Test d'intégration : plan de 3 tâches, 1 et 3 en parallèle, 2
+  après 1, objectif atteint.
+- Interface : vue Objectifs (liste, détail, options d'exécution), en-tête du Kanban. Captures
+  hors écran : panneau d'options rogné par un titre long, corrigé (`min_w(0)`).
+- Pas testé en vrai : le découpage par `claude -p` (crédit Agent SDK de Jessie, à vérifier lors
+  du test de l'étape).

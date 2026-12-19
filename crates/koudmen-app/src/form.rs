@@ -40,6 +40,10 @@ pub enum FormKind {
     Message,
     /// Commentaire sur une ligne du diff, renvoyé au worker.
     Comment,
+    /// Nouvel objectif, découpé par l'orchestrateur.
+    Goal,
+    /// Tâche ajoutée à la main à un objectif.
+    Task,
 }
 
 #[derive(Debug, Clone)]

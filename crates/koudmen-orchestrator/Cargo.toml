@@ -1,0 +1,12 @@
+[package]
+name = "koudmen-orchestrator"
+description = "Orchestrateur de Koudmen : découpage d'un objectif en tâches, dépendances, ordonnancement"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+koudmen-proto.workspace = true
+serde_json.workspace = true
+petgraph = "0.8"

@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 /// Version du protocole, vérifiée à la connexion.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// Adresse TCP locale par défaut du daemon (Windows → WSL2).
 pub const DEFAULT_ADDR: &str = "127.0.0.1:47321";
@@ -86,6 +86,29 @@ pub enum Request {
     GetJournal {
         id: String,
     },
+    /// Crée un objectif. Avec `plan`, l'orchestrateur le découpe en tâches (mode headless).
+    CreateGoal {
+        project_id: String,
+        text: String,
+        plan: bool,
+    },
+    /// Relance le découpage par l'orchestrateur.
+    PlanGoal {
+        id: String,
+    },
+    /// Remplace les tâches (avant lancement) et le parallélisme.
+    UpdateGoal {
+        id: String,
+        tasks: Vec<Task>,
+        max_parallel: usize,
+    },
+    /// Lance un worker par tâche prête, puis les suivantes au fil des merges.
+    LaunchGoal {
+        id: String,
+    },
+    RemoveGoal {
+        id: String,
+    },
     /// Envoyé par un hook de l'agent (`koudmend hook`).
     Hook {
         session_id: String,
@@ -129,6 +152,9 @@ pub enum Response {
     Diff {
         files: Vec<DiffFile>,
     },
+    GoalCreated {
+        goal: Box<Goal>,
+    },
     Journal {
         entries: Vec<JournalEntry>,
     },
@@ -145,6 +171,8 @@ pub enum Event {
     Snapshot {
         projects: Vec<Project>,
         sessions: Vec<SessionSummary>,
+        #[serde(default)]
+        goals: Vec<Goal>,
     },
     Projects {
         projects: Vec<Project>,
@@ -155,6 +183,54 @@ pub enum Event {
     SessionRemoved {
         id: String,
     },
+    Goal {
+        goal: Box<Goal>,
+    },
+    GoalRemoved {
+        id: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalStatus {
+    /// L'orchestrateur découpe l'objectif.
+    Planning,
+    /// Tâches proposées, à relire avant lancement.
+    #[default]
+    Draft,
+    Running,
+    /// Toutes les tâches ont leur PR mergée.
+    Done,
+    /// Découpage impossible (voir `error`).
+    Failed,
+}
+
+/// Une tâche d'un objectif : une session (worker) une fois lancée.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Task {
+    pub title: String,
+    /// Consigne donnée à l'agent.
+    pub prompt: String,
+    /// Indices (à partir de 0) des tâches à merger avant celle-ci.
+    #[serde(default)]
+    pub depends_on: Vec<usize>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Goal {
+    pub id: String,
+    pub project_id: String,
+    pub text: String,
+    pub status: GoalStatus,
+    pub tasks: Vec<Task>,
+    /// Workers de l'objectif actifs en même temps, au plus.
+    pub max_parallel: usize,
+    #[serde(default)]
+    pub error: Option<String>,
+    pub created_at: u64,
 }
 
 /// Ce que le client envoie sur une connexion terminal.
@@ -429,6 +505,32 @@ mod tests {
         }
     }
 
+    fn goal() -> Goal {
+        Goal {
+            id: "export-csv".into(),
+            project_id: "api".into(),
+            text: "Export CSV des devis".into(),
+            status: GoalStatus::Running,
+            tasks: vec![
+                Task {
+                    title: "Entité".into(),
+                    prompt: "Ajoute le champ".into(),
+                    depends_on: vec![],
+                    session_id: Some("entite".into()),
+                },
+                Task {
+                    title: "Endpoint".into(),
+                    prompt: "Ajoute l'endpoint".into(),
+                    depends_on: vec![0],
+                    session_id: None,
+                },
+            ],
+            max_parallel: 2,
+            error: None,
+            created_at: 1,
+        }
+    }
+
     fn project() -> Project {
         Project {
             id: "api".into(),
@@ -475,6 +577,19 @@ mod tests {
             Request::OpenPr { id: "a".into() },
             Request::MergePr { id: "a".into() },
             Request::GetJournal { id: "a".into() },
+            Request::CreateGoal {
+                project_id: "api".into(),
+                text: "Export CSV".into(),
+                plan: true,
+            },
+            Request::PlanGoal { id: "g".into() },
+            Request::UpdateGoal {
+                id: "g".into(),
+                tasks: goal().tasks,
+                max_parallel: 2,
+            },
+            Request::LaunchGoal { id: "g".into() },
+            Request::RemoveGoal { id: "g".into() },
             Request::Hook {
                 session_id: "a".into(),
                 event: "Notification".into(),
@@ -519,6 +634,9 @@ mod tests {
                     }],
                 }],
             },
+            Response::GoalCreated {
+                goal: Box::new(goal()),
+            },
             Response::Journal {
                 entries: vec![JournalEntry {
                     kind: "hook".into(),
@@ -535,7 +653,12 @@ mod tests {
             Event::Snapshot {
                 projects: vec![project()],
                 sessions: vec![summary()],
+                goals: vec![goal()],
             },
+            Event::Goal {
+                goal: Box::new(goal()),
+            },
+            Event::GoalRemoved { id: "g".into() },
             Event::Projects { projects: vec![] },
             Event::Session {
                 session: Box::new(summary()),

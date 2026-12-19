@@ -12,8 +12,8 @@ use gpui::{
     SharedString, SystemNotification, Window, div, font, prelude::*, px, rgb,
 };
 use koudmen_proto::{
-    Checks, DiffFile, Event, JournalEntry, LineKind, Project, Request, Response, SessionState,
-    SessionSummary,
+    Checks, DiffFile, Event, Goal, GoalStatus, JournalEntry, LineKind, Project, Request, Response,
+    SessionState, SessionSummary, Task,
 };
 
 use crate::board::{self, Column};
@@ -58,6 +58,7 @@ fn shortcut(key: &str) -> String {
 enum View {
     Board,
     Session,
+    Goals,
 }
 
 struct AttachedTerminal {
@@ -110,6 +111,9 @@ pub struct Koudmen {
     show_aside: bool,
     /// Ligne commentée : fichier, numéro, texte.
     comment_target: Option<(String, u32, String)>,
+    goals: Vec<Goal>,
+    /// Objectif affiché en détail (sinon, la liste).
+    selected_goal: Option<String>,
 }
 
 impl Koudmen {
@@ -155,6 +159,8 @@ impl Koudmen {
             side: Side::Diff,
             show_aside: true,
             comment_target: None,
+            goals: Vec::new(),
+            selected_goal: None,
         }
     }
 
@@ -222,9 +228,14 @@ impl Koudmen {
                     self.attach(id, cx);
                 }
             }
-            Msg::Event(Event::Snapshot { projects, sessions }) => {
+            Msg::Event(Event::Snapshot {
+                projects,
+                sessions,
+                goals,
+            }) => {
                 self.projects = projects;
                 self.sessions = sessions;
+                self.goals = goals;
                 if self
                     .project_filter
                     .as_ref()
@@ -235,6 +246,18 @@ impl Koudmen {
             }
             Msg::Event(Event::Projects { projects }) => self.projects = projects,
             Msg::Event(Event::Session { session }) => self.on_session(*session, cx),
+            Msg::Event(Event::Goal { goal }) => {
+                match self.goals.iter_mut().find(|g| g.id == goal.id) {
+                    Some(g) => *g = *goal,
+                    None => self.goals.push(*goal),
+                }
+            }
+            Msg::Event(Event::GoalRemoved { id }) => {
+                self.goals.retain(|g| g.id != id);
+                if self.selected_goal.as_deref() == Some(id.as_str()) {
+                    self.selected_goal = None;
+                }
+            }
             Msg::Event(Event::SessionRemoved { id }) => {
                 self.sessions.retain(|s| s.id != id);
                 if self.selected.as_deref() == Some(id.as_str()) {
@@ -473,6 +496,15 @@ impl Koudmen {
                 });
             }
             Action::Remove(id) => self.send_simple(Request::RemoveSession { id }, cx),
+            Action::NewGoal => self.open_new_goal(window, cx),
+            Action::ShowGoals => {
+                self.selected_goal = None;
+                self.view = View::Goals;
+            }
+            Action::OpenGoal(id) => {
+                self.selected_goal = Some(id);
+                self.view = View::Goals;
+            }
             Action::OpenPr(id) => {
                 self.notice = Some("Ouverture de la PR…".into());
                 self.send(Request::OpenPr { id }, cx, |this, result, _| {
@@ -521,6 +553,95 @@ impl Koudmen {
         ));
         window.focus(&self.form_focus, cx);
         cx.notify();
+    }
+
+    fn open_new_goal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.projects.is_empty() {
+            return self.open_add_project(window, cx);
+        }
+        let choice = self
+            .project_filter
+            .as_ref()
+            .and_then(|p| self.projects.iter().position(|x| &x.id == p))
+            .unwrap_or(0);
+        self.form = Some(Form::new(
+            FormKind::Goal,
+            vec![Field::new(
+                "Décris ce que tu veux obtenir",
+                "ex. Export CSV des devis filtrable par centre, avec tests",
+                true,
+            )],
+            choice,
+            self.projects.len(),
+        ));
+        window.focus(&self.form_focus, cx);
+        cx.notify();
+    }
+
+    fn open_new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.form = Some(Form::new(
+            FormKind::Task,
+            vec![
+                Field::new("Titre", "ex. Endpoint GET /devis/export", true),
+                Field::new(
+                    "Consigne pour l'agent",
+                    "ce qu'il doit faire, et quand c'est fini",
+                    true,
+                ),
+                Field::new(
+                    "Après les tâches",
+                    "numéros séparés par des virgules (facultatif)",
+                    false,
+                ),
+            ],
+            0,
+            0,
+        ));
+        window.focus(&self.form_focus, cx);
+        cx.notify();
+    }
+
+    fn selected_goal(&self) -> Option<&Goal> {
+        let id = self.selected_goal.as_ref()?;
+        self.goals.iter().find(|g| &g.id == id)
+    }
+
+    /// Envoie les nouvelles tâches et le parallélisme de l'objectif affiché.
+    fn update_goal(&mut self, tasks: Vec<Task>, max_parallel: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.selected_goal.clone() else {
+            return;
+        };
+        let request = Request::UpdateGoal {
+            id,
+            tasks,
+            max_parallel,
+        };
+        self.send(request, cx, |this, result, _| {
+            this.notice = result.err();
+        });
+    }
+
+    fn remove_task(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(goal) = self.selected_goal().cloned() else {
+            return;
+        };
+        let tasks = goal
+            .tasks
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != index)
+            .map(|(_, t)| Task {
+                // Les numéros après la tâche retirée se décalent.
+                depends_on: t
+                    .depends_on
+                    .iter()
+                    .filter(|&&d| d != index)
+                    .map(|&d| if d > index { d - 1 } else { d })
+                    .collect(),
+                ..t.clone()
+            })
+            .collect();
+        self.update_goal(tasks, goal.max_parallel, cx);
     }
 
     fn open_add_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -583,6 +704,7 @@ impl Koudmen {
     }
 
     fn submit_form(&mut self, cx: &mut Context<Self>) {
+        let current_goal = self.selected_goal().cloned();
         let Some(form) = self.form.as_mut().filter(|f| !f.busy) else {
             return;
         };
@@ -601,6 +723,38 @@ impl Koudmen {
                     _ => PathBuf::from(raw),
                 };
                 Request::AddProject { path }
+            }
+            FormKind::Goal => Request::CreateGoal {
+                project_id: self.projects[form.choice.min(self.projects.len() - 1)]
+                    .id
+                    .clone(),
+                text: form.value(0).to_owned(),
+                plan: true,
+            },
+            FormKind::Task => {
+                let Some(goal) = current_goal else {
+                    form.busy = false;
+                    return;
+                };
+                let depends_on = form
+                    .value(2)
+                    .split([',', ' ', ';'])
+                    .filter_map(|n| n.trim().parse::<usize>().ok())
+                    .filter(|n| *n >= 1)
+                    .map(|n| n - 1)
+                    .collect();
+                let mut tasks = goal.tasks.clone();
+                tasks.push(Task {
+                    title: form.value(0).to_owned(),
+                    prompt: form.value(1).to_owned(),
+                    depends_on,
+                    session_id: None,
+                });
+                Request::UpdateGoal {
+                    id: goal.id,
+                    tasks,
+                    max_parallel: goal.max_parallel,
+                }
             }
             FormKind::Message | FormKind::Comment => {
                 let Some(id) = self.selected.clone() else {
@@ -641,6 +795,11 @@ impl Koudmen {
             Ok(Response::SessionCreated { session }) => {
                 this.form = None;
                 this.open_session(session.id, cx);
+            }
+            Ok(Response::GoalCreated { goal }) => {
+                this.form = None;
+                this.selected_goal = Some(goal.id);
+                this.view = View::Goals;
             }
             Ok(Response::Ok) => {
                 this.form = None;
@@ -713,7 +872,10 @@ impl Koudmen {
 
     fn palette_items(&self) -> Vec<palette::Item> {
         let query = self.palette.as_ref().map_or("", |p| p.query.as_str());
-        palette::filter(&palette::items(&self.projects, &self.sessions), query)
+        palette::filter(
+            &palette::items(&self.projects, &self.sessions, &self.goals),
+            query,
+        )
     }
 
     fn on_palette_key(
@@ -952,8 +1114,11 @@ impl Koudmen {
                     .gap_2()
                     .child(pill("Abonnement · interactif"))
                     .child(pill(format!("{} / {max} sessions", self.live_count())))
-                    .child(button("new-session", "+ Nouvelle session", true).on_click(
+                    .child(button("new-session", "Nouvelle session", false).on_click(
                         cx.listener(|this, _, window, cx| this.open_new_session(window, cx)),
+                    ))
+                    .child(button("new-goal", "+ Nouvel objectif", true).on_click(
+                        cx.listener(|this, _, window, cx| this.open_new_goal(window, cx)),
                     )),
             )
     }
@@ -1023,6 +1188,12 @@ impl Koudmen {
                         this.open_session(id, cx);
                     }
                 })),
+            )
+            .child(
+                Self::nav_item("nav-goals", self.view == View::Goals, None, "◇  Objectifs")
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.run(Action::ShowGoals, window, cx)),
+                    ),
             )
             .child(section("PROJETS"))
             .child(
@@ -1284,6 +1455,99 @@ impl Koudmen {
             grid = grid.child(column);
         }
         let empty = mine.is_empty();
+        let goal = self.goals.iter().rev().find(|g| {
+            g.status == GoalStatus::Running
+                && self
+                    .project_filter
+                    .as_ref()
+                    .is_none_or(|p| &g.project_id == p)
+        });
+        let heading = match goal {
+            Some(g) => {
+                let merged = merged_tasks(g, &self.sessions);
+                let n = g.tasks.len().max(1);
+                let id = g.id.clone();
+                div()
+                    .flex()
+                    .items_end()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .id("current-goal")
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.run(Action::OpenGoal(id.clone()), window, cx)
+                            }))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(MUTED))
+                                    .child("Objectif en cours"),
+                            )
+                            .child(
+                                div()
+                                    .mt_1()
+                                    .text_size(px(20.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(g.text.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_color(rgb(MUTED))
+                            .child(format!(
+                                "{merged} PR mergée{} sur {}",
+                                if merged > 1 { "s" } else { "" },
+                                g.tasks.len()
+                            ))
+                            .child(
+                                div()
+                                    .w(px(160.))
+                                    .h(px(6.))
+                                    .rounded(px(3.))
+                                    .bg(rgb(BORDER))
+                                    .child(
+                                        div()
+                                            .h(px(6.))
+                                            .rounded(px(3.))
+                                            .bg(rgb(ACCENT))
+                                            .w(px(160. * merged as f32 / n as f32)),
+                                    ),
+                            ),
+                    )
+                    .into_any_element()
+            }
+            None => div()
+                .flex()
+                .items_end()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(MUTED))
+                                .child("Projet"),
+                        )
+                        .child(
+                            div()
+                                .mt_1()
+                                .text_size(px(20.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(title),
+                        ),
+                )
+                .child(div().text_color(rgb(MUTED)).child(format!(
+                    "{live} en cours · {waiting} attend{} ton action",
+                    if waiting > 1 { "ent" } else { "" }
+                )))
+                .into_any_element(),
+        };
         div()
             .id("board")
             .flex_1()
@@ -1293,28 +1557,7 @@ impl Koudmen {
             .px_6()
             .py_5()
             .overflow_scroll()
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child("Projet"))
-                            .child(
-                                div()
-                                    .mt_1()
-                                    .text_size(px(20.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(title),
-                            ),
-                    )
-                    .child(div().text_color(rgb(MUTED)).child(format!(
-                        "{live} en cours · {waiting} attend{} ton action",
-                        if waiting > 1 { "ent" } else { "" }
-                    ))),
-            )
+            .child(heading)
             .when(empty, |d| {
                 let hint = if self.projects.is_empty() {
                     "Ajoute un projet (un dépôt Git), puis lance une session. Chaque session a son worktree et sa branche koudmen/…"
@@ -1324,6 +1567,368 @@ impl Koudmen {
                 d.child(div().text_color(rgb(MUTED)).child(hint))
             })
             .child(grid)
+    }
+
+    fn render_goals(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        match self.selected_goal().cloned() {
+            Some(goal) => self.render_goal(&goal, cx).into_any_element(),
+            None => self.render_goal_list(cx).into_any_element(),
+        }
+    }
+
+    fn render_goal_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mine: Vec<&Goal> = self
+            .goals
+            .iter()
+            .rev()
+            .filter(|g| {
+                self.project_filter
+                    .as_ref()
+                    .is_none_or(|p| &g.project_id == p)
+            })
+            .collect();
+        let mut list = div().flex().flex_col().gap_2();
+        if mine.is_empty() {
+            list = list.child(div().text_color(rgb(MUTED)).child(
+                "Aucun objectif. Décris ce que tu veux obtenir : l'orchestrateur le découpe en tâches, puis lance un worker par tâche.",
+            ));
+        }
+        for g in mine {
+            let id = g.id.clone();
+            let merged = merged_tasks(g, &self.sessions);
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("goal-{}", g.id)))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .p_3()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .bg(rgb(PANEL))
+                    .cursor_pointer()
+                    .hover(|d| d.border_color(rgb(CONTROL_BORDER)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.run(Action::OpenGoal(id.clone()), window, cx)
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(g.text.clone()),
+                    )
+                    .child(pill(self.project_name(&g.project_id)))
+                    .child(pill(format!("{merged} / {} mergées", g.tasks.len())))
+                    .child(goal_pill(g.status)),
+            );
+        }
+        div()
+            .id("goals")
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .px_6()
+            .py_5()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(20.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Objectifs"),
+                    )
+                    .child(button("goals-new", "+ Nouvel objectif", true).on_click(
+                        cx.listener(|this, _, window, cx| this.open_new_goal(window, cx)),
+                    )),
+            )
+            .child(list)
+    }
+
+    fn render_goal(&self, goal: &Goal, cx: &mut Context<Self>) -> impl IntoElement {
+        let editable = matches!(goal.status, GoalStatus::Draft | GoalStatus::Failed);
+        let parallel = goal
+            .tasks
+            .iter()
+            .filter(|t| t.depends_on.is_empty())
+            .count();
+        let mut tasks = div().flex().flex_col().gap_2();
+        for (i, t) in goal.tasks.iter().enumerate() {
+            let session = t
+                .session_id
+                .as_ref()
+                .and_then(|id| self.sessions.iter().find(|s| &s.id == id));
+            let order = if t.depends_on.is_empty() {
+                if parallel > 1 {
+                    "en parallèle".to_owned()
+                } else {
+                    "en premier".to_owned()
+                }
+            } else {
+                let list: Vec<String> = t.depends_on.iter().map(|d| (d + 1).to_string()).collect();
+                format!("après la tâche {}", list.join(", "))
+            };
+            let mut pills = div()
+                .flex()
+                .flex_wrap()
+                .gap(px(6.))
+                .child(pill(agent_label(&self.project_agent(&goal.project_id))))
+                .child(pill(order));
+            if let Some(s) = session {
+                pills = pills
+                    .child(pill(s.branch.clone()).font_family(MONO))
+                    .child(state_pill(s.state));
+            }
+            let open = session.map(|s| s.id.clone());
+            tasks = tasks.child(
+                div()
+                    .id(SharedString::from(format!("task-{i}")))
+                    .flex()
+                    .gap_3()
+                    .p_3()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .bg(rgb(PANEL))
+                    .when_some(open, |d, id| {
+                        d.cursor_pointer()
+                            .hover(|d| d.border_color(rgb(CONTROL_BORDER)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_session(id.clone(), cx);
+                                window.focus(&this.focus, cx);
+                            }))
+                    })
+                    .child(
+                        div()
+                            .w(px(22.))
+                            .flex_none()
+                            .font_family(MONO)
+                            .text_color(rgb(ACCENT))
+                            .child((i + 1).to_string()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(t.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(rgb(MUTED))
+                                    .child(t.prompt.clone()),
+                            )
+                            .child(pills),
+                    )
+                    .when(editable, |d| {
+                        d.child(
+                            div()
+                                .id(SharedString::from(format!("task-remove-{i}")))
+                                .px_2()
+                                .text_color(rgb(MUTED))
+                                .cursor_pointer()
+                                .hover(|d| d.text_color(rgb(RED)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.remove_task(i, cx);
+                                }))
+                                .child("×"),
+                        )
+                    }),
+            );
+        }
+        let status = match goal.status {
+            GoalStatus::Planning => Some((
+                MUTED,
+                "L'orchestrateur découpe l'objectif… (claude -p, lecture seule)".to_owned(),
+            )),
+            GoalStatus::Failed => Some((
+                RED,
+                goal.error
+                    .clone()
+                    .unwrap_or_else(|| "Découpage impossible.".into()),
+            )),
+            GoalStatus::Running => goal.error.clone().map(|e| (RED, e)),
+            GoalStatus::Done => Some((
+                GREEN,
+                "Objectif atteint : toutes les PR sont mergées.".into(),
+            )),
+            GoalStatus::Draft => None,
+        };
+        let n = goal.tasks.len();
+        let id = goal.id.clone();
+        let mut footer =
+            div()
+                .flex()
+                .gap_2()
+                .mt_2()
+                .child(button("goal-back", "Retour", false).on_click(
+                    cx.listener(|this, _, window, cx| this.run(Action::ShowGoals, window, cx)),
+                ));
+        if goal.status != GoalStatus::Running {
+            let id = id.clone();
+            footer = footer.child(button("goal-remove", "Retirer l'objectif", false).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.send_simple(Request::RemoveGoal { id: id.clone() }, cx)
+                }),
+            ));
+        }
+        if editable {
+            footer = footer.child(
+                button("task-add", "+ Ajouter une tâche", false)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_new_task(window, cx))),
+            );
+        }
+        if goal.status == GoalStatus::Draft && n > 0 {
+            let id = id.clone();
+            footer = footer.child(
+                div().ml_auto().child(
+                    button(
+                        "goal-launch",
+                        format!("Lancer {n} worker{}", if n > 1 { "s" } else { "" }),
+                        true,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.send_simple(Request::LaunchGoal { id: id.clone() }, cx)
+                    })),
+                ),
+            );
+        }
+        let main = div()
+            .id("goal")
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .px_6()
+            .py_5()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(MUTED))
+                    .child(format!(
+                        "Objectif · {}",
+                        self.project_name(&goal.project_id)
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(goal.text.clone()),
+            )
+            .when_some(status, |d, (color, text)| {
+                d.child(div().text_color(rgb(color)).child(text))
+            })
+            .child(
+                div()
+                    .mt_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Découpage proposé par l'orchestrateur"),
+                    )
+                    .child(pill(format!(
+                        "{n} tâche{} · {parallel} en parallèle",
+                        if n > 1 { "s" } else { "" }
+                    )))
+                    .when(editable, |d| {
+                        let id = id.clone();
+                        d.child(div().ml_auto().child(
+                            button("goal-replan", "Redécouper", false).on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.send_simple(Request::PlanGoal { id: id.clone() }, cx)
+                                },
+                            )),
+                        ))
+                    }),
+            )
+            .child(tasks)
+            .child(footer);
+        div()
+            .flex_1()
+            .flex()
+            .overflow_hidden()
+            .child(main)
+            .child(self.render_goal_options(goal, cx))
+    }
+
+    fn render_goal_options(&self, goal: &Goal, cx: &mut Context<Self>) -> impl IntoElement {
+        let row = |label: &'static str, value: gpui::AnyElement| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .py(px(6.))
+                .child(div().text_color(rgb(TEXT)).child(label))
+                .child(value)
+        };
+        let editable = matches!(goal.status, GoalStatus::Draft | GoalStatus::Failed);
+        let max = match &self.conn {
+            ConnState::Connected { max_sessions, .. } => *max_sessions,
+            _ => 4,
+        };
+        let step = |id: &'static str, label: &'static str, delta: i32, cx: &mut Context<Self>| {
+            let (tasks, current) = (goal.tasks.clone(), goal.max_parallel as i32);
+            button(id, label, false).on_click(cx.listener(move |this, _, _, cx| {
+                let next = (current + delta).clamp(1, max as i32) as usize;
+                this.update_goal(tasks.clone(), next, cx);
+            }))
+        };
+        let mut parallel = div().flex().items_center().gap_2();
+        if editable {
+            parallel = parallel.child(step("parallel-less", "−", -1, cx));
+        }
+        parallel = parallel.child(pill(format!("{} max", goal.max_parallel)).font_family(MONO));
+        if editable {
+            parallel = parallel.child(step("parallel-more", "+", 1, cx));
+        }
+        div()
+            .w(px(300.))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_4()
+            .bg(rgb(CHROME))
+            .border_l_1()
+            .border_color(rgb(BORDER))
+            .child(div().mb_2().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child("Options d'exécution"))
+            .child(row("Mode", pill("Interactif").into_any_element()))
+            .child(row("Décompte", pill("Abonnement Claude").into_any_element()))
+            .child(row("Découpage", pill("Crédit Agent SDK").into_any_element()))
+            .child(row("Sessions en parallèle", parallel.into_any_element()))
+            .child(
+                div()
+                    .mt_3()
+                    .text_size(px(12.))
+                    .text_color(rgb(MUTED))
+                    .child("Les demandes de permission des agents arrivent dans « Attend ton action ». Aucune n'est acceptée automatiquement. Une tâche dépendante démarre quand la PR de la précédente est mergée."),
+            )
+    }
+
+    fn project_agent(&self, project_id: &str) -> String {
+        self.projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .map_or_else(|| "claude".into(), |p| p.agent.clone())
     }
 
     fn render_session_head(&self, s: &SessionSummary, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1918,9 +2523,11 @@ impl Koudmen {
             FormKind::AddProject => "Ajouter un projet",
             FormKind::Message => "Message au worker",
             FormKind::Comment => "Commentaire de revue",
+            FormKind::Goal => "Nouvel objectif",
+            FormKind::Task => "Ajouter une tâche",
         };
         let mut fields = div().flex().flex_col().gap_3();
-        if form.kind == FormKind::NewSession
+        if matches!(form.kind, FormKind::NewSession | FormKind::Goal)
             && let Some(p) = self.projects.get(form.choice)
         {
             let cycle =
@@ -2043,6 +2650,8 @@ impl Koudmen {
                 FormKind::NewSession => "Création du worktree et lancement de l'agent…",
                 FormKind::AddProject => "Vérification du dépôt…",
                 FormKind::Message | FormKind::Comment => "Envoi…",
+                FormKind::Goal => "Création…",
+                FormKind::Task => "Enregistrement…",
             }
         } else {
             "Entrée : valider · Tab : champ suivant · Échap : annuler"
@@ -2212,6 +2821,7 @@ impl Render for Koudmen {
                 }
                 main.child(row.into_any_element())
             }
+            (_, View::Goals, _) => main.child(self.render_goals(cx).into_any_element()),
             _ => main.child(self.render_board(cx).into_any_element()),
         };
         div()
@@ -2257,4 +2867,28 @@ fn pr_pill(pr: &koudmen_proto::PullRequest) -> gpui::Div {
         }
     };
     pill(label).text_color(rgb(color)).border_color(rgb(border))
+}
+
+/// Tâches de l'objectif dont la PR est mergée (session Terminée).
+fn merged_tasks(goal: &Goal, sessions: &[SessionSummary]) -> usize {
+    goal.tasks
+        .iter()
+        .filter_map(|t| t.session_id.as_ref())
+        .filter(|id| {
+            sessions
+                .iter()
+                .any(|s| &s.id == *id && s.state == SessionState::Done)
+        })
+        .count()
+}
+
+fn goal_pill(status: GoalStatus) -> gpui::Div {
+    let (label, color) = match status {
+        GoalStatus::Planning => ("Découpage…", MUTED),
+        GoalStatus::Draft => ("À relire", ACCENT),
+        GoalStatus::Running => ("En cours", BLUE),
+        GoalStatus::Done => ("Atteint", GREEN),
+        GoalStatus::Failed => ("Échec du découpage", RED),
+    };
+    pill(label).text_color(rgb(color))
 }

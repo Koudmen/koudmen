@@ -30,10 +30,11 @@ visuelle : [`docs/maquette/`](docs/maquette/) (HTML statique ; `session.html` po
 | `koudmen-agents` | Trait `AgentAdapter` : Claude Code (hooks via `--settings`), commande générique |
 | `koudmen-git` | Worktrees, diff (CLI `git` ; `gix` plus tard) |
 | `koudmen-scm` | PR et CI par le CLI `gh` (aucun jeton manipulé), décision d'état testée |
+| `koudmen-orchestrator` | Découpage d'un objectif (consigne, lecture du plan), graphe `petgraph`, ordonnancement |
 | `koudmen-daemon` | binaire `koudmend` (tokio) : projets, sessions, worktrees, PTY, hooks, événements |
 | `koudmen-app` | binaire `koudmen` : interface GPUI (Kanban, palette, terminal `alacritty_terminal`) |
 
-Protocole v4, sur une seule adresse TCP locale. Chaque connexion commence par
+Protocole v5, sur une seule adresse TCP locale. Chaque connexion commence par
 `Hello { protocol, token }` : le jeton est dans `<data_dir>/token` (0600), créé par le daemon.
 `data_dir` : `KOUDMEN_DATA_DIR`, sinon `~/Library/Application Support/Koudmen` (macOS),
 `~/.local/share/koudmen` (Linux, WSL2). Sous Windows, l'interface lit le jeton par `wsl.exe`.
@@ -49,6 +50,12 @@ Protocole v4, sur une seule adresse TCP locale. Chaque connexion commence par
   NeedsFix et consigne tapée dans le terminal du worker (une fois par problème) ; CI verte →
   ReadyToMerge ; mergée → Done, worktree et branche locale nettoyés. Les consignes ne partent que
   si l'agent est au repos (PrOpen, ReadyToMerge, NeedsFix).
+- **Objectifs** (`CreateGoal`, `PlanGoal`, `UpdateGoal`, `LaunchGoal`, `RemoveGoal`) : le
+  découpage tourne en tâche de fond par `claude --output-format json --permission-mode plan -p`
+  dans le dépôt (lecture seule, crédit Agent SDK) ; `koudmend --planner CMD` le remplace (tests).
+  Une fois lancé, l'ordonnanceur (veille d'une seconde) démarre les tâches dont les dépendances
+  sont mergées (session Done), dans la limite du parallélisme de l'objectif et de
+  `--max-sessions`. Tables `goal` et `task` (migration 4).
 - **Coûts et quotas** : chaque hook transmet le chemin du transcript de Claude Code ; à chaque
   fin de tour ou notification, le daemon y additionne les tokens (un message par identifiant,
   dernière ligne retenue) et les range dans la table `usage` (décompte « abonnement »). La sortie
@@ -74,8 +81,8 @@ Paquets (cargo-packager, config dans `crates/koudmen-app/Cargo.toml`) : `koudmen
 tourne dans WSL2 (archive `koudmend-x86_64-unknown-linux-gnu.tar.gz`).
 
 À venir, d'après `docs/ARCHITECTURE.md` (ne pas implémenter avant l'étape concernée) :
-`koudmen-orchestrator` (`petgraph`), `koudmen-box` (conteneurs rootless, `libcontainer` + `oci-client`), `koudmen-scm` (`octocrab`,
-Azure DevOps). Le document nomme la crate
+`koudmen-box` (conteneurs rootless, `libcontainer` + `oci-client`), `koudmen-scm` (`octocrab`,
+Azure DevOps), agent relecteur avant PR. Le document nomme la crate
 du daemon `koudmend` ; ici c'est `koudmen-daemon`, binaire `koudmend`.
 
 Écarts connus avec le document : TCP local avec jeton partout (pas de socket Unix sous Linux) ;
