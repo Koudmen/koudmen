@@ -31,10 +31,11 @@ visuelle : [`docs/maquette/`](docs/maquette/) (HTML statique ; `session.html` po
 | `koudmen-git` | Worktrees, diff (CLI `git` ; `gix` plus tard) |
 | `koudmen-scm` | PR et CI par le CLI `gh` (aucun jeton manipulé), décision d'état testée |
 | `koudmen-orchestrator` | Découpage d'un objectif (consigne, lecture du plan), graphe `petgraph`, ordonnancement |
+| `koudmen-box` | Conteneurs rootless : `koudmen.toml`, images OCI (`oci-client`), bundles, lanceur `libcontainer` (Linux) |
 | `koudmen-daemon` | binaire `koudmend` (tokio) : projets, sessions, worktrees, PTY, hooks, événements |
 | `koudmen-app` | binaire `koudmen` : interface GPUI (Kanban, palette, terminal `alacritty_terminal`) |
 
-Protocole v5, sur une seule adresse TCP locale. Chaque connexion commence par
+Protocole v6, sur une seule adresse TCP locale. Chaque connexion commence par
 `Hello { protocol, token }` : le jeton est dans `<data_dir>/token` (0600), créé par le daemon.
 `data_dir` : `KOUDMEN_DATA_DIR`, sinon `~/Library/Application Support/Koudmen` (macOS),
 `~/.local/share/koudmen` (Linux, WSL2). Sous Windows, l'interface lit le jeton par `wsl.exe`.
@@ -56,6 +57,18 @@ Protocole v5, sur une seule adresse TCP locale. Chaque connexion commence par
   Une fois lancé, l'ordonnanceur (veille d'une seconde) démarre les tâches dont les dépendances
   sont mergées (session Done), dans la limite du parallélisme de l'objectif et de
   `--max-sessions`. Tables `goal` et `task` (migration 4).
+- **Services de dev** (koudmen-box, Linux et WSL2) : `koudmen.toml` du worktree déclare
+  `[services.<nom>]` (image, port, env, `scope = "worktree" | "projet"`). La session naît en
+  Preparing : images tirées (`oci-client`, plateforme Linux, couches aplaties en cache sous
+  `<data_dir>/box/images`), chaque service lancé par `koudmend box-run <bundle> <id> <état>`
+  (processus mono-thread, avant tout runtime tokio : `libcontainer` l'exige), attendu sur son
+  port, puis l'agent part avec `DATABASE_URL`, `REDIS_URL`, `<NOM>_PORT`. Racine en lecture seule,
+  `/tmp` `/run` en tmpfs, données dans `<data_dir>/box/volumes/<conteneur>`. L'utilisateur du
+  service (postgres…) est associé à l'utilisateur de l'hôte, le root du conteneur à un uid de
+  `/etc/subuid` (`newuidmap`). Réseau de l'hôte, port libre par service. Le conteneur est placé
+  dans un sous-cgroup du lanceur, qui doit être délégué : `systemd-run --user --scope
+  -p Delegate=yes` quand systemd est là. Services arrêtés (SIGTERM au lanceur) dès que la session
+  est terminale. Hors Linux : services ignorés avec un message.
 - **Coûts et quotas** : chaque hook transmet le chemin du transcript de Claude Code ; à chaque
   fin de tour ou notification, le daemon y additionne les tokens (un message par identifiant,
   dernière ligne retenue) et les range dans la table `usage` (décompte « abonnement »). La sortie
@@ -81,11 +94,13 @@ Paquets (cargo-packager, config dans `crates/koudmen-app/Cargo.toml`) : `koudmen
 tourne dans WSL2 (archive `koudmend-x86_64-unknown-linux-gnu.tar.gz`).
 
 À venir, d'après `docs/ARCHITECTURE.md` (ne pas implémenter avant l'étape concernée) :
-`koudmen-box` (conteneurs rootless, `libcontainer` + `oci-client`), `koudmen-scm` (`octocrab`,
+bac à sable de l'agent dans koudmen-box (étape 2d-2), réseau isolé par `pasta`, `koudmen-scm` (`octocrab`,
 Azure DevOps), agent relecteur avant PR. Le document nomme la crate
 du daemon `koudmend` ; ici c'est `koudmen-daemon`, binaire `koudmend`.
 
 Écarts connus avec le document : TCP local avec jeton partout (pas de socket Unix sous Linux) ;
+conteneurs sur le réseau de l'hôte (pas encore `pasta`), couches aplaties sans overlay, pas de
+seccomp ;
 GitHub par le CLI `gh` (pas `octocrab`), Azure DevOps pas encore pris en charge ;
 Inter et JetBrains Mono ne sont pas embarquées (polices du système) ; `koudmen-git` (`gix`) pas
 encore extrait, le CLI `git` suffit aux worktrees.
@@ -109,6 +124,12 @@ cargo run -p koudmen-app                        # interface
 
 - **Windows** : interface compilée côté Windows (chaîne MSVC : rustup + Visual Studio Build Tools,
   charge « Développement Desktop en C++ »). Daemon compilé et lancé dans WSL2.
+- **Labo Linux pour koudmen-box** (depuis un Mac) : un conteneur Docker Desktop privilégié sert
+  seulement de machine Linux de test, en utilisateur non root, avec `uidmap`, une plage
+  subordonnée et un cgroup délégué (voir le job `conteneurs` de la CI pour la recette). Les tests
+  de vrais conteneurs sont ignorés par défaut : `KOUDMEND=target/debug/koudmend cargo test -p
+  koudmen-box --test linux -- --ignored` et `cargo test -p koudmen-daemon --test daemon --
+  --ignored`.
 - **Captures de l'interface** (sans écran, sans daemon, état de démonstration) :
   `cargo test -p koudmen-app snapshots -- --ignored` écrit des PNG dans `target/snapshots/`
   (macOS : rendu Metal hors écran). À regarder après toute modification visuelle.
