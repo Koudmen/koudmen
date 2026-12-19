@@ -8,6 +8,15 @@ use std::process::Command;
 pub fn slugify(title: &str) -> String {
     let mut slug = String::new();
     for c in title.chars().flat_map(char::to_lowercase) {
+        let c = match c {
+            'à' | 'â' | 'ä' | 'á' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' | 'í' => 'i',
+            'ô' | 'ö' | 'ó' => 'o',
+            'ù' | 'û' | 'ü' | 'ú' => 'u',
+            'ç' => 'c',
+            c => c,
+        };
         if c.is_ascii_alphanumeric() {
             slug.push(c);
         } else if !slug.is_empty() && !slug.ends_with('-') {
@@ -127,19 +136,19 @@ mod tests {
     fn slugs() {
         assert_eq!(slugify("Corrige le bug #12 !"), "corrige-le-bug-12");
         assert_eq!(slugify("  ---  "), "session");
-        assert_eq!(slugify("Éclair"), "clair");
+        assert_eq!(slugify("Éclair à côté"), "eclair-a-cote");
     }
 
     #[test]
     fn create_then_remove() {
         let repo = temp_repo("worktree");
         let a = create(&repo, "main", "Ma tâche").expect("create");
-        assert_eq!(a.branch, "koudmen/ma-t-che");
+        assert_eq!(a.branch, "koudmen/ma-tache");
         assert!(a.path.join(".git").exists());
-        assert!(a.path.ends_with(".koudmen-worktrees/ma-t-che"));
+        assert!(a.path.ends_with(".koudmen-worktrees/ma-tache"));
 
         let b = create(&repo, "main", "Ma tâche").expect("create bis");
-        assert_eq!(b.slug, "ma-t-che-2");
+        assert_eq!(b.slug, "ma-tache-2");
 
         remove(&repo, &a).expect("remove");
         assert!(!a.path.exists());
@@ -150,7 +159,7 @@ mod tests {
                     "rev-parse",
                     "--verify",
                     "--quiet",
-                    "refs/heads/koudmen/ma-t-che"
+                    "refs/heads/koudmen/ma-tache"
                 ]
             )
             .is_err()
