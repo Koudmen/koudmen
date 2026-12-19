@@ -315,10 +315,17 @@ impl Daemon {
             return Err("Le worktree n'existe plus.".into());
         }
         let shell_id = format!("{id}:{n}");
-        let program = std::env::var_os("SHELL")
-            .map(PathBuf::from)
-            .filter(|p| p.exists())
-            .unwrap_or_else(|| PathBuf::from("/bin/sh"));
+        // Sous Windows natif (tests seulement : le daemon tourne dans WSL2), `cmd.exe`.
+        let (program, args) = if cfg!(windows) {
+            let comspec = std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into());
+            (PathBuf::from(comspec), Vec::new())
+        } else {
+            let shell = std::env::var_os("SHELL")
+                .map(PathBuf::from)
+                .filter(|p| p.exists())
+                .unwrap_or_else(|| PathBuf::from("/bin/sh"));
+            (shell, vec!["-l".to_owned()])
+        };
         let weak: Weak<Self> = Arc::downgrade(self);
         let handle = tokio::runtime::Handle::current();
         let exit_id = shell_id.clone();
@@ -326,7 +333,7 @@ impl Daemon {
         let pty = Pty::spawn(
             pty::Command {
                 program: &program,
-                args: &["-l".to_owned()],
+                args: &args,
                 cwd: &record.summary.worktree,
                 path: &path,
                 env: &env,
