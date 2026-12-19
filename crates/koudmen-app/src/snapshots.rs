@@ -13,9 +13,9 @@ use std::sync::Arc;
 
 use gpui::{HeadlessAppContext, Window, px, size};
 use koudmen_proto::{
-    AgentInfo, Checks, DiffFile, DiffLine, Goal, GoalStatus, Hunk, JournalEntry, LineKind, Project,
-    PullRequest, Review, ReviewStatus, ServiceInfo, ServiceState, SessionState, SessionSummary,
-    Task,
+    AgentInfo, ChatMessage, Checks, DiffFile, DiffLine, Goal, GoalStatus, Hunk, JournalEntry,
+    LineKind, Project, PullRequest, Review, ReviewStatus, ServiceInfo, ServiceState, SessionState,
+    SessionSummary, Task,
 };
 
 use super::*;
@@ -60,6 +60,7 @@ fn session(
         prompt: None,
         shells: Vec::new(),
         pinned: false,
+        previews: Vec::new(),
     }
 }
 
@@ -200,6 +201,10 @@ fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
     k.sessions[0].model = Some("opus".into());
     k.sessions[0].shells = vec!["devis-export:1".into()];
     k.sessions[4].pinned = true;
+    k.sessions[0].previews = vec![
+        "http://localhost:8000/".into(),
+        "http://localhost:5173/".into(),
+    ];
     k.projects[0].pinned = true;
     k.sessions[0].prompt =
         Some("Implémente GET /devis/export?centre=… en CSV, DTO dédié, tests fonctionnels.".into());
@@ -411,6 +416,38 @@ fn snapshots() {
         k.selected_goal = Some("notifications".into());
     });
     capture("8-objectifs", |k, _, _| k.view = View::Goals);
+    capture("14-conversation", |k, _, _| {
+        k.view = View::Session;
+        k.show_chat = true;
+        let m = |role: &str, text: &str| ChatMessage {
+            role: role.into(),
+            text: text.into(),
+        };
+        k.conversation = Some(Ok(vec![
+            m(
+                "user",
+                "Implémente GET /devis/export?centre=… en CSV, DTO dédié, tests fonctionnels.",
+            ),
+            m(
+                "assistant",
+                "Je regarde l'entité Devis et les contrôleurs existants.",
+            ),
+            m("tool", "Read src/Entity/Devis.php"),
+            m("tool", "Write src/Dto/DevisCsvRow.php"),
+            m(
+                "tool",
+                "Bash php bin/phpunit tests/Functional/DevisExportTest.php",
+            ),
+            m(
+                "assistant",
+                "Les 6 tests passent. J'ajoute le filtre par centre.",
+            ),
+        ]));
+    });
+    capture("15-apercu", |k, _, _| {
+        k.view = View::Session;
+        k.side = Side::Preview;
+    });
     capture("12-resume", |k, _, _| {
         k.view = View::Session;
         k.side = Side::Summary;

@@ -36,7 +36,7 @@ visuelle : [`docs/maquette/`](docs/maquette/) (HTML statique ; `session.html` po
 | `koudmen-app` | binaire `koudmen` : interface GPUI (Kanban, palette, terminal `alacritty_terminal`) |
 | `koudmen-update` | Dernière release GitHub, téléchargement par `curl`, empreintes `SHA256SUMS.txt` |
 
-Protocole v8, sur une seule adresse TCP locale. Chaque connexion commence par
+Protocole v9, sur une seule adresse TCP locale. Chaque connexion commence par
 `Hello { protocol, token }` : le jeton est dans `<data_dir>/token` (0600), créé par le daemon.
 `data_dir` : `KOUDMEN_DATA_DIR`, sinon `~/Library/Application Support/Koudmen` (macOS),
 `~/.local/share/koudmen` (Linux, WSL2). Sous Windows, l'interface lit le jeton par `wsl.exe`.
@@ -112,6 +112,12 @@ Protocole v8, sur une seule adresse TCP locale. Chaque connexion commence par
   `session wait --timeout S` rend la main à l'échéance. `SendMessage` (donc `send`) est refusé
   tant que l'agent attend un choix dans son terminal (`koudmen_agents::is_dialog_notice`) : Entrée
   y validerait l'option par défaut.
+- **Aperçu et conversation** : la sortie de l'agent et des shells est examinée
+  (`koudmen_agents::local_urls`) ; les adresses locales (localhost, 127.0.0.1, 0.0.0.0) vont dans
+  `SessionSummary.previews` (5 dernières). `Screenshot` : capture PNG (base64) par Chromium ou
+  Chrome sans fenêtre, côté daemon, adresses locales seulement. `GetConversation` : messages
+  `user`/`assistant`/outils lus dans le transcript de Claude Code (`transcript_messages`), sans
+  changer de mode : `claude` reste interactif dans son PTY (pas de `stream-json`).
 - **Hôtes distants** : l'interface joint le daemon d'une autre machine Linux par SSH
   (`Client::ssh`) : tunnel `ssh -T -L <port libre>:127.0.0.1:47321 … 'cat > /dev/null'` (entrée
   standard en tube : ssh s'arrête avec l'interface, même plantée ; `Client::close` au changement

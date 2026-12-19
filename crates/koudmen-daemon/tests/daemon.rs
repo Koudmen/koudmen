@@ -1396,3 +1396,39 @@ fn command_line_wait_times_out() {
         start.elapsed()
     );
 }
+
+/// Une adresse locale affichée par l'agent devient un aperçu de la session.
+#[test]
+fn local_urls_become_previews() {
+    let d = Daemon::start(
+        "apercu",
+        &[
+            "sh",
+            "-c",
+            "echo '  Local:   http://localhost:4321/'; sleep 30",
+        ],
+    );
+    let mut cmd = d.connect();
+    let mut events = subscribe(&d);
+    let project = add_project(&mut cmd, &temp_repo("apercu"));
+    let s = create(&mut cmd, &project, "Aperçu");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        assert!(Instant::now() < deadline, "pas d'aperçu");
+        if let Event::Session { session } = read::<Event>(&mut events)
+            && session.id == s.id
+            && session.previews == ["http://localhost:4321/"]
+        {
+            break;
+        }
+    }
+    // Pas de capture d'une adresse qui n'est pas locale.
+    let r = call(
+        &mut cmd,
+        &Request::Screenshot {
+            id: s.id.clone(),
+            url: "https://example.com/".into(),
+        },
+    );
+    assert!(matches!(r, Response::Error { .. }), "{r:?}");
+}
