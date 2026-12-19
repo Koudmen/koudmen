@@ -1,0 +1,210 @@
+//! Palette de commandes (`Ctrl+K`, `Cmd+K`) : toutes les actions, filtrées en tapant.
+
+use koudmen_proto::{Project, SessionSummary};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    NewSession,
+    AddProject,
+    ShowBoard,
+    /// `None` : tous les projets.
+    FilterProject(Option<String>),
+    Open(String),
+    Stop(String),
+    Resume(String),
+    Remove(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub label: String,
+    pub hint: &'static str,
+    pub action: Action,
+}
+
+/// Toutes les actions possibles avec les projets et sessions du moment.
+pub fn items(projects: &[Project], sessions: &[SessionSummary]) -> Vec<Item> {
+    let item = |label: String, hint, action| Item {
+        label,
+        hint,
+        action,
+    };
+    let mut items = vec![
+        item("Nouvelle session".into(), "Cmd/Ctrl+N", Action::NewSession),
+        item("Ajouter un projet".into(), "dépôt Git", Action::AddProject),
+        item("Afficher le Kanban".into(), "vue", Action::ShowBoard),
+        item(
+            "Tous les projets".into(),
+            "filtre",
+            Action::FilterProject(None),
+        ),
+    ];
+    for p in projects {
+        items.push(item(
+            format!("Projet : {}", p.name),
+            "filtre",
+            Action::FilterProject(Some(p.id.clone())),
+        ));
+    }
+    for s in sessions {
+        items.push(item(
+            format!("Ouvrir : {}", s.title),
+            "session",
+            Action::Open(s.id.clone()),
+        ));
+        if !s.state.is_terminal() {
+            items.push(item(
+                format!("Arrêter : {}", s.title),
+                "session",
+                Action::Stop(s.id.clone()),
+            ));
+        }
+        if s.state.can_resume() {
+            items.push(item(
+                format!("Reprendre : {}", s.title),
+                "session",
+                Action::Resume(s.id.clone()),
+            ));
+        }
+        if s.state.is_terminal() {
+            items.push(item(
+                format!("Retirer : {}", s.title),
+                "worktree supprimé, branche gardée",
+                Action::Remove(s.id.clone()),
+            ));
+        }
+    }
+    items
+}
+
+/// Minuscules, sans accents : « Écran » et « ecran » se valent.
+fn fold(s: &str) -> Vec<char> {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'à' | 'â' | 'ä' | 'á' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            c => c,
+        })
+        .collect()
+}
+
+/// Les lettres de `query` apparaissent dans l'ordre dans `label` ? Score : plus petit, meilleur
+/// (étendue de la correspondance, puis position de départ).
+pub fn score(query: &str, label: &str) -> Option<(usize, usize)> {
+    let q: Vec<char> = fold(query)
+        .into_iter()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    if q.is_empty() {
+        return Some((0, 0));
+    }
+    let l = fold(label);
+    // Meilleure fenêtre : on essaie chaque départ possible.
+    (0..l.len())
+        .filter(|&start| l[start] == q[0])
+        .filter_map(|start| {
+            let mut qi = 0;
+            for (i, &c) in l.iter().enumerate().skip(start) {
+                if c == q[qi] {
+                    qi += 1;
+                    if qi == q.len() {
+                        return Some((i + 1 - start, start));
+                    }
+                }
+            }
+            None
+        })
+        .min()
+}
+
+/// Les actions qui correspondent, les meilleures d'abord (12 au plus).
+pub fn filter(items: &[Item], query: &str) -> Vec<Item> {
+    let mut found: Vec<_> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, it)| score(query, &it.label).map(|s| (s, i)))
+        .collect();
+    found.sort();
+    found
+        .into_iter()
+        .take(12)
+        .map(|(_, i)| items[i].clone())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use koudmen_proto::SessionState;
+
+    fn session(id: &str, state: SessionState) -> SessionSummary {
+        SessionSummary {
+            id: id.into(),
+            project_id: "api".into(),
+            title: format!("Écran {id}"),
+            branch: String::new(),
+            worktree: "/w".into(),
+            state,
+            agent: "claude".into(),
+            started_at: 0,
+            updated_at: 0,
+            attention: None,
+        }
+    }
+
+    #[test]
+    fn fuzzy_scores() {
+        assert!(score("ns", "Nouvelle session").is_some());
+        assert!(score("ecran", "Ouvrir : Écran a").is_some());
+        assert!(score("xyz", "Nouvelle session").is_none());
+        assert_eq!(score("", "tout"), Some((0, 0)));
+        // Une correspondance serrée passe devant une correspondance étalée.
+        assert!(score("kan", "Afficher le Kanban") < score("kan", "Ok, avec un n"));
+    }
+
+    #[test]
+    fn actions_follow_session_state() {
+        use SessionState::*;
+        let all = items(
+            &[],
+            &[
+                session("a", Running),
+                session("b", Stopped),
+                session("c", Done),
+            ],
+        );
+        let has = |a: Action| all.iter().any(|i| i.action == a);
+        assert!(has(Action::Stop("a".into())));
+        assert!(!has(Action::Resume("a".into())));
+        assert!(has(Action::Resume("b".into())));
+        assert!(has(Action::Remove("b".into())));
+        assert!(
+            !has(Action::Resume("c".into())),
+            "Terminée : pas de reprise"
+        );
+        assert!(has(Action::Remove("c".into())));
+        assert!(!has(Action::Remove("a".into())));
+    }
+
+    #[test]
+    fn filter_ranks_and_limits() {
+        let all = items(
+            &[],
+            &(0..20)
+                .map(|i| session(&i.to_string(), SessionState::Running))
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(filter(&all, "").len(), 12);
+        assert_eq!(filter(&all, "nouv")[0].action, Action::NewSession);
+        assert!(
+            filter(&all, "arreter ecran 7")
+                .iter()
+                .any(|i| i.action == Action::Stop("7".into()))
+        );
+    }
+}

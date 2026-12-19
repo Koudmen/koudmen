@@ -57,9 +57,35 @@ pub struct Worktree {
     pub path: PathBuf,
 }
 
+/// Racine du dépôt Git qui contient `path`.
+pub fn toplevel(path: &Path) -> io::Result<PathBuf> {
+    git(path, &["rev-parse", "--show-toplevel"]).map(PathBuf::from)
+}
+
+/// Branche de base d'un dépôt : celle d'`origin/HEAD`, sinon la branche courante, sinon `main`.
+pub fn default_branch(repo: &Path) -> String {
+    if let Ok(head) = git(
+        repo,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    ) && let Some(branch) = head.strip_prefix("origin/")
+    {
+        return branch.to_owned();
+    }
+    git(repo, &["branch", "--show-current"])
+        .ok()
+        .filter(|b| !b.is_empty())
+        .unwrap_or_else(|| "main".to_owned())
+}
+
 /// Crée `<repo>/../.koudmen-worktrees/<slug>` sur une nouvelle branche `koudmen/<slug>`
-/// partant de `base`. Ajoute `-2`, `-3`… si le slug est déjà pris.
-pub fn create(repo: &Path, base: &str, title: &str) -> io::Result<Worktree> {
+/// partant de `base`. Ajoute `-2`, `-3`… si le slug est déjà pris (dans le dépôt, ou par
+/// `taken`, qui connaît les sessions des autres projets).
+pub fn create(
+    repo: &Path,
+    base: &str,
+    title: &str,
+    taken: impl Fn(&str) -> bool,
+) -> io::Result<Worktree> {
     let root = PathBuf::from(git(repo, &["rev-parse", "--show-toplevel"])?);
     let parent = root
         .parent()
@@ -74,7 +100,8 @@ pub fn create(repo: &Path, base: &str, title: &str) -> io::Result<Worktree> {
         };
         let branch = format!("koudmen/{slug}");
         let path = parent.join(&slug);
-        let taken = path.exists()
+        let taken = taken(&slug)
+            || path.exists()
             || git(
                 &root,
                 &[
@@ -96,12 +123,23 @@ pub fn create(repo: &Path, base: &str, title: &str) -> io::Result<Worktree> {
     unreachable!("la boucle ne se termine qu'en trouvant un slug libre")
 }
 
-/// Supprime le worktree et sa branche.
-pub fn remove(repo: &Path, wt: &Worktree) -> io::Result<()> {
-    let path = wt.path.to_string_lossy().into_owned();
-    git(repo, &["worktree", "remove", "--force", &path])?;
-    git(repo, &["branch", "-D", &wt.branch])?;
-    Ok(())
+/// Retire le worktree en gardant sa branche. Refuse s'il contient des modifications non
+/// commitées : on ne perd jamais de travail.
+pub fn remove(repo: &Path, path: &Path) -> io::Result<()> {
+    if !path.exists() {
+        // Déjà supprimé à la main : on nettoie seulement la référence de Git.
+        return git(repo, &["worktree", "prune"]).map(drop);
+    }
+    git(repo, &["worktree", "remove", &path.to_string_lossy()]).map(drop)
+}
+
+/// Retire un worktree qui vient d'être créé, et sa branche (échec du lancement de l'agent).
+pub fn discard(repo: &Path, wt: &Worktree) -> io::Result<()> {
+    git(
+        repo,
+        &["worktree", "remove", "--force", &wt.path.to_string_lossy()],
+    )?;
+    git(repo, &["branch", "-D", &wt.branch]).map(drop)
 }
 
 /// Dépôt Git jetable pour les tests (dans un dossier temporaire unique).
@@ -142,35 +180,63 @@ mod tests {
     #[test]
     fn create_then_remove() {
         let repo = temp_repo("worktree");
-        let a = create(&repo, "main", "Ma tâche").expect("create");
+        let a = create(&repo, "main", "Ma tâche", |_| false).expect("create");
         assert_eq!(a.branch, "koudmen/ma-tache");
         assert!(a.path.join(".git").exists());
         assert!(a.path.ends_with(".koudmen-worktrees/ma-tache"));
 
-        let b = create(&repo, "main", "Ma tâche").expect("create bis");
+        let b = create(&repo, "main", "Ma tâche", |_| false).expect("create bis");
         assert_eq!(b.slug, "ma-tache-2");
 
-        remove(&repo, &a).expect("remove");
+        let c = create(&repo, "main", "Ma tâche", |slug| slug == "ma-tache-3").expect("create ter");
+        assert_eq!(c.slug, "ma-tache-4", "slug pris par une autre session");
+
+        // Retrait : la branche reste.
+        remove(&repo, &a.path).expect("remove");
         assert!(!a.path.exists());
-        assert!(
+        let branch = |b: &str| {
             git(
                 &repo,
                 &[
                     "rev-parse",
                     "--verify",
                     "--quiet",
-                    "refs/heads/koudmen/ma-tache"
-                ]
+                    &format!("refs/heads/{b}"),
+                ],
             )
-            .is_err()
+        };
+        assert!(branch("koudmen/ma-tache").is_ok());
+
+        // Modifications non commitées : refus.
+        std::fs::write(b.path.join("travail.txt"), "en cours").expect("écriture");
+        assert!(remove(&repo, &b.path).is_err());
+        assert!(b.path.exists());
+
+        // Abandon après un lancement raté : worktree et branche supprimés.
+        discard(&repo, &c).expect("discard");
+        assert!(!c.path.exists());
+        assert!(branch("koudmen/ma-tache-4").is_err());
+    }
+
+    #[test]
+    fn project_detection() {
+        let repo = temp_repo("detect");
+        let sub = repo.join("src");
+        std::fs::create_dir_all(&sub).expect("mkdir");
+        assert_eq!(
+            toplevel(&sub).expect("toplevel").canonicalize().ok(),
+            repo.canonicalize().ok()
         );
-        remove(&repo, &b).expect("remove bis");
+        assert_eq!(default_branch(&repo), "main");
+        assert!(
+            toplevel(&std::env::temp_dir()).is_err() || std::env::temp_dir().join(".git").exists()
+        );
     }
 
     #[test]
     fn unknown_base_branch_is_an_error() {
         let repo = temp_repo("badbase");
-        let err = create(&repo, "nope", "x").expect_err("base inconnue");
+        let err = create(&repo, "nope", "x", |_| false).expect_err("base inconnue");
         assert!(err.to_string().contains("git worktree add"));
     }
 }

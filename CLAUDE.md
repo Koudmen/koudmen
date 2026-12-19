@@ -25,25 +25,34 @@ visuelle : [`docs/maquette/`](docs/maquette/) (HTML statique ; `session.html` po
 
 | Crate | Rôle |
 | --- | --- |
-| `koudmen-proto` | Messages typés interface ↔ daemon (JSON, une ligne par message) |
-| `koudmen-daemon` | binaire `koudmend` (tokio) : sessions, worktrees, PTY |
-| `koudmen-app` | binaire `koudmen` : interface GPUI, terminal (`alacritty_terminal`) |
+| `koudmen-proto` | Messages typés interface ↔ daemon (JSON, une ligne par message), dossier de données, jeton |
+| `koudmen-store` | SQLite (`sqlx`, sans macros) : projets, sessions, événements ; migrations par `PRAGMA user_version` |
+| `koudmen-agents` | Trait `AgentAdapter` : Claude Code (hooks via `--settings`), commande générique |
+| `koudmen-daemon` | binaire `koudmend` (tokio) : projets, sessions, worktrees, PTY, hooks, événements |
+| `koudmen-app` | binaire `koudmen` : interface GPUI (Kanban, palette, terminal `alacritty_terminal`) |
 
-Protocole, sur une seule adresse TCP :
+Protocole v3, sur une seule adresse TCP locale. Chaque connexion commence par
+`Hello { protocol, token }` : le jeton est dans `<data_dir>/token` (0600), créé par le daemon.
+`data_dir` : `KOUDMEN_DATA_DIR`, sinon `~/Library/Application Support/Koudmen` (macOS),
+`~/.local/share/koudmen` (Linux, WSL2). Sous Windows, l'interface lit le jeton par `wsl.exe`.
 
-- **Connexion de commandes** : `Hello`, puis requêtes/réponses JSON ligne à ligne
-  (`CreateSession`, `ListSessions`, `StopSession`).
-- **Connexion terminal** (une par session affichée) : `Hello`, `AttachTerminal { id }`, réponse
-  `Attached`, puis le daemon envoie les **octets bruts du PTY** (historique rejoué d'abord) ;
-  le client envoie des lignes JSON `TerminalInput` / `Resize`. Plusieurs clients peuvent
-  s'attacher ; la session survit à la fermeture de l'interface.
+- **Commandes** (requête/réponse) : projets (`AddProject`, `ListProjects`, `RemoveProject`),
+  sessions (`CreateSession`, `StopSession`, `ResumeSession`, `RemoveSession`, `ListSessions`).
+- **Événements** (`Subscribe`) : `Snapshot`, puis `Session`, `SessionRemoved`, `Projects`.
+- **Terminal** (`AttachTerminal`) : octets bruts du PTY (historique rejoué d'abord) ;
+  `TerminalInput` / `Resize` en retour. Plusieurs clients ; la session survit à l'interface.
+- **Hooks** : Claude Code est lancé avec `--settings` (hooks `UserPromptSubmit`, `PreToolUse`,
+  `PostToolUse`, `Notification`, `Stop`) qui appellent `koudmend hook --addr A <session>` ; le
+  daemon passe la session en Running ⇄ WaitingForUser. Agents sans hooks : inactivité > 30 s.
 
-Session : `git worktree add -b koudmen/<slug> <repo>/../.koudmen-worktrees/<slug> <base>`, puis
-l'agent dans un PTY (`portable-pty`). États : Running tant que le process vit, Done (code 0) ou
-Failed sinon, Stopped après `StopSession`. Machine complète dans `SessionState`.
+Session : `git worktree add -b koudmen/<slug> <repo>/../.koudmen-worktrees/<slug> <base>`, agent
+dans un PTY (`portable-pty`), conversation Claude identifiée par `--session-id` et reprise par
+`--resume`. Done (code 0), Failed (sinon), Stopped (à la demande ou au redémarrage du daemon,
+reprenable). `RemoveSession` retire le worktree sans `--force` (refus si modifications non
+commitées) et garde la branche. Au plus `--max-sessions` (4) sessions actives.
 
-L'agent est configurable : `koudmend [--addr ADDR] [--version] [-- commande args…]` (défaut :
-`claude`). Le daemon complète le PATH des agents (`~/.local/bin`, `/opt/homebrew/bin`…) car,
+L'agent est celui du projet (`claude` par défaut). `koudmend [--addr ADDR] [--max-sessions N]
+[--version] [-- commande args…]` : après `--`, une commande imposée à toutes les sessions (tests). Le daemon complète le PATH des agents (`~/.local/bin`, `/opt/homebrew/bin`…) car,
 lancé depuis un menu, il n'hérite que d'un PATH minimal.
 
 Paquets (cargo-packager, config dans `crates/koudmen-app/Cargo.toml`) : `koudmend` est livré avec
@@ -51,15 +60,14 @@ Paquets (cargo-packager, config dans `crates/koudmen-app/Cargo.toml`) : `koudmen
 tourne dans WSL2 (archive `koudmend-x86_64-unknown-linux-gnu.tar.gz`).
 
 À venir, d'après `docs/ARCHITECTURE.md` (ne pas implémenter avant l'étape concernée) :
-`koudmen-agents` (trait `AgentAdapter`, hooks de Claude Code pour détecter l'état),
 `koudmen-orchestrator` (`petgraph`), `koudmen-git` (`gix`), `koudmen-store` (`sqlx`, SQLite),
 `koudmen-box` (conteneurs rootless, `libcontainer` + `oci-client`), `koudmen-scm` (`octocrab`,
-Azure DevOps), flux d'événements par projet, palette `Ctrl+K`, Kanban. Le document nomme la crate
+Azure DevOps). Le document nomme la crate
 du daemon `koudmend` ; ici c'est `koudmen-daemon`, binaire `koudmend`.
 
-Écarts connus avec le document : le daemon écoute en TCP local sans jeton de session (le document
-prévoit une socket Unix sous Linux et un jeton pour WSL2) ; Inter et JetBrains Mono ne sont pas
-embarquées (polices du système).
+Écarts connus avec le document : TCP local avec jeton partout (pas de socket Unix sous Linux) ;
+Inter et JetBrains Mono ne sont pas embarquées (polices du système) ; `koudmen-git` (`gix`) pas
+encore extrait, le CLI `git` suffit aux worktrees.
 
 Look (maquette) : thème sombre dense, texte de base 13 px. Fond `#0E1013`, barres et colonne
 `#111317`, panneaux `#15181D`, bordures `#262A31`, contrôles `#1B1F25` bordés de `#2E333B`,

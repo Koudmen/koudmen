@@ -1,10 +1,14 @@
-//! Connexions au daemon : commandes (bloquantes, courtes) et flux terminal.
+//! Connexions au daemon : commandes (bloquantes, courtes), flux d'événements, flux terminal.
+//!
+//! Chaque connexion commence par `Hello` avec le jeton du daemon : lu dans son dossier de
+//! données (macOS, Linux), ou dans WSL2 par `wsl.exe` (Windows).
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::Mutex;
 use std::time::Duration;
 
-use koudmen_proto::{PROTOCOL_VERSION, Request, Response, SessionSummary, TerminalInput};
+use koudmen_proto::{Event, PROTOCOL_VERSION, Request, Response, TerminalInput};
 
 const TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -12,18 +16,41 @@ const TIMEOUT: Duration = Duration::from_secs(3);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnState {
     Connecting,
-    Connected { version: String },
-    Unreachable { error: String },
+    Connected {
+        version: String,
+        max_sessions: usize,
+    },
+    Unreachable {
+        error: String,
+    },
 }
 
-fn connect(addr: &str) -> io::Result<BufReader<TcpStream>> {
-    let sock = addr
-        .to_socket_addrs()?
-        .next()
-        .ok_or_else(|| io::Error::other(format!("adresse invalide : {addr}")))?;
-    let stream = TcpStream::connect_timeout(&sock, TIMEOUT)?;
-    stream.set_nodelay(true)?;
-    Ok(BufReader::new(stream))
+/// Lit le jeton du daemon. Sous Windows, il vit dans WSL2.
+fn fetch_token() -> io::Result<String> {
+    if let Some(token) = koudmen_proto::read_token() {
+        return Ok(token);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let out = std::process::Command::new("wsl.exe")
+            .args([
+                "-e",
+                "sh",
+                "-c",
+                r#"cat "${XDG_DATA_HOME:-$HOME/.local/share}/koudmen/token""#,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()?;
+        let token = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        if out.status.success() && !token.is_empty() {
+            return Ok(token);
+        }
+    }
+    Err(io::Error::other(
+        "jeton du daemon introuvable : koudmend a-t-il déjà démarré ?",
+    ))
 }
 
 fn send_line<T: serde::Serialize>(stream: &mut TcpStream, msg: &T) -> io::Result<()> {
@@ -32,59 +59,133 @@ fn send_line<T: serde::Serialize>(stream: &mut TcpStream, msg: &T) -> io::Result
     stream.write_all(&out)
 }
 
-fn call(conn: &mut BufReader<TcpStream>, request: &Request) -> io::Result<Response> {
-    send_line(conn.get_mut(), request)?;
-    let mut reply = String::new();
-    if conn.read_line(&mut reply)? == 0 {
+fn read_line<T: for<'de> serde::Deserialize<'de>>(
+    conn: &mut BufReader<TcpStream>,
+) -> io::Result<T> {
+    let mut line = String::new();
+    if conn.read_line(&mut line)? == 0 {
         return Err(io::Error::other("le daemon a fermé la connexion"));
     }
-    match serde_json::from_str(&reply).map_err(io::Error::other)? {
+    serde_json::from_str(&line).map_err(io::Error::other)
+}
+
+fn call(conn: &mut BufReader<TcpStream>, request: &Request) -> io::Result<Response> {
+    send_line(conn.get_mut(), request)?;
+    match read_line(conn)? {
         Response::Error { message } => Err(io::Error::other(message)),
         response => Ok(response),
     }
 }
 
-/// Ouvre une connexion et la salue ; renvoie la version du daemon.
-fn hello(addr: &str) -> io::Result<(BufReader<TcpStream>, String)> {
-    let mut conn = connect(addr)?;
-    conn.get_ref().set_read_timeout(Some(TIMEOUT))?;
-    match call(
-        &mut conn,
-        &Request::Hello {
-            protocol: PROTOCOL_VERSION,
-        },
-    )? {
-        Response::Welcome { daemon_version, .. } => Ok((conn, daemon_version)),
-        other => Err(io::Error::other(format!("réponse inattendue : {other:?}"))),
-    }
+pub struct Client {
+    addr: String,
+    token: Mutex<Option<String>>,
 }
 
-/// Un aller-retour complet : état de la connexion et liste des sessions.
-pub fn poll(addr: &str) -> (ConnState, Vec<SessionSummary>) {
-    let result = hello(addr).and_then(|(mut conn, version)| {
-        match call(&mut conn, &Request::ListSessions)? {
-            Response::Sessions { sessions } => Ok((version, sessions)),
-            other => Err(io::Error::other(format!("réponse inattendue : {other:?}"))),
+impl Client {
+    pub fn new(addr: String) -> Self {
+        Self {
+            addr,
+            token: Mutex::new(None),
         }
-    });
-    match result {
-        Ok((version, sessions)) => (ConnState::Connected { version }, sessions),
-        Err(err) => (
-            ConnState::Unreachable {
-                error: err.to_string(),
-            },
-            Vec::new(),
-        ),
+    }
+
+    pub fn addr(&self) -> &str {
+        &self.addr
+    }
+
+    fn token(&self) -> io::Result<String> {
+        let mut cached = self.token.lock().map_err(|_| io::Error::other("verrou"))?;
+        if let Some(t) = cached.as_ref() {
+            return Ok(t.clone());
+        }
+        let t = fetch_token()?;
+        *cached = Some(t.clone());
+        Ok(t)
+    }
+
+    /// Ouvre une connexion saluée ; renvoie aussi la version et la limite du daemon.
+    fn hello(&self) -> io::Result<(BufReader<TcpStream>, ConnState)> {
+        let sock = self
+            .addr
+            .to_socket_addrs()?
+            .next()
+            .ok_or_else(|| io::Error::other(format!("adresse invalide : {}", self.addr)))?;
+        let stream = TcpStream::connect_timeout(&sock, TIMEOUT)?;
+        stream.set_nodelay(true)?;
+        stream.set_read_timeout(Some(TIMEOUT))?;
+        let mut conn = BufReader::new(stream);
+        let hello = Request::Hello {
+            protocol: PROTOCOL_VERSION,
+            token: self.token()?,
+        };
+        match call(&mut conn, &hello) {
+            Ok(Response::Welcome {
+                daemon_version,
+                max_sessions,
+                ..
+            }) => Ok((
+                conn,
+                ConnState::Connected {
+                    version: daemon_version,
+                    max_sessions,
+                },
+            )),
+            Ok(other) => Err(io::Error::other(format!("réponse inattendue : {other:?}"))),
+            Err(e) => {
+                // Jeton périmé (daemon réinstallé…) : on le relira à la prochaine tentative.
+                if let Ok(mut t) = self.token.lock() {
+                    *t = None;
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// Requête simple sur une connexion neuve.
+    pub fn request(&self, request: &Request) -> io::Result<Response> {
+        let (mut conn, _) = self.hello()?;
+        // Création et reprise lancent git et l'agent : on laisse plus de temps.
+        conn.get_ref()
+            .set_read_timeout(Some(Duration::from_secs(60)))?;
+        call(&mut conn, request)
+    }
+
+    /// S'abonne : renvoie l'état de la connexion et la connexion qui livrera les [`Event`].
+    pub fn subscribe(&self) -> io::Result<(ConnState, Events)> {
+        let (mut conn, state) = self.hello()?;
+        match call(&mut conn, &Request::Subscribe)? {
+            Response::Subscribed => {}
+            other => return Err(io::Error::other(format!("réponse inattendue : {other:?}"))),
+        }
+        conn.get_ref().set_read_timeout(None)?;
+        Ok((state, Events(conn)))
+    }
+
+    pub fn attach(&self, id: &str) -> io::Result<TerminalStream> {
+        let (mut conn, _) = self.hello()?;
+        match call(&mut conn, &Request::AttachTerminal { id: id.to_owned() })? {
+            Response::Attached { .. } => {}
+            other => return Err(io::Error::other(format!("réponse inattendue : {other:?}"))),
+        }
+        conn.get_ref().set_read_timeout(None)?;
+        let writer = TerminalWriter(conn.get_ref().try_clone()?);
+        // Le BufReader peut déjà contenir les premiers octets du PTY : on le garde comme lecteur.
+        Ok(TerminalStream {
+            reader: Box::new(conn),
+            writer,
+        })
     }
 }
 
-/// Requête simple sur une connexion neuve (création, arrêt).
-pub fn request(addr: &str, request: &Request) -> io::Result<Response> {
-    let (mut conn, _) = hello(addr)?;
-    // La création d'une session lance git : on laisse plus de temps.
-    conn.get_ref()
-        .set_read_timeout(Some(Duration::from_secs(60)))?;
-    call(&mut conn, request)
+/// Flux d'événements d'un abonnement.
+pub struct Events(BufReader<TcpStream>);
+
+impl Iterator for Events {
+    type Item = io::Result<Event>;
+    fn next(&mut self) -> Option<Self::Item> {
+        Some(read_line(&mut self.0))
+    }
 }
 
 /// Lance le `koudmend` livré à côté de l'interface (macOS, Linux). Sous Windows, le daemon
@@ -132,76 +233,82 @@ impl TerminalWriter {
     }
 }
 
-pub fn attach(addr: &str, id: &str) -> io::Result<TerminalStream> {
-    let (mut conn, _) = hello(addr)?;
-    match call(&mut conn, &Request::AttachTerminal { id: id.to_owned() })? {
-        Response::Attached { .. } => {}
-        other => return Err(io::Error::other(format!("réponse inattendue : {other:?}"))),
-    }
-    conn.get_ref().set_read_timeout(None)?;
-    let writer = TerminalWriter(conn.get_ref().try_clone()?);
-    // Le BufReader peut déjà contenir les premiers octets du PTY : on le garde comme lecteur.
-    Ok(TerminalStream {
-        reader: Box::new(conn),
-        writer,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use koudmen_proto::SessionState;
     use std::net::TcpListener;
 
+    fn client(addr: String) -> Client {
+        let c = Client::new(addr);
+        *c.token.lock().expect("verrou") = Some("jeton".into());
+        c
+    }
+
     #[test]
-    fn unreachable_daemon_is_reported() {
+    fn unreachable_daemon_is_an_error() {
         // Un port qu'on vient de libérer : personne n'écoute.
         let addr = TcpListener::bind("127.0.0.1:0")
             .and_then(|l| l.local_addr())
             .expect("port")
             .to_string();
-        let (state, sessions) = poll(&addr);
-        assert!(matches!(state, ConnState::Unreachable { .. }), "{state:?}");
-        assert!(sessions.is_empty());
+        assert!(client(addr).subscribe().is_err());
     }
 
     #[test]
-    fn connected_daemon_lists_sessions() {
+    fn subscription_delivers_events_and_refused_token_is_forgotten() {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let addr = listener.local_addr().expect("addr").to_string();
         std::thread::spawn(move || {
-            let (stream, _) = listener.accept().expect("accept");
-            let mut conn = BufReader::new(stream);
-            let replies = [
-                Response::Welcome {
+            // 1re connexion : jeton refusé. 2e : abonnement accepté.
+            for accept in [false, true] {
+                let (stream, _) = listener.accept().expect("accept");
+                let mut conn = BufReader::new(stream);
+                let hello: Request = read_line(&mut conn).expect("hello");
+                assert!(matches!(
+                    hello,
+                    Request::Hello {
+                        protocol: PROTOCOL_VERSION,
+                        ..
+                    }
+                ));
+                if !accept {
+                    let _ = send_line(
+                        conn.get_mut(),
+                        &Response::Error {
+                            message: "jeton refusé".into(),
+                        },
+                    );
+                    continue;
+                }
+                let welcome = Response::Welcome {
                     protocol: PROTOCOL_VERSION,
                     daemon_version: "9.9".into(),
-                },
-                Response::Sessions {
-                    sessions: vec![SessionSummary {
-                        id: "a".into(),
-                        title: "A".into(),
-                        branch: "koudmen/a".into(),
-                        worktree: "/w/a".into(),
-                        state: SessionState::Running,
-                        agent: "claude".into(),
-                        started_at: 0,
-                    }],
-                },
-            ];
-            for reply in replies {
-                let mut line = String::new();
-                conn.read_line(&mut line).expect("read");
-                send_line(conn.get_mut(), &reply).expect("write");
+                    max_sessions: 4,
+                };
+                send_line(conn.get_mut(), &welcome).expect("welcome");
+                let _: Request = read_line(&mut conn).expect("subscribe");
+                send_line(conn.get_mut(), &Response::Subscribed).expect("subscribed");
+                let snapshot = Event::Snapshot {
+                    projects: vec![],
+                    sessions: vec![],
+                };
+                send_line(conn.get_mut(), &snapshot).expect("snapshot");
             }
         });
-        let (state, sessions) = poll(&addr);
+        let c = client(addr);
+        let err = c.subscribe().err().expect("jeton refusé");
+        assert!(err.to_string().contains("jeton"));
+        assert!(c.token.lock().expect("verrou").is_none(), "jeton oublié");
+        *c.token.lock().expect("verrou") = Some("jeton".into());
+        let (state, mut events) = c.subscribe().expect("abonnement");
         assert_eq!(
             state,
             ConnState::Connected {
-                version: "9.9".into()
+                version: "9.9".into(),
+                max_sessions: 4
             }
         );
-        assert_eq!(sessions[0].id, "a");
+        assert!(matches!(events.next(), Some(Ok(Event::Snapshot { .. }))));
+        assert!(matches!(events.next(), Some(Err(_))), "fin du flux");
     }
 }
