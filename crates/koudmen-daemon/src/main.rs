@@ -132,17 +132,18 @@ async fn serve(config: Config) -> Result<(), String> {
     let store = Store::open(&dir.join("koudmen.db"))
         .await
         .map_err(|e| format!("base {} : {e}", dir.join("koudmen.db").display()))?;
-    let addr = config.addr.clone();
-    let listener = TcpListener::bind(&addr)
-        .await
-        .map_err(|e| format!("écoute sur {addr} : {e}"))?;
     let agent = config
         .agent_override
         .as_ref()
         .map_or("agent du projet".to_owned(), |(p, a)| {
             format!("{p} {}", a.join(" "))
         });
+    let addr = config.addr.clone();
     let daemon = Daemon::open(store, config).await?;
+    // On n'écoute qu'une fois prêt : une connexion acceptée est une connexion servie.
+    let listener = TcpListener::bind(&addr)
+        .await
+        .map_err(|e| format!("écoute sur {addr} : {e}"))?;
     daemon.watch_idle();
     tracing::info!(
         "koudmend {} à l'écoute sur {addr}, données dans {} ({agent}, {} sessions actives au plus)",
