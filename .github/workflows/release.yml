@@ -69,7 +69,9 @@ jobs:
             sed -i "0,/^version = \".*\"/s//version = \"${VERSION%%-*}\"/" Cargo.toml
             cargo packager --release -p koudmen-app --target ${{ matrix.target }} --formats wix
             git checkout Cargo.toml
-            for f in $(find target -name "*_${VERSION%%-*}_*.msi"); do mv "$f" "${f/_${VERSION%%-*}_/_${VERSION}_}"; done
+            if [ "$VERSION" != "${VERSION%%-*}" ]; then
+              for f in $(find target -name "*_${VERSION%%-*}_*.msi"); do mv "$f" "${f/_${VERSION%%-*}_/_${VERSION}_}"; done
+            fi
           else
             cargo packager --release -p koudmen-app --target ${{ matrix.target }} --formats ${{ matrix.formats }}
           fi

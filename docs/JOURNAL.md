@@ -195,3 +195,9 @@
   de l'image. Compilé sur Ubuntu (glibc 2.43), ses hooks échouent dans `debian:bookworm-slim`
   (2.36) ; celui de la release passe. À documenter, ou à lier statiquement (musl) plus tard.
 - Pas vérifié : contrôle visuel de l'interface, PR et CI (dépôt de test sans remote GitHub).
+
+## 2026-12-19 — publication de la 1.0.0
+
+- Validée par Jessie après les essais sur macOS et Windows + WSL2. Version 1.0.0, CHANGELOG
+  regroupé, README mis à jour (liens `releases/latest`). Workflow Release : le `.msi` n'est
+  renommé que pour une préversion (`mv` d'un fichier sur lui-même échouait).

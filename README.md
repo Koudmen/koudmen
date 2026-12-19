@@ -6,9 +6,9 @@
 
 > *Koudmen*, en créole antillais (de « coup de main ») : on se rassemble pour faire un travail ensemble.
 
-**Préversion 0.1.0-alpha.1.** Elle sait une chose : piloter une session Claude Code dans un worktree Git, depuis un terminal intégré, via le daemon. Le reste (Kanban, sessions parallèles orchestrées, conteneurs, PR) arrive aux étapes suivantes.
+**Version 1.0.0.** Kanban des sessions, orchestrateur qui découpe un objectif en tâches, terminaux intégrés, diff commenté, boucle PR/CI, suivi des tokens, services de dev et bac à sable rootless par session (Linux et WSL2).
 
-## Installer la préversion
+## Installer
 
 Télécharge le paquet de ton système sur [koudmen.github.io](https://koudmen.github.io) ou dans les [releases](https://github.com/Koudmen/koudmen/releases). Il te faut [Claude Code](https://claude.com/claude-code) installé (`claude` dans le PATH) et connecté à **ton** compte Claude, ainsi que `git`. Koudmen lance le binaire officiel `claude` : il ne touche jamais à tes identifiants.
 
@@ -17,7 +17,7 @@ Télécharge le paquet de ton système sur [koudmen.github.io](https://koudmen.g
 1. Installe `Koudmen_…_x64-setup.exe` (ou le `.msi`). SmartScreen avertit : « Informations complémentaires › Exécuter quand même ».
 2. Dans WSL2 (Ubuntu), installe le daemon et Claude Code :
    ```sh
-   curl -LO https://github.com/Koudmen/koudmen/releases/download/v0.1.0-alpha.1/koudmend-x86_64-unknown-linux-gnu.tar.gz
+   curl -LO https://github.com/Koudmen/koudmen/releases/latest/download/koudmend-x86_64-unknown-linux-gnu.tar.gz
    mkdir -p ~/.local/bin && tar -xzf koudmend-x86_64-unknown-linux-gnu.tar.gz -C ~/.local/bin
    ~/.local/bin/koudmend
    ```
@@ -50,13 +50,14 @@ Il faut `uidmap` et une plage d'identifiants subordonnés (souvent déjà là) :
 
 Raccourcis : `Cmd+N` (macOS) ou `Ctrl+Maj+N` pour une nouvelle session, `Cmd+V` ou `Ctrl+Maj+V` pour coller dans le terminal.
 
-## Ce que Koudmen fera
+## Ce que fait Koudmen
 
-- Un **agent orchestrateur** découpe un objectif en tâches et lance un worker par tâche (Claude Code, Codex, Aider…).
+- Un **agent orchestrateur** découpe un objectif en tâches et lance un worker par tâche, dans la limite du parallélisme choisi.
 - Un **tableau Kanban** dont les colonnes suivent l'état réel : en cours, attend ton action, à corriger, en revue, prêt à merger.
-- Des **terminaux intégrés** rendus par le GPU, et un diff avec commentaires renvoyés au worker.
-- Des **conteneurs OCI rootless** (bibliothèque du runtime youki) pour isoler chaque agent et lancer PostgreSQL, Redis… par worktree, sans Docker.
+- Des **terminaux intégrés**, et un diff avec commentaires renvoyés au worker.
+- Des **conteneurs OCI rootless** (bibliothèque du runtime youki) : PostgreSQL, Redis… par worktree, et l'agent dans un bac à sable qui ne voit que son worktree, sans Docker (Linux et WSL2).
 - La **boucle CI/PR** : échecs de CI, commentaires de revue et conflits renvoyés au worker propriétaire de la branche.
+- Le **suivi des tokens** par session et l'alerte quand le quota de l'abonnement est atteint.
 
 ## Architecture
 

@@ -3,9 +3,34 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
-## [Non publié] — essais réels sur macOS
+## [1.0.0] — 2026-12-19
 
-### Corrigé
+Première version stable : tout le périmètre v1 de `docs/ARCHITECTURE.md`. Testée en conditions
+réelles sur macOS (Apple Silicon) et sur Windows 11 + WSL2 (Ubuntu 26.04), avec le vrai
+Claude Code.
+
+### Essais réels sous Windows + WSL2
+
+#### Corrigé
+
+- « Trust this repository? » (Claude Code 2.1.353) reconnue : la session passe en « Attend ton
+  action ».
+- Tout dialogue « enter to confirm » de Claude Code (qui bloque l'agent sans hook) passe la
+  session en attente.
+- Bac à sable : plus d'« Auto-update failed » à chaque lancement (`DISABLE_AUTOUPDATER=1`, le
+  binaire `claude` y est en lecture seule).
+
+#### Limites
+
+- Dans le bac à sable, `koudmend` (hooks) doit tourner avec la glibc de l'image : celui des
+  releases (compilé sur Ubuntu 22.04) passe dans `debian:bookworm` ; un `koudmend` compilé sur
+  une distribution plus récente, non.
+- L'ouverture de PR et le suivi de CI n'ont pas été rejoués sur un vrai dépôt GitHub depuis les
+  tests automatiques.
+
+### Essais réels sur macOS
+
+#### Corrigé
 
 - Premier lancement dans un dépôt : la question de confiance de Claude Code passe la session en
   « Attend ton action » (avant, rien ne la signalait et l'agent finissait en échec si on
@@ -13,9 +38,9 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - Les tokens de la dernière réponse sont comptés (Claude Code l'écrit juste après le hook de fin
   de tour : second relevé 3 s plus tard).
 
-## [Non publié] — étape 2d-2 : bac à sable de l'agent
+### Étape 2d-2 : bac à sable de l'agent
 
-### Ajouté
+#### Ajouté
 
 - **Bac à sable** (`[sandbox]` de `koudmen.toml`) : l'agent tourne dans un conteneur rootless
   qui ne voit que son worktree, sa configuration Claude et les dossiers déclarés dans
@@ -25,13 +50,13 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
   Ubuntu…).
 - Vue Conteneurs : bacs à sable et services ; pastille « bac à sable » sur les sessions.
 
-### Limites
+#### Limites
 
 - Pas encore de réseau restreint pour le bac à sable (le réseau est celui de l'hôte).
 
-## [Non publié] — étape 2d-1 : services de dev (koudmen-box)
+### Étape 2d-1 : services de dev (koudmen-box)
 
-### Ajouté
+#### Ajouté
 
 - **koudmen-box** : conteneurs rootless sans Docker ni démon root (`libcontainer`, la
   bibliothèque de youki), Linux et WSL2. Images tirées depuis Docker Hub, GHCR ou un registre
@@ -45,15 +70,15 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - **Vue Conteneurs** (`docs/maquette/conteneurs.html`) : runtime, hôte, services en marche,
   `koudmen.toml` du projet ; pastilles « box · postgres :54321 » sur les sessions.
 
-### Limites
+#### Limites
 
 - Services sur le réseau de l'hôte (chacun sur un port libre) ; isolation réseau à venir.
 - Prérequis : `uidmap` et une plage dans `/etc/subuid` (présente par défaut pour le premier
   utilisateur d'Ubuntu), systemd utilisateur (actif par défaut dans WSL2 récent).
 
-## [Non publié] — étape 2c : orchestrateur
+### Étape 2c : orchestrateur
 
-### Ajouté
+#### Ajouté
 
 - **Objectifs** (`docs/maquette/objectif.html`) : décris ce que tu veux obtenir, l'orchestrateur
   le découpe en tâches avec leurs dépendances (Claude Code en mode headless, lecture seule du
@@ -65,9 +90,9 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - **Kanban** : « Objectif en cours » et avancement (« 1 PR mergée sur 3 »), comme la maquette.
 - Sans orchestrateur (crédit épuisé, ou par choix) : les tâches s'ajoutent à la main.
 
-## [Non publié] — étape 2b : coûts et quotas
+### Étape 2b : coûts et quotas
 
-### Ajouté
+#### Ajouté
 
 - **Tokens par session**, lus dans le transcript local de Claude Code à chaque fin de tour :
   sur les cartes, dans l'en-tête de session (« 7 min · 41 k tokens ») et en total dans la barre
@@ -76,9 +101,9 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
   your 5-hour limit », « Usage limit reached », « Approaching usage limit »), la session passe
   en « Attend ton action » avec ce message, et une notification système part.
 
-## [Non publié] — étape 2a : PR, CI et revue
+### Étape 2a : PR, CI et revue
 
-### Ajouté
+#### Ajouté
 
 - **Diff de la session** (panneau Diff de la maquette) : commits, modifications en cours et
   nouveaux fichiers par rapport à la branche de base. Un clic sur une ligne la commente : le
@@ -94,13 +119,13 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - **Journal** de la session : hooks, changements d'état, messages, PR.
 - Nouvelles crates `koudmen-git` (worktrees, diff) et `koudmen-scm` (PR, CI).
 
-### Limites
+#### Limites
 
 - GitHub seulement (Azure DevOps à venir).
 
-## [Non publié] — étape 1 (MVP)
+### Étape 1 (MVP)
 
-### Ajouté
+#### Ajouté
 
 - **Kanban** (`docs/maquette/index.html`) : colonnes En cours, Attend ton action, À corriger,
   En revue, Prêt à merger, Terminé ; cartes avec agent, branche, durée ; actions Ouvrir,
@@ -118,7 +143,7 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
   daemon ; les sessions interrompues se reprennent (`claude --resume`).
 - **Jeton de session** : le daemon refuse toute connexion sans le jeton de son dossier de données.
 
-### Modifié
+#### Modifié
 
 - Protocole v3 : l'interface est notifiée par un flux d'événements (fini le sondage).
 - Retirer une session supprime son worktree mais garde sa branche, et refuse s'il reste des
@@ -150,4 +175,5 @@ Première préversion : l'étape 0, une session Claude Code pilotée dans un ter
 - La liste des sessions est interrogée chaque seconde ; elle n'est pas conservée au redémarrage
   du daemon.
 
+[1.0.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.0.0
 [0.1.0-alpha.1]: https://github.com/Koudmen/koudmen/releases/tag/v0.1.0-alpha.1
