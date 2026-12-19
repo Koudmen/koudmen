@@ -1106,10 +1106,14 @@ impl Koudmen {
             .clone()
             .filter(|_| !waiting)
             .unwrap_or_else(|| state_label(s.state).to_owned());
-        let when = if s.state.is_terminal() {
-            None
-        } else {
-            elapsed(s.started_at)
+        let when = match (
+            elapsed(s.started_at).filter(|_| !s.state.is_terminal()),
+            s.usage
+                .as_ref()
+                .map(|u| format_tokens(tokens(u)).replace(" tokens", "")),
+        ) {
+            (Some(t), Some(u)) => Some(format!("{t} · {u}")),
+            (t, u) => t.or(u),
         };
         let id = s.id.clone();
         let mut pills = div()
@@ -1331,10 +1335,12 @@ impl Koudmen {
             .child(pill(s.branch.clone()).font_family(MONO))
             .child(pill(agent_label(&s.agent)))
             .child(pill(self.project_name(&s.project_id)));
-        if !s.state.is_terminal()
-            && let Some(e) = elapsed(s.started_at)
-        {
-            pills = pills.child(pill(e));
+        let time = elapsed(s.started_at).filter(|_| !s.state.is_terminal());
+        let used = s.usage.as_ref().map(|u| format_tokens(tokens(u)));
+        match (time, used) {
+            (Some(t), Some(u)) => pills = pills.child(pill(format!("{t} · {u}"))),
+            (Some(x), None) | (None, Some(x)) => pills = pills.child(pill(x)),
+            (None, None) => {}
         }
         if let Some(pr) = &s.pr {
             pills = pills.child(pr_pill(pr));
@@ -1858,6 +1864,12 @@ impl Koudmen {
             .iter()
             .filter(|s| s.state == SessionState::WaitingForUser)
             .count();
+        let total_tokens: u64 = self
+            .sessions
+            .iter()
+            .filter_map(|s| s.usage.as_ref())
+            .map(tokens)
+            .sum();
         div()
             .h(px(STATUS_H))
             .flex_none()
@@ -1880,6 +1892,9 @@ impl Koudmen {
                 self.sessions.len(),
                 if self.sessions.len() > 1 { "s" } else { "" }
             ))
+            .when(total_tokens > 0, |d| {
+                d.child(format!("{} au total", format_tokens(total_tokens)))
+            })
             .when(waiting > 0, |d| {
                 d.child(div().text_color(rgb(ACCENT)).child(format!(
                     "{waiting} attend{} ton action",

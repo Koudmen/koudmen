@@ -264,3 +264,134 @@ mod tests {
         assert_eq!(shell_quote("it's"), r"'it'\''s'");
     }
 }
+
+/// Additionne les tokens d'un transcript de Claude Code (JSONL). Un même message apparaît sur
+/// plusieurs lignes (un bloc de contenu par ligne) : on garde la dernière par identifiant.
+pub fn transcript_usage(jsonl: &str) -> koudmen_proto::Usage {
+    let mut by_id: std::collections::HashMap<String, koudmen_proto::Usage> = Default::default();
+    for line in jsonl.lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let Some(m) = v.get("message").filter(|m| m.get("usage").is_some()) else {
+            continue;
+        };
+        let u = &m["usage"];
+        let n = |k: &str| u.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
+        let id = m
+            .get("id")
+            .and_then(|i| i.as_str())
+            .map_or_else(|| format!("ligne-{}", by_id.len()), str::to_owned);
+        by_id.insert(
+            id,
+            koudmen_proto::Usage {
+                input: n("input_tokens"),
+                output: n("output_tokens"),
+                cache_read: n("cache_read_input_tokens"),
+                cache_write: n("cache_creation_input_tokens"),
+            },
+        );
+    }
+    by_id
+        .values()
+        .fold(koudmen_proto::Usage::default(), |a, u| {
+            koudmen_proto::Usage {
+                input: a.input + u.input,
+                output: a.output + u.output,
+                cache_read: a.cache_read + u.cache_read,
+                cache_write: a.cache_write + u.cache_write,
+            }
+        })
+}
+
+/// Retire les séquences d'échappement ANSI (couleurs, déplacements) d'une sortie de terminal.
+pub fn strip_ansi(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\x1b' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            // CSI : jusqu'à la lettre finale. Un déplacement horizontal devient une espace.
+            Some('[') => {
+                for f in chars.by_ref() {
+                    if f.is_ascii_alphabetic() || f == '~' {
+                        if f == 'G' || f == 'C' {
+                            out.push(' ');
+                        }
+                        break;
+                    }
+                }
+            }
+            // OSC : jusqu'à BEL ou ESC \.
+            Some(']') => {
+                while let Some(f) = chars.next() {
+                    if f == '\x07' || (f == '\x1b' && chars.next_if_eq(&'\\').is_some()) {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Annonce de limite d'usage de l'abonnement dans la sortie de Claude Code, s'il y en a une.
+pub fn quota_notice(screen: &str) -> Option<String> {
+    screen
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|l| !l.is_empty())
+        .find(|l| {
+            let l = l.to_lowercase();
+            l.contains("usage limit")
+                || (l.contains("hit your") && l.contains("limit"))
+                || l.contains("approaching") && (l.contains("limit") || l.contains("usage"))
+        })
+        .map(|l| {
+            let l = l.trim_start_matches(|c: char| !c.is_alphanumeric());
+            format!("Quota de l'abonnement : {l}")
+        })
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+
+    #[test]
+    fn transcript_usage_deduplicates_messages() {
+        let jsonl = r#"{"type":"user","message":{"role":"user","content":"x"}}
+{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":10,"output_tokens":1,"cache_read_input_tokens":100}}}
+{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":100}}}
+{"type":"assistant","message":{"id":"m2","usage":{"input_tokens":3,"output_tokens":7,"cache_creation_input_tokens":40}}}
+pas du json"#;
+        let u = transcript_usage(jsonl);
+        assert_eq!(
+            (u.input, u.output, u.cache_read, u.cache_write),
+            (13, 12, 100, 40)
+        );
+        assert_eq!(u.total(), 165);
+    }
+
+    #[test]
+    fn quota_messages_are_spotted() {
+        let raw = b"\x1b[3G\x1b[38;2;255;0;0m\xe2\x8e\xbf\x1b[6GYou've\x1b[13Ghit\x1b[17Gyour\x1b[22G5-hour\x1b[29Glimit\x1b[0m\r\n";
+        let screen = strip_ansi(raw);
+        assert!(
+            screen.contains("You've hit your 5-hour limit"),
+            "{screen:?}"
+        );
+        assert_eq!(
+            quota_notice(&screen).as_deref(),
+            Some("Quota de l'abonnement : You've hit your 5-hour limit")
+        );
+        assert!(quota_notice("⚠ Usage limit reached · limit resets 5:30pm").is_some());
+        assert!(quota_notice("Approaching usage limit · resets at 5:30pm").is_some());
+        assert_eq!(quota_notice("Read src/limit.rs\nTout va bien"), None);
+        assert_eq!(strip_ansi(b"\x1b]0;titre\x07ok"), "ok");
+    }
+}

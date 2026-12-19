@@ -92,6 +92,9 @@ pub enum Request {
         event: String,
         #[serde(default)]
         message: Option<String>,
+        /// Transcript de la conversation (Claude Code), pour compter les tokens.
+        #[serde(default)]
+        transcript: Option<String>,
     },
 }
 
@@ -114,7 +117,7 @@ pub enum Response {
         sessions: Vec<SessionSummary>,
     },
     SessionCreated {
-        session: SessionSummary,
+        session: Box<SessionSummary>,
     },
     Ok,
     /// Suivie des octets bruts du PTY sur la même connexion.
@@ -195,6 +198,27 @@ pub struct SessionSummary {
     pub base_branch: String,
     #[serde(default)]
     pub pr: Option<PullRequest>,
+    /// Tokens consommés (lus dans le transcript de l'agent).
+    #[serde(default)]
+    pub usage: Option<Usage>,
+}
+
+/// Tokens consommés par une session. Décompte : quota de l'abonnement (mode interactif).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Usage {
+    pub input: u64,
+    pub output: u64,
+    #[serde(default)]
+    pub cache_read: u64,
+    #[serde(default)]
+    pub cache_write: u64,
+}
+
+impl Usage {
+    /// Tokens traités par le modèle, cache compris.
+    pub fn total(&self) -> u64 {
+        self.input + self.output + self.cache_read + self.cache_write
+    }
 }
 
 /// État de la CI d'une PR.
@@ -396,6 +420,12 @@ mod tests {
                 head: "abc".into(),
                 ..Default::default()
             }),
+            usage: Some(Usage {
+                input: 10,
+                output: 20,
+                cache_read: 300,
+                cache_write: 4,
+            }),
         }
     }
 
@@ -449,6 +479,7 @@ mod tests {
                 session_id: "a".into(),
                 event: "Notification".into(),
                 message: Some("permission".into()),
+                transcript: Some("/home/j/.claude/projects/x/abc.jsonl".into()),
             },
         ];
         requests.into_iter().for_each(round_trip);
@@ -465,7 +496,9 @@ mod tests {
             Response::Sessions {
                 sessions: vec![summary()],
             },
-            Response::SessionCreated { session: summary() },
+            Response::SessionCreated {
+                session: Box::new(summary()),
+            },
             Response::Ok,
             Response::Attached { id: "a".into() },
             Response::Subscribed,

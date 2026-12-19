@@ -49,6 +49,12 @@ Protocole v4, sur une seule adresse TCP locale. Chaque connexion commence par
   NeedsFix et consigne tapée dans le terminal du worker (une fois par problème) ; CI verte →
   ReadyToMerge ; mergée → Done, worktree et branche locale nettoyés. Les consignes ne partent que
   si l'agent est au repos (PrOpen, ReadyToMerge, NeedsFix).
+- **Coûts et quotas** : chaque hook transmet le chemin du transcript de Claude Code ; à chaque
+  fin de tour ou notification, le daemon y additionne les tokens (un message par identifiant,
+  dernière ligne retenue) et les range dans la table `usage` (décompte « abonnement »). La sortie
+  de chaque agent est surveillée : une annonce de limite d'usage passe la session en
+  WaitingForUser avec le message (`koudmen_agents::quota_notice`). Koudmen lit le transcript,
+  jamais les identifiants.
 - **Hooks** : Claude Code est lancé avec `--settings` (hooks `UserPromptSubmit`, `PreToolUse`,
   `PostToolUse`, `Notification`, `Stop`) qui appellent `koudmend hook --addr A <session>` ; le
   daemon passe la session en Running ⇄ WaitingForUser. Agents sans hooks : inactivité > 30 s.
