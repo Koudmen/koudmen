@@ -19,6 +19,10 @@ tard son conteneur), de la tâche jusqu'à la PR mergée. Pas d'Electron, pas de
 
 ## Architecture
 
+**Source de vérité : [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** (document de conception). Cible
+visuelle : [`docs/maquette/`](docs/maquette/) (HTML statique ; `session.html` pour l'écran actuel,
+`index.html` pour le Kanban de l'étape 1). En cas d'écart, le document l'emporte sur ce fichier.
+
 | Crate | Rôle |
 | --- | --- |
 | `koudmen-proto` | Messages typés interface ↔ daemon (JSON, une ligne par message) |
@@ -46,12 +50,21 @@ Paquets (cargo-packager, config dans `crates/koudmen-app/Cargo.toml`) : `koudmen
 `koudmen` ; sous macOS et Linux l'interface le lance s'il ne répond pas. Sous Windows, le daemon
 tourne dans WSL2 (archive `koudmend-x86_64-unknown-linux-gnu.tar.gz`).
 
-À venir (ne pas implémenter avant l'étape concernée) : `koudmen-agents` (trait `AgentAdapter`),
-`koudmen-git`, `koudmen-store` (SQLite), `koudmen-box` (conteneurs rootless youki),
-`koudmen-scm` (PR, CI), orchestrateur, Kanban.
+À venir, d'après `docs/ARCHITECTURE.md` (ne pas implémenter avant l'étape concernée) :
+`koudmen-agents` (trait `AgentAdapter`, hooks de Claude Code pour détecter l'état),
+`koudmen-orchestrator` (`petgraph`), `koudmen-git` (`gix`), `koudmen-store` (`sqlx`, SQLite),
+`koudmen-box` (conteneurs rootless, `libcontainer` + `oci-client`), `koudmen-scm` (`octocrab`,
+Azure DevOps), flux d'événements par projet, palette `Ctrl+K`, Kanban. Le document nomme la crate
+du daemon `koudmend` ; ici c'est `koudmen-daemon`, binaire `koudmend`.
 
-Look : thème sombre dense. Fond `#0E1013`, panneaux `#15181D`, bordures `#262A31`, texte
-`#E6E8EB`, secondaire `#9BA3AE`, accent `#F5A524`. États : bleu `#5B9DFF` en cours, ambre attend
+Écarts connus avec le document : le daemon écoute en TCP local sans jeton de session (le document
+prévoit une socket Unix sous Linux et un jeton pour WSL2) ; Inter et JetBrains Mono ne sont pas
+embarquées (polices du système).
+
+Look (maquette) : thème sombre dense, texte de base 13 px. Fond `#0E1013`, barres et colonne
+`#111317`, panneaux `#15181D`, bordures `#262A31`, contrôles `#1B1F25` bordés de `#2E333B`,
+sélection `#1F242B`, terminal `#0A0C0E`, texte `#E6E8EB`, secondaire `#9BA3AE`, accent `#F5A524`.
+Constantes dans `crates/koudmen-app/src/app.rs`. États : bleu `#5B9DFF` en cours, ambre attend
 ton action, rouge `#F26D6D` à corriger, vert `#3FB950` prêt.
 
 ## Commandes

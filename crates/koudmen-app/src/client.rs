@@ -184,6 +184,8 @@ mod tests {
                         branch: "koudmen/a".into(),
                         worktree: "/w/a".into(),
                         state: SessionState::Running,
+                        agent: "claude".into(),
+                        started_at: 0,
                     }],
                 },
             ];

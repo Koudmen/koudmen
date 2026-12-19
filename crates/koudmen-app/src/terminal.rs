@@ -11,15 +11,16 @@ use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{Config, TermMode};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Processor, Rgb};
 
+/// Texte et fond du terminal, d'après la maquette (`docs/maquette/session.html`).
 pub const FOREGROUND: Rgb = Rgb {
-    r: 0xE6,
-    g: 0xE8,
-    b: 0xEB,
+    r: 0xC9,
+    g: 0xCF,
+    b: 0xD6,
 };
 pub const BACKGROUND: Rgb = Rgb {
-    r: 0x0E,
-    g: 0x10,
-    b: 0x13,
+    r: 0x0A,
+    g: 0x0C,
+    b: 0x0E,
 };
 
 /// Les 16 couleurs ANSI, accordées au thème.
