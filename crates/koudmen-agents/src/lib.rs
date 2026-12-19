@@ -1,0 +1,266 @@
+//! Adaptateurs d'agents (`docs/ARCHITECTURE.md`, « Workers » et « Détection de l'état »).
+//!
+//! Un adaptateur dit comment lancer et reprendre un agent dans un PTY, et s'il signale lui-même
+//! son état. Claude Code le fait par ses hooks (`Notification`, `Stop`, `PreToolUse`…), que
+//! Koudmen injecte avec `--settings` sans toucher au worktree. Les autres agents sont suivis par
+//! une heuristique d'inactivité, côté daemon.
+//!
+//! Koudmen lance toujours le binaire officiel `claude`, connecté au compte de l'utilisateur ; il
+//! ne lit ni ne réutilise jamais ses identifiants.
+
+use koudmen_proto::SessionState;
+
+/// Ce qu'il faut pour composer la ligne de commande d'une session.
+pub struct LaunchContext<'a> {
+    /// Identifiant Koudmen de la session.
+    pub session_id: &'a str,
+    /// Identifiant de conversation propre à l'agent (UUID pour Claude Code).
+    pub agent_session_id: &'a str,
+    pub title: &'a str,
+    pub prompt: Option<&'a str>,
+    /// Commande shell que les hooks de l'agent exécutent (`koudmend hook …`).
+    pub hook_command: &'a str,
+}
+
+pub trait AgentAdapter: Send + Sync {
+    /// Nom enregistré avec la session (`claude`, `aider`…).
+    fn name(&self) -> &str;
+    /// Programme à lancer, cherché dans le PATH.
+    fn program(&self) -> &str;
+    fn start_args(&self, ctx: &LaunchContext) -> Vec<String>;
+    fn resume_args(&self, ctx: &LaunchContext) -> Vec<String>;
+    /// `true` si l'agent signale son état par des hooks ; sinon, heuristique d'inactivité.
+    fn reports_state(&self) -> bool;
+}
+
+/// Claude Code en mode interactif, état lu par ses hooks.
+pub struct ClaudeCode;
+
+impl ClaudeCode {
+    /// Réglages passés par `--settings` : chaque événement utile appelle la commande de hook.
+    pub fn hook_settings(hook_command: &str) -> serde_json::Value {
+        let hook =
+            serde_json::json!([{ "hooks": [{ "type": "command", "command": hook_command }] }]);
+        let tool_hook = serde_json::json!([{
+            "matcher": "*",
+            "hooks": [{ "type": "command", "command": hook_command }]
+        }]);
+        serde_json::json!({
+            "hooks": {
+                "UserPromptSubmit": hook,
+                "Notification": hook,
+                "Stop": hook,
+                "PreToolUse": tool_hook,
+                "PostToolUse": tool_hook,
+            }
+        })
+    }
+}
+
+impl AgentAdapter for ClaudeCode {
+    fn name(&self) -> &str {
+        "claude"
+    }
+
+    fn program(&self) -> &str {
+        "claude"
+    }
+
+    fn start_args(&self, ctx: &LaunchContext) -> Vec<String> {
+        let mut args = vec![
+            "--session-id".into(),
+            ctx.agent_session_id.into(),
+            "--name".into(),
+            ctx.title.into(),
+            "--settings".into(),
+            Self::hook_settings(ctx.hook_command).to_string(),
+        ];
+        if let Some(prompt) = ctx.prompt.filter(|p| !p.trim().is_empty()) {
+            args.push(prompt.into());
+        }
+        args
+    }
+
+    fn resume_args(&self, ctx: &LaunchContext) -> Vec<String> {
+        vec![
+            "--resume".into(),
+            ctx.agent_session_id.into(),
+            "--settings".into(),
+            Self::hook_settings(ctx.hook_command).to_string(),
+        ]
+    }
+
+    fn reports_state(&self) -> bool {
+        true
+    }
+}
+
+/// N'importe quelle commande (Codex, Aider, bash…), relancée telle quelle à la reprise.
+pub struct Generic {
+    pub program: String,
+    pub args: Vec<String>,
+}
+
+impl AgentAdapter for Generic {
+    fn name(&self) -> &str {
+        std::path::Path::new(&self.program)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&self.program)
+    }
+
+    fn program(&self) -> &str {
+        &self.program
+    }
+
+    fn start_args(&self, _: &LaunchContext) -> Vec<String> {
+        self.args.clone()
+    }
+
+    fn resume_args(&self, _: &LaunchContext) -> Vec<String> {
+        self.args.clone()
+    }
+
+    fn reports_state(&self) -> bool {
+        false
+    }
+}
+
+/// Adaptateur de l'agent d'un projet : `claude` → Claude Code, autre chose → commande générique.
+pub fn adapter_for(agent: &str) -> Box<dyn AgentAdapter> {
+    match agent {
+        "" | "claude" => Box::new(ClaudeCode),
+        other => {
+            let mut words = other.split_whitespace().map(str::to_owned);
+            Box::new(Generic {
+                program: words.next().unwrap_or_default(),
+                args: words.collect(),
+            })
+        }
+    }
+}
+
+/// État que signale un événement de hook de Claude Code, et ce qu'il faut afficher.
+///
+/// `None` : l'événement ne change rien (ex. `SessionStart`).
+pub fn hook_transition(
+    event: &str,
+    message: Option<&str>,
+) -> Option<(SessionState, Option<String>)> {
+    match event {
+        "UserPromptSubmit" | "PreToolUse" | "PostToolUse" => Some((SessionState::Running, None)),
+        "Notification" => Some((
+            SessionState::WaitingForUser,
+            Some(message.unwrap_or("L'agent a besoin de toi").to_owned()),
+        )),
+        "Stop" => Some((
+            SessionState::WaitingForUser,
+            Some("A terminé son tour : à toi de répondre".to_owned()),
+        )),
+        _ => None,
+    }
+}
+
+/// Met une chaîne entre apostrophes pour `sh` (les hooks sont lancés par un shell POSIX).
+pub fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ctx<'a>(prompt: Option<&'a str>) -> LaunchContext<'a> {
+        LaunchContext {
+            session_id: "fix",
+            agent_session_id: "11111111-2222-4333-8444-555555555555",
+            title: "Corrige le bug",
+            prompt,
+            hook_command: "'/usr/bin/koudmend' hook fix",
+        }
+    }
+
+    #[test]
+    fn claude_start_and_resume_arguments() {
+        let start = ClaudeCode.start_args(&ctx(Some("Corrige le test")));
+        assert_eq!(
+            start[0..4],
+            [
+                "--session-id",
+                "11111111-2222-4333-8444-555555555555",
+                "--name",
+                "Corrige le bug"
+            ]
+        );
+        assert_eq!(start[4], "--settings");
+        assert_eq!(start.last().map(String::as_str), Some("Corrige le test"));
+        let settings: serde_json::Value = serde_json::from_str(&start[5]).expect("json");
+        for event in [
+            "Notification",
+            "Stop",
+            "PreToolUse",
+            "PostToolUse",
+            "UserPromptSubmit",
+        ] {
+            let command = &settings["hooks"][event][0]["hooks"][0]["command"];
+            assert_eq!(command, "'/usr/bin/koudmend' hook fix", "{event}");
+        }
+        assert_eq!(settings["hooks"]["PreToolUse"][0]["matcher"], "*");
+
+        assert_eq!(
+            ClaudeCode.start_args(&ctx(Some("  "))).len(),
+            6,
+            "consigne vide ignorée"
+        );
+        let resume = ClaudeCode.resume_args(&ctx(None));
+        assert_eq!(
+            resume[0..2],
+            ["--resume", "11111111-2222-4333-8444-555555555555"]
+        );
+        assert!(ClaudeCode.reports_state());
+    }
+
+    #[test]
+    fn generic_agents() {
+        let a = adapter_for("aider --model sonnet");
+        assert_eq!((a.name(), a.program()), ("aider", "aider"));
+        assert_eq!(a.start_args(&ctx(None)), ["--model", "sonnet"]);
+        assert!(!a.reports_state());
+        assert_eq!(adapter_for("claude").name(), "claude");
+        assert_eq!(adapter_for("").name(), "claude");
+        assert_eq!(adapter_for("/opt/bin/codex").name(), "codex");
+    }
+
+    #[test]
+    fn hook_events_drive_the_state() {
+        assert_eq!(
+            hook_transition("UserPromptSubmit", None),
+            Some((SessionState::Running, None))
+        );
+        assert_eq!(
+            hook_transition("PostToolUse", None),
+            Some((SessionState::Running, None))
+        );
+        let (state, why) = hook_transition(
+            "Notification",
+            Some("Claude needs your permission to use Bash"),
+        )
+        .expect("transition");
+        assert_eq!(state, SessionState::WaitingForUser);
+        assert_eq!(
+            why.as_deref(),
+            Some("Claude needs your permission to use Bash")
+        );
+        assert_eq!(
+            hook_transition("Stop", None).map(|t| t.0),
+            Some(SessionState::WaitingForUser)
+        );
+        assert_eq!(hook_transition("SessionStart", None), None);
+    }
+
+    #[test]
+    fn quoting() {
+        assert_eq!(shell_quote("/a b/koudmend"), "'/a b/koudmend'");
+        assert_eq!(shell_quote("it's"), r"'it'\''s'");
+    }
+}

@@ -72,3 +72,19 @@
   workflows en lecture seule explicites.
 - Reste conseillé, hors de ma portée : exiger la double authentification dans l'organisation
   (Settings › Authentication security) une fois qu'elle est active sur ton compte.
+
+## 2026-12-19 (suite) — étape 1 : MVP
+
+- Feuille de route : étape 1 = Kanban et palette, N sessions parallèles, hooks → états,
+  notifications ; critère « usage quotidien sur un projet perso ». Version 0.2.0 à la validation.
+  Étape 2 = v1 (koudmen-box, orchestrateur, PR/CI, coûts) → 1.0.0.
+- Nouvelles crates : `koudmen-store` (sqlx SQLite, sans macros), `koudmen-agents`
+  (`AgentAdapter`, Claude Code, générique). Daemon réorganisé (`daemon`, `pty`, `hook`).
+- Protocole v3 : jeton de session, projets, événements poussés, reprise, retrait, hooks.
+- Hooks de Claude Code injectés par `claude --settings '<json>'`, conversation fixée par
+  `--session-id` (reprise par `--resume`). Vérifié avec le vrai `claude` 2.1.351 :
+  `UserPromptSubmit` arrive bien au daemon. `Stop` non observé : **le quota 5 h de
+  l'abonnement de Jessie était épuisé** (« You've hit your 5-hour limit »). Essais réels arrêtés
+  pour ne pas consommer son quota.
+- Interface : Kanban, projets, palette, formulaires, notifications système, reprise et retrait.
+- Problème : `sqlx` 0.9 exige `AssertSqlSafe` pour le SQL non littéral (migrations).
