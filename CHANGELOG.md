@@ -17,6 +17,12 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - **Sessions hors projet** : « Hors projet » dans la nouvelle session ; l'agent travaille dans un
   dossier vide, sans Git ni PR.
 
+### Corrigé
+
+- Windows : les touches mortes du clavier français (^ puis e → ê, ¨ puis i → ï) ne se composaient
+  pas : le terminal recevait « ^e ». Elles passent maintenant par le gestionnaire de saisie, dans
+  le terminal, les formulaires et la palette.
+
 ### Limites
 
 - Les terminaux ajoutés tournent sur l'hôte, même quand l'agent est dans un bac à sable.

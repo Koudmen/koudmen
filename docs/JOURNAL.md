@@ -272,3 +272,14 @@
 - Vérifié par le protocole avec le vrai daemon : shell dans le worktree, fichiers, lecture hors
   worktree refusée, session hors projet. Pas vérifié : la saisie réelle au clavier (pas d'accès
   à l'écran du Mac).
+
+## 2026-12-20 — touches mortes sous Windows
+
+- Saisie réelle (`SendInput`, clavier français) : « ^ e ¨ i » donnait « ^e¨i » dans le terminal et
+  les champs, « êï » dans le Bloc-notes. Cause : sous Windows, GPUI n'appelle `TranslateMessage`
+  que si l'écouteur de touches laisse passer la touche ; le terminal traitait tout.
+- Correctif : une touche qui tape du texte (sans Ctrl ni Alt, ou que GPUI marque
+  `prefer_character_input` : touche morte, AltGr) est laissée à la plateforme ; le caractère
+  composé revient par `replace_text_in_range`, routé vers la palette, le formulaire ou le
+  terminal. Sous Windows seulement : macOS et Linux ne changent pas.
+
