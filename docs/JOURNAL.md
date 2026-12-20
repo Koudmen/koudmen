@@ -322,3 +322,12 @@
 - `.rpm` par `cargo generate-rpm` ; cask Homebrew et manifestes winget générés par
   `packaging/manifests.sh` (testé sur la 1.0.0). Publication du tap et de la PR winget : décision
   de Jessie (nouveau dépôt public, PR chez Microsoft).
+
+## 2026-12-20 — reprise au repos
+
+- `koudmend session resume` d'une session Claude Code : état « running » alors que Claude attend
+  au prompt (une conversation reprise ne repart pas seule, et aucun hook ne le dit avant le
+  prochain tour). `session wait` ne revenait donc jamais. Une reprise d'agent à hooks passe en
+  WaitingForUser (« Reprise : l'agent attend ta consigne ») ; les agents sans hooks gardent la
+  détection d'inactivité.
+

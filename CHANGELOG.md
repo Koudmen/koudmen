@@ -17,6 +17,12 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - **Paquet .rpm** (Fedora, RHEL) dans les releases ; cask Homebrew et manifestes winget prêts à
   publier (`packaging/`).
 
+### Corrigé
+
+- Une session reprise (`koudmend session resume`, bouton Reprendre, changement de modèle) restait
+  « en cours » alors que Claude Code attendait une consigne : `session wait` n'en revenait pas.
+  Elle passe en « attend ton action ».
+
 ### Limites
 
 - Installeurs toujours non signés : l'empreinte protège d'un fichier abîmé, pas d'une release
