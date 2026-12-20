@@ -121,6 +121,23 @@ fn ssh_command(dest: &str, extra: &[&str]) -> std::process::Command {
     cmd
 }
 
+/// Explique l'échec d'une connexion SSH à partir de la dernière ligne d'erreur de `ssh`.
+fn ssh_failure(dest: &str, why: &str) -> String {
+    let hint = if why.contains("Permission denied") {
+        " : clé SSH refusée (ajoute ta clé publique au serveur, ou charge-la dans ton agent SSH)"
+    } else if why.contains("Host key verification failed") {
+        " : clé d'hôte inconnue (connecte-toi une première fois à la main : ssh <machine>)"
+    } else {
+        ""
+    };
+    let why = if why.is_empty() {
+        "ssh s'est arrêté"
+    } else {
+        why
+    };
+    format!("connexion SSH à {dest} impossible{hint} — {why}")
+}
+
 /// Machine distante : destination SSH et tunnel vers son daemon.
 struct Ssh {
     dest: String,
@@ -215,16 +232,32 @@ impl Client {
         // Pas de `-N` : la commande distante lit l'entrée standard, un tube que seul ce processus
         // tient ouvert. Si l'interface se ferme ou plante, le tube se ferme, `cat` se termine et
         // ssh avec lui : aucun tunnel orphelin, sous Windows comme ailleurs.
-        let child = ssh_command(
+        let mut child = ssh_command(
             &ssh.dest,
             &["-T", "-o", "ExitOnForwardFailure=yes", "-L", &forward],
         )
         .arg("cat > /dev/null")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| io::Error::other(format!("ssh introuvable : {e}")))?;
+        // La sortie d'erreur de ssh est lue jusqu'au bout (un tube plein bloquerait le tunnel) ;
+        // sa dernière ligne explique un échec.
+        let last_error = std::sync::Arc::new(Mutex::new(String::new()));
+        let reader = child.stderr.take().map(|err| {
+            let last = last_error.clone();
+            std::thread::spawn(move || {
+                for line in BufReader::new(err).lines().map_while(Result::ok) {
+                    let line = line.trim();
+                    if !line.is_empty()
+                        && let Ok(mut l) = last.lock()
+                    {
+                        *l = line.to_owned();
+                    }
+                }
+            })
+        });
         *tunnel = Some(child);
         // Le tunnel écoute quand la connexion SSH est établie.
         let deadline = std::time::Instant::now() + Duration::from_secs(12);
@@ -233,10 +266,11 @@ impl Client {
                 && child.try_wait()?.is_some()
             {
                 *tunnel = None;
-                return Err(io::Error::other(format!(
-                    "connexion SSH à {} impossible (clé SSH acceptée ?)",
-                    ssh.dest
-                )));
+                if let Some(reader) = reader {
+                    let _ = reader.join();
+                }
+                let why = last_error.lock().map(|l| l.clone()).unwrap_or_default();
+                return Err(io::Error::other(ssh_failure(&ssh.dest, &why)));
             }
             if std::time::Instant::now() > deadline {
                 return Err(io::Error::other(format!(
@@ -462,7 +496,25 @@ mod tests {
         c.close();
         assert!(c.request(&Request::ListProjects).is_err());
         let bad = Client::ssh("koudmen-hote-inexistant.invalid".into()).expect("client");
-        assert!(bad.request(&Request::ListProjects).is_err());
+        let err = bad
+            .request(&Request::ListProjects)
+            .expect_err("hôte inexistant");
+        assert!(err.to_string().contains("koudmen-hote-inexistant"), "{err}");
+    }
+
+    #[test]
+    fn ssh_failures_are_explained() {
+        let refused = ssh_failure("moi@serveur", "moi@serveur: Permission denied (publickey).");
+        assert!(refused.contains("clé SSH refusée") && refused.contains("Permission denied"));
+        assert!(
+            ssh_failure("serveur", "Host key verification failed.").contains("clé d'hôte inconnue")
+        );
+        assert!(ssh_failure("serveur", "").ends_with("ssh s'est arrêté"));
+        let timeout = ssh_failure(
+            "serveur",
+            "ssh: connect to host 10.0.0.1 port 22: Connection timed out",
+        );
+        assert!(timeout.ends_with("Connection timed out"), "{timeout}");
     }
 
     #[test]
