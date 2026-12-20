@@ -19,6 +19,9 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ### Corrigé
 
+- Session hors projet : l'onglet Diff affichait l'erreur brute de Git (« not a git repository »),
+  il est maintenant vide ; « Ouvrir la PR » par le protocole donne un refus clair ; plus de
+  pastille de branche vide ni de ligne « Branche ← » dans le résumé.
 - Windows : les touches mortes du clavier français (^ puis e → ê, ¨ puis i → ï) ne se composaient
   pas : le terminal recevait « ^e ». Elles passent maintenant par le gestionnaire de saisie, dans
   le terminal, les formulaires et la palette.
