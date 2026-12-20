@@ -350,6 +350,14 @@
 - Correctif : `SendMessage` est refusé tant que l'annonce d'attente est celle d'un dialogue
   (`koudmen_agents::is_dialog_notice`). Répondre aux dialogues depuis la CLI reste à faire.
 
+## 2026-12-20 — reprise : passer par Running
+
+- Vérifié avec le daemon compilé après #35 : la reprise laissait la session « stopped » (le
+  passage Stopped → WaitingForUser est refusé par `can_transition_to`, comme Preparing →
+  WaitingForUser), et une seconde reprise lançait un second Claude. Le test de #35 ne couvrait
+  que la fonction d'aide. Correctif : `mark_launched` passe par Running, puis au repos ; test
+  `resumed_session_really_waits` sur une vraie session.
+
 ## 2026-12-20 — envoyer puis attendre
 
 - `koudmend send <id> …` puis `koudmend session wait <id>` : le `wait` revenait en 0,04 s avec

@@ -1073,12 +1073,28 @@ impl Daemon {
             return self.record(id).map(|r| r.summary);
         }
         self.launch(id, adapter.as_ref(), &program, resume, cols, rows)?;
-        let (state, why) = launched_state(resume, adapter.reports_state(), None);
-        self.set_state(id, state, why).await;
+        self.mark_launched(id, resume, adapter.reports_state(), None)
+            .await;
         self.sessions()
             .into_iter()
             .find(|s| s.id == id)
             .ok_or_else(|| format!("session inconnue : {id}"))
+    }
+
+    /// État d'un agent qui vient d'être lancé. Toujours par Running : depuis Stopped, Failed ou
+    /// Preparing, c'est le seul passage permis.
+    async fn mark_launched(
+        &self,
+        id: &str,
+        resume: bool,
+        reports_state: bool,
+        note: Option<String>,
+    ) {
+        let (state, why) = launched_state(resume, reports_state, note.clone());
+        self.set_state(id, SessionState::Running, note).await;
+        if state != SessionState::Running {
+            self.set_state(id, state, why).await;
+        }
     }
 
     pub async fn stop_session(&self, id: &str, why: &str) -> Result<()> {
@@ -1211,8 +1227,8 @@ impl Daemon {
             .and_then(|program| self.launch(id, adapter.as_ref(), &program, resume, cols, rows));
         match launched {
             Ok(()) => {
-                let (state, why) = launched_state(resume, adapter.reports_state(), note);
-                self.set_state(id, state, why).await
+                self.mark_launched(id, resume, adapter.reports_state(), note)
+                    .await
             }
             Err(e) => {
                 self.services.release(id);
@@ -2278,6 +2294,27 @@ fn handoff_prompt(branch: &str, base: &str, previous: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn resumed_session_really_waits() {
+        let (d, repo) = daemon(Some(("sleep", &["30"]))).await;
+        let p = d.add_project(repo).await.expect("projet");
+        let s = d
+            .create_session(&p.id, "Reprise", None, None, AgentChoice::default(), 80, 24)
+            .await
+            .expect("session");
+        d.stop_session(&s.id, "essai").await.expect("arrêt");
+        // La fin du processus arrêté arrive après coup ; elle ne doit pas tomber sur la reprise.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        // Depuis Stopped, le passage direct à WaitingForUser est refusé : il faut l'obtenir.
+        d.mark_launched(&s.id, true, true, None).await;
+        let after = d.record(&s.id).expect("session").summary;
+        assert_eq!(after.state, SessionState::WaitingForUser);
+        assert!(
+            !after.state.can_resume(),
+            "une seconde reprise lancerait un second agent"
+        );
+    }
 
     #[test]
     fn resumed_agent_with_hooks_is_idle() {
