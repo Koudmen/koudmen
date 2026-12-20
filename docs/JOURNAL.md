@@ -323,6 +323,17 @@
   `packaging/manifests.sh` (testé sur la 1.0.0). Publication du tap et de la PR winget : décision
   de Jessie (nouveau dépôt public, PR chez Microsoft).
 
+## 2026-12-20 — test de la 1.3 sous Windows + WSL2
+
+- Paquets du run Release sur main (333e840) installés : interface Windows, `koudmend` dans WSL2.
+  `cargo test --workspace`, vrais conteneurs (daemon, koudmen-box) : verts.
+- CLI contre le vrai daemon : `help`, `status`, `agents`, `project add .` (et refus en double),
+  `session new --prompt --wait`, `show`, `wait`, `stop`, `resume`, `remove`, `send`, `--json`,
+  `task start . … --wait` (découpage, lancement). Sessions de la CLI visibles dans l'interface et
+  inversement.
+- `session wait --timeout 60` restait bloqué plus de 6 min : la lecture des événements n'avait
+  pas d'échéance. Corrigé.
+
 ## 2026-12-20 — reprise au repos
 
 - `koudmend session resume` d'une session Claude Code : état « running » alors que Claude attend
