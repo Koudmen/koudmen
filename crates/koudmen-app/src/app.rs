@@ -23,6 +23,7 @@ use crate::board::{self, Column};
 use crate::client::{self, Client, ConnState, TerminalWriter};
 use crate::form::{Edit, Field, Form, FormKind};
 use crate::palette::{self, Action};
+use crate::plan;
 use crate::terminal::{Mods, TerminalModel, is_typed_text, key_to_bytes, paste_bytes};
 use crate::theme::*;
 
@@ -62,6 +63,7 @@ enum View {
     Board,
     Session,
     Goals,
+    Plan,
     Containers,
 }
 
@@ -124,6 +126,8 @@ pub struct Koudmen {
     goals: Vec<Goal>,
     /// Plans du mode projet (fiches lues dans le dépôt), par projet.
     plans: Vec<koudmen_proto::Plan>,
+    /// Vue Plan : montrer aussi les fiches faites.
+    plan_show_done: bool,
     /// Objectif affiché en détail (sinon, la liste).
     selected_goal: Option<String>,
     /// `koudmen.toml` du projet affiché dans la vue Conteneurs.
@@ -213,6 +217,7 @@ impl Koudmen {
             comment_target: None,
             goals: Vec::new(),
             plans: Vec::new(),
+            plan_show_done: false,
             selected_goal: None,
             box_config: None,
             agents: Vec::new(),
@@ -863,6 +868,55 @@ impl Koudmen {
             Action::OpenGoal(id) => {
                 self.selected_goal = Some(id);
                 self.view = View::Goals;
+            }
+            Action::ShowPlan => self.view = View::Plan,
+            Action::StartPlanning(project_id) => {
+                self.notice = Some("Lancement de la session bureau…".into());
+                let (cols, rows) = self.term_size;
+                let request = Request::StartPlanning {
+                    project_id,
+                    note: None,
+                    cols,
+                    rows,
+                };
+                self.send(request, cx, |this, result, cx| match result {
+                    Ok(Response::SessionCreated { session }) => {
+                        this.notice = None;
+                        this.on_session(*session.clone(), cx);
+                        this.open_session(session.id, cx);
+                    }
+                    Ok(_) => this.notice = None,
+                    Err(e) => this.notice = Some(e),
+                });
+            }
+            Action::StartFiche(project_id, id) => {
+                self.notice = Some(format!("Lancement de la fiche {id}…"));
+                let (cols, rows) = self.term_size;
+                let request = Request::StartFiche {
+                    project_id,
+                    id,
+                    cols,
+                    rows,
+                };
+                self.send(request, cx, |this, result, cx| match result {
+                    Ok(Response::SessionCreated { session }) => {
+                        this.notice = None;
+                        this.on_session(*session.clone(), cx);
+                        this.open_session(session.id, cx);
+                    }
+                    Ok(_) => this.notice = None,
+                    Err(e) => this.notice = Some(e),
+                });
+            }
+            Action::RefreshPlan(project_id) => {
+                self.notice = Some("Relecture des fiches…".into());
+                let request = Request::ListFiches {
+                    project_id,
+                    refresh: true,
+                };
+                self.send(request, cx, |this, result, _| {
+                    this.notice = result.err();
+                });
             }
             Action::OpenPr(id) => {
                 self.notice = Some("Ouverture de la PR…".into());
@@ -1823,6 +1877,11 @@ impl Koudmen {
                     ),
             )
             .child(
+                Self::nav_item("nav-plan", self.view == View::Plan, None, "◈  Plan").on_click(
+                    cx.listener(|this, _, window, cx| this.run(Action::ShowPlan, window, cx)),
+                ),
+            )
+            .child(
                 Self::nav_item(
                     "nav-containers",
                     self.view == View::Containers,
@@ -2219,6 +2278,248 @@ impl Koudmen {
                 d.child(div().text_color(rgb(MUTED)).child(hint))
             })
             .child(grid)
+    }
+
+    /// Projet de la vue Plan : le projet filtré, sinon le premier qui a un plan.
+    fn plan_project(&self) -> Option<String> {
+        self.project_filter
+            .clone()
+            .or_else(|| self.plans.first().map(|p| p.project_id.clone()))
+            .or_else(|| self.projects.first().map(|p| p.id.clone()))
+    }
+
+    fn render_plan(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = div()
+            .id("plan")
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .px_6()
+            .py_5()
+            .overflow_scroll();
+        let Some(project_id) = self.plan_project() else {
+            return page.child(
+                div()
+                    .text_color(rgb(MUTED))
+                    .child("Ajoute un projet (un dépôt Git) pour voir son plan."),
+            );
+        };
+        let plan = self.plans.iter().find(|p| p.project_id == project_id);
+        let planning = plan
+            .and_then(|p| p.planning_session.as_ref())
+            .and_then(|id| self.sessions.iter().find(|s| &s.id == id))
+            .filter(|s| !s.state.is_terminal());
+        let subtitle = match plan {
+            Some(p) if !p.fiches.is_empty() => {
+                format!("{} · lues dans {}", plan::summary(p), p.source)
+            }
+            Some(p) => format!("Aucune fiche dans {} ({})", p.dir, p.source),
+            None => "Aucune fiche : lance la session bureau pour écrire le plan.".to_owned(),
+        };
+        let bureau = match planning {
+            Some(s) => {
+                let id = s.id.clone();
+                button("plan-bureau", "Ouvrir le bureau", true).on_click(cx.listener(
+                    move |this, _, window, cx| this.run(Action::Open(id.clone()), window, cx),
+                ))
+            }
+            None => {
+                let pid = project_id.clone();
+                button(
+                    "plan-bureau",
+                    "Session bureau",
+                    plan.is_none_or(|p| p.fiches.is_empty()),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.run(Action::StartPlanning(pid.clone()), window, cx)
+                }))
+            }
+        };
+        let pid = project_id.clone();
+        let refresh = button("plan-refresh", "Relire", false).on_click(cx.listener(
+            move |this, _, window, cx| this.run(Action::RefreshPlan(pid.clone()), window, cx),
+        ));
+        let toggle = button(
+            "plan-done",
+            if self.plan_show_done {
+                "Cacher les faites"
+            } else {
+                "Montrer les faites"
+            },
+            false,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.plan_show_done = !this.plan_show_done;
+            cx.notify();
+        }));
+        let heading = div()
+            .flex()
+            .items_end()
+            .justify_between()
+            .gap_3()
+            .child(
+                div()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(MUTED))
+                            .child("Plan"),
+                    )
+                    .child(
+                        div()
+                            .mt_1()
+                            .text_size(px(20.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.project_name(&project_id)),
+                    )
+                    .child(div().mt_1().text_color(rgb(MUTED)).child(subtitle)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(toggle)
+                    .child(refresh)
+                    .child(bureau),
+            );
+        let mut page = page.child(heading);
+        let Some(plan) = plan else {
+            return page;
+        };
+        for line in plan.error.iter().chain(plan.warnings.iter()).take(5) {
+            page = page.child(
+                div()
+                    .text_size(px(12.5))
+                    .text_color(rgb(ACCENT_SOFT))
+                    .child(line.clone()),
+            );
+        }
+        let mut grid = div().flex().gap_3();
+        for col in plan::columns(plan, self.plan_show_done) {
+            let mut column = div()
+                .w(px(260.))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(PILL_TEXT))
+                        .child(col.title.clone())
+                        .child(div().text_color(rgb(MUTED)).child(format!(
+                            "{}/{}",
+                            col.total - col.fiches.len(),
+                            col.total
+                        ))),
+                );
+            for f in &col.fiches {
+                column = column.child(self.render_fiche(&project_id, f, cx));
+            }
+            if col.hidden_done > 0 {
+                column = column.child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(
+                    format!(
+                        "✓ {} faite{}",
+                        col.hidden_done,
+                        if col.hidden_done > 1 { "s" } else { "" }
+                    ),
+                ));
+            }
+            grid = grid.child(column);
+        }
+        page.child(grid)
+    }
+
+    fn render_fiche(
+        &self,
+        project_id: &str,
+        f: &koudmen_proto::Fiche,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let color = plan::state_color(f.state);
+        let ready = f.state == koudmen_proto::FicheState::Ready;
+        let mut pills = div().flex().flex_wrap().gap(px(6.)).child(
+            pill(format!("● {}", plan::state_label(f.state)))
+                .text_color(rgb(color))
+                .border_color(rgb(if color == MUTED {
+                    CONTROL_BORDER
+                } else {
+                    color
+                })),
+        );
+        if f.stop {
+            pills = pills.child(pill("⏸ point d'arrêt"));
+        }
+        if let Some(m) = &f.model {
+            pills = pills.child(pill(m.clone()));
+        }
+        let mut actions = div().flex().gap_2();
+        if ready {
+            let (pid, id) = (project_id.to_owned(), f.id.clone());
+            actions = actions.child(
+                button(
+                    SharedString::from(format!("start-{}", f.id)),
+                    "Lancer",
+                    true,
+                )
+                .flex_1()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.run(Action::StartFiche(pid.clone(), id.clone()), window, cx)
+                })),
+            );
+        }
+        if let Some(sid) = f.session_id.clone()
+            && self.sessions.iter().any(|s| s.id == sid)
+        {
+            actions = actions.child(
+                button(
+                    SharedString::from(format!("open-{}", f.id)),
+                    "Session",
+                    false,
+                )
+                .flex_1()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.run(Action::Open(sid.clone()), window, cx)
+                })),
+            );
+        }
+        let waiting = f.state == koudmen_proto::FicheState::Waiting && !f.missing.is_empty();
+        div()
+            .id(SharedString::from(format!("fiche-{}", f.id)))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgb(if ready { GREEN } else { BORDER }))
+            .bg(rgb(PANEL))
+            .child(
+                div()
+                    .font_family(MONO)
+                    .text_size(px(11.5))
+                    .text_color(rgb(MUTED))
+                    .child(f.id.clone()),
+            )
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(f.title.clone()),
+            )
+            .child(pills)
+            .when(waiting, |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(MUTED))
+                        .child(format!("Attend : {}", f.missing.join(", "))),
+                )
+            })
+            .child(actions)
     }
 
     fn render_containers(&self) -> impl IntoElement {
@@ -4254,6 +4555,7 @@ impl Render for Koudmen {
                 main.child(row.into_any_element())
             }
             (_, View::Goals, _) => main.child(self.render_goals(cx).into_any_element()),
+            (_, View::Plan, _) => main.child(self.render_plan(cx).into_any_element()),
             (_, View::Containers, _) => main.child(self.render_containers().into_any_element()),
             _ => main.child(self.render_board(cx).into_any_element()),
         };

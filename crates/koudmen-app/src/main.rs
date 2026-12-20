@@ -8,6 +8,7 @@ mod client;
 mod form;
 mod hosts;
 mod palette;
+mod plan;
 mod terminal;
 mod theme;
 mod update;

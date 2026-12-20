@@ -122,8 +122,13 @@ point d'arrêt est **à valider** : ses dépendantes attendent que tu passes son
 
 ## 4. Lancer une fiche à la main — 1.6
 
-La vue **Plan** montre les jalons en colonnes et les fiches en cartes : prêtes, bloquées, en cours,
-faites. « Lancer » démarre une session sur une fiche prête, avec la fiche pour consigne. La suite est
+La vue **Plan** (colonne latérale, ou palette › « Afficher le plan ») montre les fiches du projet
+filtré : une colonne par jalon, une carte par fiche avec son état (prête, attend ses dépendances,
+en cours, bloquée, à valider, faite), ses dépendances manquantes et son point d'arrêt (⏸). Les
+fiches faites sont cachées, et les jalons terminés repliés à la fin : « Montrer les faites » les
+affiche. « Lancer » démarre une session sur une fiche prête, avec la fiche pour consigne ;
+« Session » ouvre celle qui la porte. « Relire » rapatrie la branche de base et relit les fiches
+(Koudmen le fait aussi après chaque merge), « Session bureau » lance ou rouvre le bureau. La suite est
 la boucle habituelle ([PR, CI et relecteur](PR-CI-et-relecteur)) ; la PR passe la fiche à `faite`.
 
 ```sh

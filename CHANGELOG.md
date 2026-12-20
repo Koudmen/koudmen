@@ -20,6 +20,11 @@ Mode projet, 1.6 « Bureau » (en cours).
   `[projet].modele_bureau`) pour lire les sources du projet, poser ses questions et écrire le plan
   et les fiches, sans coder ; merger sa PR « Plan » valide le plan, relu aussitôt.
 - `koudmend fiche list [--refresh]` et `koudmend fiche show <id>`.
+- **Vue Plan** (colonne latérale, palette « Afficher le plan ») : les fiches du projet en cartes,
+  une colonne par jalon (les jalons terminés repliés à la fin, « Montrer les faites » pour tout
+  voir), avec leur état, leurs dépendances manquantes et leurs points d'arrêt. « Lancer » démarre
+  une fiche prête, « Session » ouvre celle qui la porte, « Session bureau » ouvre ou lance le
+  bureau, « Relire » rapatrie la branche de base et relit les fiches.
 
 ### Modifié
 

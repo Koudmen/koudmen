@@ -277,6 +277,72 @@ fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
             created_at: now(),
         },
     ];
+    let fiche = |id: &str, m: &str, title: &str, state, missing: &[&str]| koudmen_proto::Fiche {
+        id: id.into(),
+        title: title.into(),
+        path: format!("docs/taches/{m}/{id}.md"),
+        milestone: Some(m.into()),
+        state,
+        missing: missing.iter().map(|s| (*s).to_owned()).collect(),
+        model: Some("sonnet".into()),
+        ..Default::default()
+    };
+    use koudmen_proto::FicheState as F;
+    let mut running = fiche(
+        "M2-03",
+        "M2",
+        "Endpoint GET /devis/export + voter par centre",
+        F::Running,
+        &[],
+    );
+    running.session_id = Some("devis-export".into());
+    let mut stop = fiche(
+        "M2-05",
+        "M2",
+        "Vérification de fin de jalon sur clone propre",
+        F::Waiting,
+        &["M2-04 (a_faire)"],
+    );
+    stop.stop = true;
+    k.plans = vec![koudmen_proto::Plan {
+        project_id: "api-master".into(),
+        dir: "docs/taches".into(),
+        source: "origin/master".into(),
+        milestones: vec!["M1".into(), "M2".into(), "M3".into()],
+        fiches: vec![
+            fiche(
+                "M1-01",
+                "M1",
+                "Entité Devis : champ centre + migration",
+                F::Done,
+                &[],
+            ),
+            fiche("M1-02", "M1", "Fixtures Foundry des centres", F::Done, &[]),
+            fiche("M2-01", "M2", "DTO DevisCsvRow", F::Done, &[]),
+            fiche(
+                "M2-02",
+                "M2",
+                "Tests fonctionnels de l'export",
+                F::Ready,
+                &[],
+            ),
+            running,
+            fiche("M2-04", "M2", "Filtre par période", F::Blocked, &[]),
+            stop,
+            fiche("M3-01", "M3", "Export PDF des devis", F::Draft, &[]),
+            fiche(
+                "M3-02",
+                "M3",
+                "Envoi du devis par courriel",
+                F::Waiting,
+                &["M2-05 (a_faire)"],
+            ),
+        ],
+        warnings: Vec::new(),
+        planning_session: None,
+        error: None,
+        read_at: now(),
+    }];
     let mut model = TerminalModel::new(100, 30);
     model.feed(
         "\x1b[38;2;150;150;150m> Implémente GET /devis/export?centre=… en CSV, DTO dédié, tests.\x1b[0m\r\n\r\n\
@@ -418,6 +484,10 @@ fn snapshots() {
         k.selected_goal = Some("notifications".into());
     });
     capture("8-objectifs", |k, _, _| k.view = View::Goals);
+    capture("16-plan", |k, _, _| {
+        k.view = View::Plan;
+        k.project_filter = Some("api-master".into());
+    });
     capture("14-conversation", |k, _, _| {
         k.view = View::Session;
         k.show_chat = true;
