@@ -11,6 +11,7 @@ members = [
   "crates/koudmen-daemon",
   "crates/koudmen-app",
   "crates/koudmen-update",
+  "crates/koudmen-capture",
 ]
 
 [workspace.package]
@@ -27,6 +28,7 @@ koudmen-store = { path = "crates/koudmen-store" }
 koudmen-agents = { path = "crates/koudmen-agents" }
 koudmen-git = { path = "crates/koudmen-git" }
 koudmen-scm = { path = "crates/koudmen-scm" }
+koudmen-capture = { path = "crates/koudmen-capture" }
 koudmen-update = { path = "crates/koudmen-update" }
 koudmen-orchestrator = { path = "crates/koudmen-orchestrator" }
 koudmen-box = { path = "crates/koudmen-box" }

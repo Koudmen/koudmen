@@ -3231,6 +3231,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "gpui_platform_apple",
+ "koudmen-capture",
  "koudmen-proto",
  "koudmen-update",
  "serde",
@@ -3256,12 +3257,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "koudmen-capture"
+version = "1.4.1"
+
+[[package]]
 name = "koudmen-daemon"
 version = "1.4.1"
 dependencies = [
  "base64 0.22.1",
  "koudmen-agents",
  "koudmen-box",
+ "koudmen-capture",
  "koudmen-git",
  "koudmen-orchestrator",
  "koudmen-proto",

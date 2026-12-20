@@ -469,27 +469,56 @@ impl Koudmen {
             return;
         };
         self.preview = Some((url.clone(), Err("Capture en cours…".into())));
+        // Sous Windows, le daemon local vit dans WSL2, le plus souvent sans navigateur : Edge ou
+        // Chrome capture d'ici, WSL2 relayant `localhost`.
+        let browser = if cfg!(windows) && self.client.remote().is_none() {
+            koudmen_capture::windows_browser()
+        } else {
+            None
+        };
+        if let Some(browser) = browser {
+            let target = url.clone();
+            cx.spawn(async move |this, cx| {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { koudmen_capture::capture(&browser, &target) })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.show_capture(&id, url, result.map_err(|e| e.to_string()));
+                    cx.notify();
+                });
+            })
+            .detach();
+            cx.notify();
+            return;
+        }
         let request = Request::Screenshot {
-            id,
+            id: id.clone(),
             url: url.clone(),
         };
         self.send(request, cx, move |this, result, _| {
-            let image = match result {
+            let png = match result {
                 Ok(Response::Image { png }) => {
                     use base64::Engine;
                     base64::engine::general_purpose::STANDARD
                         .decode(png)
-                        .map(|bytes| {
-                            Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes))
-                        })
                         .map_err(|e| e.to_string())
                 }
                 Ok(other) => Err(format!("réponse inattendue : {other:?}")),
                 Err(e) => Err(e),
             };
-            this.preview = Some((url, image));
+            this.show_capture(&id, url, png);
         });
         cx.notify();
+    }
+
+    /// Affiche une capture, sauf si on a changé de session ou d'adresse entre-temps.
+    fn show_capture(&mut self, id: &str, url: String, png: Result<Vec<u8>, String>) {
+        let expected = self.preview.as_ref().is_some_and(|(u, _)| *u == url);
+        if expected && self.selected.as_deref() == Some(id) {
+            let image = png.map(|b| Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, b)));
+            self.preview = Some((url, image));
+        }
     }
 
     fn on_session(&mut self, session: SessionSummary, cx: &mut Context<Self>) {
@@ -3490,7 +3519,14 @@ impl Koudmen {
         if let Some((url, image)) = &self.preview {
             list = list.child(div().mt_2().text_color(rgb(MUTED)).child(url.clone()));
             list = match image {
-                Ok(image) => list.child(gpui::img(image.clone()).w_full().rounded(px(6.))),
+                // Hauteur fixée : avec une largeur relative, GPUI garderait celle de l'image (800 px).
+                Ok(image) => list.child(
+                    gpui::img(image.clone())
+                        .w_full()
+                        .flex_none()
+                        .h(px((ASIDE_W - 24.) * 800. / 1280.))
+                        .rounded(px(6.)),
+                ),
                 Err(e) => list.child(div().text_color(rgb(MUTED)).child(e.clone())),
             };
         }

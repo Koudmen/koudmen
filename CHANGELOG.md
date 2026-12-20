@@ -9,7 +9,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 - **Aperçu** : quand l'agent (ou un terminal) lance un serveur de dev, son adresse locale
   apparaît dans l'onglet « Aperçu » ; « Ouvrir ↗ » l'ouvre dans ton navigateur, « Capture » en
-  montre une image (Chromium ou Chrome sans fenêtre, là où tourne koudmend).
+  montre une image (Chromium ou Chrome sans fenêtre, là où tourne koudmend ; sous Windows, Edge ou
+  Chrome, sans rien installer dans WSL2).
 - **Conversation** : onglet à côté du terminal de l'agent, qui montre tes messages, ses réponses
   et ses appels d'outils, lus dans le transcript de Claude Code ; Claude Code reste en mode
   interactif (abonnement), tu lui réponds par le champ de message ou dans le terminal.
