@@ -529,6 +529,26 @@ fn service(install: bool) -> Result<(), String> {
         println!("service retiré");
         return Ok(());
     }
+    let active = || {
+        std::process::Command::new("systemctl")
+            .args(["--user", "is-active", "--quiet", "koudmend.service"])
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    // Un daemon lancé à la main tient déjà le port : le service échouerait en boucle.
+    if !active()
+        && std::net::TcpStream::connect_timeout(
+            &koudmen_proto::DEFAULT_ADDR.parse().map_err(err)?,
+            Duration::from_millis(500),
+        )
+        .is_ok()
+    {
+        return Err(format!(
+            "un koudmend tourne déjà sur {} en dehors du service : arrête-le (pkill -x koudmend), \
+             puis relance koudmend service install",
+            koudmen_proto::DEFAULT_ADDR
+        ));
+    }
     let exe = std::env::current_exe().map_err(err)?;
     std::fs::create_dir_all(&dir).map_err(err)?;
     std::fs::write(
@@ -542,6 +562,21 @@ fn service(install: bool) -> Result<(), String> {
     .map_err(err)?;
     systemctl(&["daemon-reload"])?;
     systemctl(&["enable", "--now", "koudmend.service"])?;
+    // `enable --now` réussit même si le daemon s'arrête aussitôt : on attend qu'il réponde.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while std::net::TcpStream::connect_timeout(
+        &koudmen_proto::DEFAULT_ADDR.parse().map_err(err)?,
+        Duration::from_millis(500),
+    )
+    .is_err()
+    {
+        if std::time::Instant::now() > deadline || !active() {
+            return Err(
+                "le service ne démarre pas : voir journalctl --user -u koudmend".to_owned(),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
     println!(
         "koudmend démarre maintenant avec ta session ({}). Sur un serveur, pour qu'il tourne \
          sans session ouverte : loginctl enable-linger $USER",
