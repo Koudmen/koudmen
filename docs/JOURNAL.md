@@ -520,3 +520,12 @@
   GitHub par le workflow `Wiki` à chaque merge sur `main` (choix de Jessie : sources relues par PR).
 - Le wiki GitHub n'existe qu'après la création manuelle de sa première page ; le workflow échoue
   avec un message explicite tant que ce n'est pas fait.
+
+## 2026-12-20 — feuille de route du mode projet (1.6 à 1.8)
+
+- Cap fixé par Jessie : besoins, docs et maquettes en entrée ; Koudmen écrit plan et fiches, les
+  agents développent seuls ; l'humain valide l'avancée et la publication.
+- Feuille de route dans `docs/ARCHITECTURE.md` (« 1.6 à 1.8 : le mode projet ») : 1.6 bureau, 1.7
+  pilote, 1.8 tableau de bord à distance et publication. Modèle et terrain d'essai : le trio
+  bureau/atelier/pilote d'app-erp. Parcours utilisateur cible dans `docs/wiki/Mode-projet.md`.
+- Première tâche de la 1.6 : relever le format exact des fiches d'app-erp (`docs/taches/`).

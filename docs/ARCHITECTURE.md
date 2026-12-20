@@ -198,6 +198,162 @@ Choix associés :
 - **Pas de service cloud hébergé.** Piste retenue pour plus tard : lancer les workers sur un cluster Kubernetes (développement sur le Kubernetes de Docker Desktop, puis le cluster du travail).
 - **Aperçu sans webview** : navigateur du système et captures ; la décision « pas de webview » tient.
 
+### 1.6 à 1.8 : le mode projet
+
+Décidé le 20 décembre 2026, après la 1.5.0. **Cap** : tu imagines un projet, tu déposes tes besoins,
+tes documents et tes maquettes ; Koudmen en tire un plan et des fiches de tâches, des agents les
+développent seuls, et toi tu ne fais que **valider l'avancée et la publication**. Koudmen couvre déjà
+l'exécution suivie (sessions, PR, CI, relecteur, objectifs) ; il lui manque l'amont, qui transforme
+la documentation en fiches, et l'enchaînement sans clics, avec des points de validation.
+
+Modèle : le trio « bureau / atelier / pilote » d'app-erp (`ouroboros-erp/app-erp`), qui le fait déjà
+à la main et par scripts. Le bureau (Opus ou Fable) écrit plans et fiches dans `docs/taches/`, ne code
+pas ; l'atelier (Sonnet) exécute une fiche à la fois ; le pilote (`tools/pilote/superviseur.sh`,
+lancé par launchd, `claude -p`) choisit la prochaine fiche prête, pose ses questions dans des issues
+GitHub, applique les réponses, tient des plafonds par jour, attend la fin des limites d'usage et
+obéit à `/pause` et `/reprise` depuis le téléphone. **app-erp sert de terrain d'essai à chaque
+version** : une version n'est publiée qu'après avoir tenu son critère sur app-erp, en plus des tests.
+
+| Version | Nom | Contenu | Critère sur app-erp |
+| --- | --- | --- | --- |
+| 1.6 | Bureau | Dossier de projet (besoins, docs, maquettes) ; fiches lues depuis le dépôt ; session « bureau » qui écrit plan et fiches, validés par une PR ; nouveau projet à partir d'un dossier | Koudmen affiche les fiches existantes d'app-erp avec leurs dépendances et en exécute une, lancée d'un clic |
+| 1.7 | Pilote | Mode autonome : prise de la fiche prête suivante, PR ouverte et mergée sans clic (sauf jalons) ; push des corrections par le daemon ; mode de fusion et approbations requises respectés ; permissions sans dialogue ; plafonds et reprise après limite d'usage ; pause | Koudmen enchaîne trois fiches d'app-erp sans clic, merge par commit de fusion, sans aucun `git push` des agents ; le pilote launchd est en pause pendant l'essai |
+| 1.8 | À distance et publication | Tableau de bord dans une issue GitHub (questions, jalons, `/pause`, `/reprise`, `/valider`) ; notifications ; jalon de publication (version, notes, tag) préparé par Koudmen, validé par toi | Le pilote launchd d'app-erp est retiré ; un lot de fiches et une publication validés depuis le téléphone |
+
+Chaque version livre aussi sa part de la page wiki [« Mode projet de bout en bout »](wiki/Mode-projet.md),
+suivie sur un **projet d'exemple** du dépôt (`exemples/mode-projet/` : besoins, une maquette,
+`koudmen.toml`), petit et public, pour que d'autres puissent refaire le parcours ; app-erp reste
+privé.
+
+#### Notions
+
+- **Dossier de projet** : ce que tu fournis, versionné dans le dépôt. `koudmen.toml` gagne une
+  section `[projet]` :
+
+  ```toml
+  [projet]
+  sources = ["docs/besoins", "docs/maquette"]  # entrée du bureau (texte, Markdown, HTML, images)
+  plan = "docs/PLAN.md"                        # écrit par le bureau
+  fiches = "docs/taches"                       # une fiche = un fichier Markdown
+  validation = "jalons"                        # "chaque-fiche" | "jalons" | "publication"
+  fusion = "merge"                             # "squash" (défaut actuel) | "merge" | "rebase"
+  ```
+
+- **Fiche** : un fichier `docs/taches/<id>-<slug>.md` avec un en-tête YAML, puis le travail à faire
+  et les critères d'acceptation en Markdown. Le dépôt est la source de vérité du *plan* ; la base du
+  daemon, celle de l'*exécution* (sessions, essais, tokens).
+
+  ```yaml
+  ---
+  id: 012
+  titre: "feat(devis): export CSV filtré"
+  statut: prete            # brouillon | prete | en-cours | faite | bloquee
+  depend_de: [010, 011]
+  jalon: M2                # facultatif : un jalon groupe des fiches à valider ensemble
+  arret: false             # true : point d'arrêt, Koudmen attend ta validation avant la PR
+  agent: claude            # facultatif, comme pour une tâche (agent, modele, effort)
+  modele: sonnet
+  ---
+  ```
+
+  Le format d'app-erp est lu tel quel quand il diffère (noms de champs et valeurs de statut associés
+  dans `[projet.format]`) : relever son format exact est la première tâche de la 1.6. Une fiche passe
+  à `faite` **dans la PR qui la réalise** (consigne du worker) : merger la PR, c'est terminer la
+  fiche, dans le dépôt comme dans Koudmen.
+
+- **Jalon** : un groupe de fiches (une étape visible du produit). En validation `jalons`, Koudmen
+  enchaîne les fiches d'un jalon seul, puis s'arrête et te présente le jalon : PR mergées, aperçus
+  (1.5), coûts, questions en suspens. Tu valides, tu demandes des corrections (nouvelles fiches) ou
+  tu arrêtes.
+
+- **Publication** : toujours validée par toi, quel que soit le mode. Koudmen prépare une PR de
+  version (numéro, `CHANGELOG`, notes) ; une fois mergée sur ta validation, il crée le tag et la
+  release par `gh`. Jamais de publication sans `/valider` ou un clic.
+
+#### 1.6 — Bureau : de la documentation aux fiches
+
+- **Lecture des fiches** : le daemon lit `[projet].fiches` dans la branche de base (relu à chaque
+  merge et à la demande), en tire le graphe (`petgraph`, comme les objectifs) et l'état de chaque
+  fiche : prête (statut `prete`, dépendances `faite`), bloquée, en cours (une session porte la
+  fiche), faite. Nouvelle vue « Plan » dans l'interface (jalons en colonnes, fiches en cartes, lien
+  vers la session) ; « Lancer » démarre une session sur la fiche, avec la fiche comme consigne et
+  agent, modèle et effort de la fiche. CLI : `koudmend fiche list|show|start`.
+- **Session bureau** : une session interactive (quota de l'abonnement, `claude` dans son PTY comme
+  toutes les sessions) dans un worktree `koudmen/plan-<n>`, consigne `koudmen_orchestrator::bureau_prompt` :
+  lire `[projet].sources`, poser ses questions (la session passe « Attend ton action »), écrire
+  `docs/PLAN.md` et les fiches, sans coder. Elle ouvre une PR « Plan » : **merger cette PR, c'est
+  valider le plan**. La même session sert à replanifier (fiches ajoutées, découpées, réordonnées)
+  après un jalon ou une question. Modèle par défaut : le plus fort du catalogue (Opus ou Fable),
+  réglable dans `[projet]`.
+- **Nouveau projet** : palette « Nouveau projet depuis un dossier » et `koudmend project new <nom>
+  --depuis <dossier>` : `git init` (ou `gh repo create --private` si demandé), copie des besoins et
+  maquettes sous `docs/`, `koudmen.toml` minimal, premier commit, puis session bureau.
+- **Objectifs** : un objectif reste le chemin court pour un travail ponctuel ; ses tâches peuvent
+  être enregistrées comme fiches (« Garder comme fiches ») pour entrer dans le plan.
+- Protocole v10 : `ListFiches`, `StartFiche`, `StartPlanning` ; événement `Plan`. Table `fiche`
+  (chemin, empreinte du contenu, session liée), migration 7.
+
+#### 1.7 — Pilote : enchaîner sans clic
+
+- **Mode autonome par projet** (`PilotProject { on }`, `koudmend pilot on|off|status`) :
+  l'ordonnanceur des objectifs, étendu aux fiches, démarre les fiches prêtes dans la limite du
+  parallélisme du projet et de `--max-sessions`, **ouvre la PR** quand l'agent a fini son tour avec
+  des commits (et que la commande de test du projet passe, si elle est déclarée), et **merge** quand
+  la CI est verte, la relecture `OK` et qu'aucune approbation humaine n'est exigée. Une fiche
+  `arret: true` ou la dernière fiche d'un jalon s'arrêtent avant le merge et attendent ta
+  validation.
+- **Push par le daemon** : l'agent commite, il ne pousse plus. Après un tour de correction
+  (NeedsFix), le daemon pousse lui-même la branche (`git push` sans `--force`, avec les identifiants
+  Git de l'utilisateur, comme pour `OpenPr`). Règle compatible avec les projets qui interdisent
+  `git push` et `git rebase` aux agents (app-erp). Conflit : consigne de fusion de la base (`git
+  merge`, jamais `rebase`) au worker, puis push par le daemon.
+- **Règles de fusion du dépôt** : `[projet].fusion` choisit `gh pr merge --squash|--merge|--rebase`.
+  Les approbations requises (`CODEOWNERS`, ruleset, `reviewDecision` de `gh pr view`) retiennent la
+  PR en « Attend ton action » au lieu de « Prêt à merger ». Jamais `--admin`.
+- **Permissions sans dialogue** : en mode autonome, une session ne peut pas attendre un clic sur
+  une permission. Le projet déclare la politique de l'agent : `permission_mode = "acceptEdits"`
+  avec une liste de commandes autorisées (passée par `--settings`), ou `bypassPermissions` **seulement
+  dans un bac à sable** (`[sandbox]`, Linux et WSL2). Tout dialogue restant devient une question au
+  tableau de bord (1.8) ou une notification, et la fiche suivante démarre en attendant.
+- **Plafonds** (`[pilote]` de `koudmen.toml`, réglables dans l'interface) : fiches par jour, sessions
+  par jour, tokens par jour (table `usage`), essais de correction par fiche (au-delà : fiche
+  `bloquee`, question posée). Plafond atteint : le pilote se met en pause et le dit.
+- **Limites d'usage** : `quota_notice` lit l'heure de reprise annoncée par l'agent ; le pilote met
+  en pause les sessions concernées et les relance à l'heure dite (« continue »), sans intervention.
+- **Pause et reprise** : bouton dans la vue Plan, `koudmend pilot pause|resume` ; la pause laisse
+  finir les tours en cours, puis n'en démarre plus.
+- **Bureau en boucle** : une question bloquante ou une fiche `bloquee` peut relancer la session
+  bureau pour replanifier ; sa PR « Plan » est toujours validée par toi.
+
+#### 1.8 — À distance et publication
+
+- **Tableau de bord GitHub** : une issue épinglée par projet (créée par `gh`), tenue à jour par le
+  daemon : jalon en cours, fiches faites et en cours, plafonds, coûts du jour. Chaque question d'un
+  agent et chaque jalon à valider devient un commentaire (ou une issue liée, comme le pilote
+  d'app-erp). Tes réponses depuis l'application GitHub du téléphone sont relevées toutes les 60 s :
+  `/pause`, `/reprise`, `/valider`, `/corriger <texte>` (nouvelle fiche ou consigne), `/stop`, ou un
+  texte libre transmis à l'agent qui a posé la question. Seuls les commentaires de l'auteur du projet
+  (login `gh`) sont pris en compte. Pas d'application mobile : la décision « pas d'applis mobiles »
+  tient.
+- **Notifications** : notification système et icône de la barre des tâches (déjà prévues au MVP)
+  pour les jalons et questions ; le tableau de bord couvre l'absence.
+- **Publication** : la fiche de jalon `publication` prépare la PR de version (numéro selon
+  `[projet].version`, `CHANGELOG`, notes tirées des fiches faites) ; tu la valides (`/valider` ou
+  clic), Koudmen merge, tague et crée la release par `gh`. Le déploiement reste celui du projet (sa
+  CI), Koudmen ne déploie rien lui-même.
+- **Retrait du pilote d'app-erp** : `tools/pilote/` est remplacé par `koudmen.toml` ; les fiches et
+  le tableau de bord restent.
+
+#### Règles qui tiennent
+
+- Les workers restent interactifs dans leur PTY (quota de l'abonnement) ; seuls le découpage et le
+  relecteur passent par `claude -p`. Le bureau est une session interactive. Koudmen ne lit jamais
+  les identifiants de Claude Code.
+- Rien d'irréversible sans toi : publication, suppression de données, changement des réglages du
+  dépôt (rulesets, secrets). Le mode autonome merge des PR, il ne contourne aucune protection.
+- Le daemon reste la seule source de vérité de l'exécution ; l'interface et le tableau de bord n'en
+  sont que des vues.
+
 ### Décisions
 
 - **Interface : GPUI.** Iced est écarté.

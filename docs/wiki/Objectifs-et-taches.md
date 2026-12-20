@@ -30,3 +30,8 @@ koudmend task start . "Export CSV des devis" --parallel 2 --wait
 Le découpage (comme le [relecteur](PR-CI-et-relecteur)) tourne par `claude -p` : il consomme le
 crédit Agent SDK de ton compte, pas le quota interactif. Les workers, eux, tournent en mode
 interactif et utilisent ton abonnement.
+
+## Et pour un projet entier ?
+
+Le [mode projet](Mode-projet), prévu pour les versions 1.6 à 1.8, part de tes besoins et
+maquettes, écrit un plan et des fiches, et enchaîne les tâches seul jusqu'à la publication.
