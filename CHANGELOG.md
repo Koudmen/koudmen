@@ -22,6 +22,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - Session hors projet : l'onglet Diff affichait l'erreur brute de Git (« not a git repository »),
   il est maintenant vide ; « Ouvrir la PR » par le protocole donne un refus clair ; plus de
   pastille de branche vide ni de ligne « Branche ← » dans le résumé.
+- Terminal affiché en double (« eecchhoo ») après un aller-retour entre onglets (Terminal 1 →
+  Agent → Terminal 1) : l'ancien flux se réveillait. Chaque attachement a maintenant son numéro.
 
 ### Limites
 

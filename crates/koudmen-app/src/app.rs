@@ -66,7 +66,8 @@ enum View {
 }
 
 struct AttachedTerminal {
-    id: String,
+    /// Numéro de l'attachement : seul le flux qui l'a créé l'alimente.
+    attach: u64,
     model: TerminalModel,
     writer: TerminalWriter,
     ended: bool,
@@ -100,6 +101,8 @@ pub struct Koudmen {
     project_filter: Option<String>,
     selected: Option<String>,
     terminal: Option<AttachedTerminal>,
+    /// Compteur des attachements ; un flux dont le numéro n'est plus le dernier s'arrête.
+    attach_seq: u64,
     attach_error: Option<String>,
     form: Option<Form>,
     palette: Option<PaletteState>,
@@ -165,6 +168,7 @@ impl Koudmen {
             project_filter: None,
             selected: None,
             terminal: None,
+            attach_seq: 0,
             attach_error: None,
             form: None,
             palette: None,
@@ -473,6 +477,10 @@ impl Koudmen {
         self.selected = Some(id.clone());
         self.terminal = None;
         self.attach_error = None;
+        // Revenir au même terminal (Terminal 1 → Agent → Terminal 1) ne doit pas réveiller
+        // l'ancien flux : chaque attachement a son numéro.
+        self.attach_seq += 1;
+        let attach = self.attach_seq;
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
             let attach_id = target.clone();
@@ -484,7 +492,7 @@ impl Koudmen {
                 Ok(stream) => stream,
                 Err(err) => {
                     let _ = this.update(cx, |this, cx| {
-                        if this.selected.as_deref() == Some(id.as_str()) {
+                        if this.attach_seq == attach {
                             this.attach_error = Some(err.to_string());
                             cx.notify();
                         }
@@ -504,14 +512,11 @@ impl Koudmen {
             });
             let _ = stream.writer.resize(cols, rows);
             let attached = this.update(cx, |this, cx| {
-                if this.selected.as_deref() != Some(id.as_str()) {
-                    return false;
-                }
-                if this.term_tab.clone().unwrap_or_else(|| id.clone()) != target {
+                if this.attach_seq != attach {
                     return false;
                 }
                 this.terminal = Some(AttachedTerminal {
-                    id: target.clone(),
+                    attach,
                     model: TerminalModel::new(cols, rows),
                     writer: stream.writer,
                     ended: false,
@@ -528,7 +533,7 @@ impl Koudmen {
                     bytes.extend_from_slice(&more);
                 }
                 let ok = this.update(cx, |this, cx| {
-                    let Some(t) = this.terminal.as_mut().filter(|t| t.id == target) else {
+                    let Some(t) = this.terminal.as_mut().filter(|t| t.attach == attach) else {
                         return false;
                     };
                     t.model.feed(&bytes);
@@ -544,7 +549,7 @@ impl Koudmen {
                 }
             }
             let _ = this.update(cx, |this, cx| {
-                if let Some(t) = this.terminal.as_mut().filter(|t| t.id == target) {
+                if let Some(t) = this.terminal.as_mut().filter(|t| t.attach == attach) {
                     t.ended = true;
                     cx.notify();
                 }
