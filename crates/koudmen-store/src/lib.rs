@@ -96,6 +96,11 @@ ALTER TABLE task ADD COLUMN effort TEXT;
 ALTER TABLE project ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE session ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
 "#,
+    // 7 : mode projet, fiche portée par la session et session bureau.
+    r#"
+ALTER TABLE session ADD COLUMN fiche TEXT;
+ALTER TABLE session ADD COLUMN planning INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// Une session telle qu'elle est stockée : le résumé, plus ce qu'il faut pour la reprendre.
@@ -175,6 +180,8 @@ fn session_from_row(r: &SqliteRow) -> SessionRecord {
             shells: Vec::new(),
             pinned: r.get::<i64, _>("pinned") != 0,
             previews: Vec::new(),
+            fiche: r.get("fiche"),
+            planning: r.get::<i64, _>("planning") != 0,
         },
         prompt: r.get("prompt"),
         agent_session_id: r.get("agent_session_id"),
@@ -277,7 +284,8 @@ impl Store {
         sqlx::query(
             "INSERT INTO session (id, project_id, title, branch, worktree, state, agent, \
              started_at, updated_at, attention, prompt, agent_session_id, base_branch, pr, \
-             model, effort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             model, effort, fiche, planning) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&m.id)
         .bind(&m.project_id)
@@ -295,6 +303,8 @@ impl Store {
         .bind(pr_json(m.pr.as_ref()))
         .bind(&m.model)
         .bind(&m.effort)
+        .bind(&m.fiche)
+        .bind(m.planning as i64)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -587,6 +597,8 @@ mod tests {
                 shells: Vec::new(),
                 pinned: false,
                 previews: Vec::new(),
+                fiche: None,
+                planning: false,
             },
             prompt: Some("Fais ceci".into()),
             agent_session_id: Some("0b5c…".into()),

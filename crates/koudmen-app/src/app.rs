@@ -122,6 +122,8 @@ pub struct Koudmen {
     /// Ligne commentée : fichier, numéro, texte.
     comment_target: Option<(String, u32, String)>,
     goals: Vec<Goal>,
+    /// Plans du mode projet (fiches lues dans le dépôt), par projet.
+    plans: Vec<koudmen_proto::Plan>,
     /// Objectif affiché en détail (sinon, la liste).
     selected_goal: Option<String>,
     /// `koudmen.toml` du projet affiché dans la vue Conteneurs.
@@ -210,6 +212,7 @@ impl Koudmen {
             show_aside: true,
             comment_target: None,
             goals: Vec::new(),
+            plans: Vec::new(),
             selected_goal: None,
             box_config: None,
             agents: Vec::new(),
@@ -439,10 +442,12 @@ impl Koudmen {
                 projects,
                 sessions,
                 goals,
+                plans,
             }) => {
                 self.projects = projects;
                 self.sessions = sessions;
                 self.goals = goals;
+                self.plans = plans;
                 if self
                     .project_filter
                     .as_ref()
@@ -457,6 +462,16 @@ impl Koudmen {
                 match self.goals.iter_mut().find(|g| g.id == goal.id) {
                     Some(g) => *g = *goal,
                     None => self.goals.push(*goal),
+                }
+            }
+            Msg::Event(Event::Plan { plan }) => {
+                match self
+                    .plans
+                    .iter_mut()
+                    .find(|p| p.project_id == plan.project_id)
+                {
+                    Some(p) => *p = *plan,
+                    None => self.plans.push(*plan),
                 }
             }
             Msg::Event(Event::GoalRemoved { id }) => {

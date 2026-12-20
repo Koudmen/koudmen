@@ -529,3 +529,20 @@
   pilote, 1.8 tableau de bord à distance et publication. Modèle et terrain d'essai : le trio
   bureau/atelier/pilote d'app-erp. Parcours utilisateur cible dans `docs/wiki/Mode-projet.md`.
 - Première tâche de la 1.6 : relever le format exact des fiches d'app-erp (`docs/taches/`).
+
+## 2026-12-20 — 1.6 Bureau : lecture des fiches et session bureau
+
+- Relevé du format d'app-erp (`ouroboros-erp/app-erp`, `docs/taches/`) : 339 fiches rangées par
+  lot (`<LOT>/NN-slug.md`), en-tête plat `clé: valeur` (`id`, `lot`, `titre`, `modele`, `statut`,
+  `depend_de: [ids]`, `point_arret: oui|non`, `sensible`), statuts `a_faire`, `en_cours`,
+  `bloquee`, `en_attente`, `faite`, `relue`, `validee`, `abandonnee`. Détail dans
+  `docs/ARCHITECTURE.md` (« Format relevé sur app-erp »).
+- Choix : ce format est lu tel quel, sans `[projet.format]` ni modification d'app-erp ; le lot
+  sert de jalon ; dépendance satisfaite selon la règle du mode PR de son pilote.
+- `koudmen_orchestrator::fiches` (lecture, états, consignes), `koudmen_git::tree` (lecture à une
+  révision par `git cat-file --batch`), protocole v10, migration 7 (colonnes `fiche` et
+  `planning` de `session` au lieu d'une table `fiche`), CLI `koudmend fiche`.
+- Essai sur un clone d'app-erp : 338 fiches lues dans `origin/main` (une abandonnée masquée), 336
+  faites, `PROD-01-12b` bloquée ; aucune fiche prête aujourd'hui, l'essai de la 1.6 passera donc
+  par une session bureau qui publie de nouvelles fiches. L'agent `developpeur` d'app-erp refuse
+  toute autre branche qu'`atelier` : les sessions Koudmen reçoivent leur consigne directement.

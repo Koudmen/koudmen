@@ -21,6 +21,8 @@ use koudmen_proto::{AgentInfo, FREE_PROJECT, Review, ReviewStatus};
 use koudmen_proto::{DiffFile, Goal, GoalStatus, JournalEntry, PullRequest, Task};
 use koudmen_proto::{ServiceInfo, ServiceState};
 
+mod plan;
+
 pub type Result<T> = std::result::Result<T, String>;
 
 /// Inactivité au-delà de laquelle un agent sans hooks est considéré en attente.
@@ -122,6 +124,15 @@ fn walk(root: &std::path::Path, max: usize) -> Vec<String> {
     files
 }
 
+/// Ce qu'une session du mode projet ajoute à une session ordinaire.
+#[derive(Debug, Clone, Default)]
+struct Extra {
+    /// Point de départ du worktree (`origin/main`) quand il diffère de la branche de base.
+    start: Option<String>,
+    fiche: Option<String>,
+    planning: bool,
+}
+
 /// Agent, modèle et effort demandés pour une session ; vides : ceux du projet.
 #[derive(Debug, Clone, Default)]
 pub struct AgentChoice {
@@ -158,6 +169,8 @@ pub struct Daemon {
     projects: Mutex<Vec<Project>>,
     sessions: Mutex<BTreeMap<String, Entry>>,
     goals: Mutex<Vec<Goal>>,
+    /// Plans du mode projet, par projet (relus dans le dépôt).
+    plans: plan::Plans,
     events: broadcast::Sender<Event>,
     generations: AtomicU64,
     /// Binaire `koudmend` appelé par les hooks des agents.
@@ -234,6 +247,7 @@ impl Daemon {
             projects: Mutex::new(projects),
             sessions: Mutex::new(sessions),
             goals: Mutex::new(goals),
+            plans: Default::default(),
             events: broadcast::channel(256).0,
             generations: AtomicU64::new(1),
             exe,
@@ -323,6 +337,7 @@ impl Daemon {
             projects: self.projects(),
             sessions: self.sessions(),
             goals: self.goals(),
+            plans: self.plans(),
         };
         (snapshot, rx)
     }
@@ -620,6 +635,9 @@ impl Daemon {
         };
         self.publish(Event::Projects { projects });
         tracing::info!(id = %project.id, path = %project.path.display(), "projet ajouté");
+        if let Err(e) = self.read_plan(&project.id, false).await {
+            tracing::warn!(id = %project.id, "lecture du plan : {e}");
+        }
         Ok(project)
     }
 
@@ -631,6 +649,7 @@ impl Daemon {
         let projects = {
             let mut projects = lock(&self.projects);
             projects.retain(|p| p.id != id);
+            lock(&self.plans).remove(id);
             projects.clone()
         };
         self.publish(Event::Projects { projects });
@@ -647,6 +666,33 @@ impl Daemon {
         prompt: Option<String>,
         base_branch: Option<String>,
         choice: AgentChoice,
+        cols: u16,
+        rows: u16,
+    ) -> Result<SessionSummary> {
+        let extra = Extra::default();
+        self.create_session_with(
+            project_id,
+            title,
+            prompt,
+            base_branch,
+            choice,
+            extra,
+            cols,
+            rows,
+        )
+        .await
+    }
+
+    /// Comme [`Self::create_session`], avec le point de départ du worktree et le lien au plan.
+    #[allow(clippy::too_many_arguments)]
+    async fn create_session_with(
+        self: &Arc<Self>,
+        project_id: &str,
+        title: &str,
+        prompt: Option<String>,
+        base_branch: Option<String>,
+        choice: AgentChoice,
+        extra: Extra,
         cols: u16,
         rows: u16,
     ) -> Result<SessionSummary> {
@@ -671,7 +717,7 @@ impl Daemon {
         let base = base_branch
             .filter(|b| !b.trim().is_empty())
             .unwrap_or_else(|| project.base_branch.clone());
-        let b = base.clone();
+        let b = extra.start.clone().unwrap_or_else(|| base.clone());
         let free = project.id == FREE_PROJECT;
         let wt = tokio::task::spawn_blocking(move || {
             if free {
@@ -738,6 +784,8 @@ impl Daemon {
                 shells: Vec::new(),
                 pinned: false,
                 previews: Vec::new(),
+                fiche: extra.fiche.clone(),
+                planning: extra.planning,
             },
             prompt: prompt.filter(|p| !p.trim().is_empty()),
             agent_session_id: adapter
@@ -1426,6 +1474,9 @@ impl Daemon {
         self.store.remove_session(id).await.map_err(err)?;
         lock(&self.sessions).remove(id);
         self.publish(Event::SessionRemoved { id: id.to_owned() });
+        if summary.fiche.is_some() || summary.planning {
+            self.rebuild_plan(&summary.project_id);
+        }
         tracing::info!(%id, "session retirée (branche conservée)");
         Ok(())
     }
@@ -2290,6 +2341,11 @@ impl Daemon {
         }
         self.journal_add(id, "pr", serde_json::json!({ "text": note }))
             .await;
+        // Une PR mergée change le plan (fiche faite, plan validé) : relu dans le dépôt.
+        let known = lock(&self.plans).contains_key(&s.project_id);
+        if known && let Err(e) = self.read_plan(&s.project_id, true).await {
+            tracing::warn!(project = %s.project_id, "relecture du plan : {e}");
+        }
     }
 
     fn publish_session(&self, id: &str) {
@@ -2366,9 +2422,14 @@ impl Daemon {
             serde_json::json!({ "state": state_name, "attention": summary.attention }),
         )
         .await;
+        let linked = summary.fiche.is_some() || summary.planning;
+        let project_id = summary.project_id.clone();
         self.publish(Event::Session {
             session: Box::new(summary),
         });
+        if linked {
+            self.rebuild_plan(&project_id);
+        }
     }
 }
 
@@ -2412,6 +2473,7 @@ fn handoff_prompt(branch: &str, base: &str, previous: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use koudmen_proto::FicheState;
 
     #[test]
     fn transcript_found_by_session_id() {
@@ -2723,6 +2785,91 @@ mod tests {
         );
         assert_eq!(d.sessions()[0].state, SessionState::Running);
         d.stop_session(&s.id, "fin").await.expect("arrêt");
+    }
+
+    #[tokio::test]
+    async fn plan_fiches_and_bureau() {
+        let (d, repo) = daemon(Some(("sleep", &["30"]))).await;
+        let lot = repo.join("docs/taches/LOT1");
+        std::fs::create_dir_all(&lot).expect("mkdir");
+        let fiche = |id: &str, statut: &str, deps: &str| {
+            format!(
+                "---\nid: {id}\nlot: LOT1\ntitre: Fiche {id}\nstatut: {statut}\ndepend_de: [{deps}]\npoint_arret: non\n---\n## Objectif\n"
+            )
+        };
+        std::fs::write(
+            lot.join("00-plan.md"),
+            "---\nlot: LOT1\nstatut: publie\n---\n",
+        )
+        .expect("plan");
+        std::fs::write(lot.join("01-a.md"), fiche("LOT1-01", "faite", "")).expect("a");
+        std::fs::write(lot.join("02-b.md"), fiche("LOT1-02", "a_faire", "LOT1-01")).expect("b");
+        std::fs::write(lot.join("03-c.md"), fiche("LOT1-03", "a_faire", "LOT1-02")).expect("c");
+        let git = |args: &[&str]| {
+            let mut all = vec!["-c", "user.name=t", "-c", "user.email=t@t"];
+            all.extend_from_slice(args);
+            koudmen_git::git(&repo, &all).expect("git")
+        };
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "fiches"]);
+        let p = d.add_project(repo.clone()).await.expect("projet");
+        let plan = d.plans().into_iter().next().expect("plan lu à l'ajout");
+        assert_eq!(plan.fiches.len(), 3, "{:?}", plan.warnings);
+        assert_eq!(plan.milestones, ["LOT1"]);
+        assert_eq!(
+            plan.fiche("LOT1-02").map(|f| f.state),
+            Some(FicheState::Ready)
+        );
+        assert!(
+            d.fiche_text(&p.id, "LOT1-03")
+                .await
+                .expect("texte")
+                .contains("Objectif")
+        );
+
+        let err = d
+            .start_fiche(&p.id, "LOT1-03", 80, 24)
+            .await
+            .expect_err("pas prête");
+        assert!(err.contains("LOT1-02 (a_faire)"), "{err}");
+        let s = d
+            .start_fiche(&p.id, "LOT1-02", 80, 24)
+            .await
+            .expect("session");
+        assert_eq!(s.fiche.as_deref(), Some("LOT1-02"));
+        assert!(s.title.starts_with("LOT1-02 "));
+        assert!(
+            s.prompt
+                .unwrap_or_default()
+                .contains("docs/taches/LOT1/02-b.md")
+        );
+        let plan = d.read_plan_or_cached(&p.id, false).await.expect("plan");
+        let f = plan.fiche("LOT1-02").expect("fiche");
+        assert_eq!(
+            (f.state, f.session_id.as_deref()),
+            (FicheState::Running, Some(s.id.as_str()))
+        );
+        d.stop_session(&s.id, "fin").await.expect("arrêt");
+
+        // Session bureau : une seule à la fois ; le lien survit à la relecture du dépôt.
+        let b = d
+            .start_planning(&p.id, Some("ajoute un export".into()), 80, 24)
+            .await
+            .expect("bureau");
+        assert!(b.planning);
+        assert!(b.prompt.unwrap_or_default().contains("ajoute un export"));
+        let again = d
+            .start_planning(&p.id, None, 80, 24)
+            .await
+            .expect_err("déjà ouverte");
+        assert!(again.contains(&b.id), "{again}");
+        let plan = d.read_plan(&p.id, true).await.expect("relecture");
+        assert_eq!(plan.planning_session.as_deref(), Some(b.id.as_str()));
+        assert!(
+            plan.warnings.iter().any(|w| w.contains("non rapatriée")),
+            "pas de remote"
+        );
+        d.stop_session(&b.id, "fin").await.expect("arrêt");
     }
 
     #[tokio::test]

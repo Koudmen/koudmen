@@ -3,6 +3,29 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié]
+
+Mode projet, 1.6 « Bureau » (en cours).
+
+### Ajouté
+
+- **Fiches de tâche** : Koudmen lit les fiches d'un projet (`docs/taches/`, ou `[projet].fiches`
+  de `koudmen.toml`) dans sa branche de base, avec leurs dépendances, jalons et points d'arrêt, et
+  en tire l'état de chacune (prête, en attente, en cours, bloquée, à valider, faite). Le format
+  d'app-erp (lots en sous-dossiers, `statut: a_faire`, `point_arret: oui`) est lu tel quel ;
+  `[projet.format]` adapte les noms de champs et les statuts d'un autre dépôt.
+- **Lancer une fiche** : `koudmend fiche start <id>` crée une session dont la consigne est la
+  fiche (agent, modèle et effort de la fiche) ; la fiche passe « en cours » dans le plan.
+- **Session bureau** : `koudmend fiche plan [--note …]` lance Claude Code (Opus par défaut,
+  `[projet].modele_bureau`) pour lire les sources du projet, poser ses questions et écrire le plan
+  et les fiches, sans coder ; merger sa PR « Plan » valide le plan, relu aussitôt.
+- `koudmend fiche list [--refresh]` et `koudmend fiche show <id>`.
+
+### Modifié
+
+- Protocole v10 (`ListFiches`, `GetFiche`, `StartFiche`, `StartPlanning`, événement `Plan`) :
+  l'interface et le daemon se mettent à jour ensemble.
+
 ## [1.5.0] — 2026-12-20
 
 Aperçu et conversation.

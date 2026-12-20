@@ -10,14 +10,14 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use koudmen_proto::{
-    DEFAULT_ADDR, Event, FREE_PROJECT, Goal, GoalStatus, PROTOCOL_VERSION, Project, Request,
-    Response, SessionState, SessionSummary,
+    DEFAULT_ADDR, Event, FREE_PROJECT, FicheState, Goal, GoalStatus, PROTOCOL_VERSION, Plan,
+    Project, Request, Response, SessionState, SessionSummary,
 };
 
 /// Premiers mots qui font de `koudmend` un client.
 pub const COMMANDS: &[&str] = &[
-    "status", "agents", "project", "session", "send", "pr", "task", "update", "restart", "service",
-    "help",
+    "status", "agents", "project", "session", "send", "pr", "task", "fiche", "update", "restart",
+    "service", "help",
 ];
 
 pub const USAGE: &str = "\
@@ -33,6 +33,11 @@ koudmend send <id> <texte>                   tape un message dans le terminal de
 koudmend pr open|merge <id>
 koudmend task start <projet> <objectif> [--parallel N] [--wait]
                                              découpe l'objectif, lance ses tâches
+koudmend fiche list [--refresh]              fiches du projet et leur état (mode projet)
+koudmend fiche show <id>                     texte d'une fiche
+koudmend fiche start <id> [--wait]           lance une session sur une fiche prête
+koudmend fiche plan [--note N] [--wait]      lance la session bureau (plan et fiches)
+                                             Options : --projet P (sinon « . »)
 koudmend update [--check]                    installe la dernière version du daemon (Linux, WSL2)
 koudmend restart                             redémarre le daemon (après une mise à jour) : les
                                              sessions en cours se reprennent ensuite
@@ -119,7 +124,7 @@ struct Args {
     flags: Vec<String>,
 }
 
-const FLAGS: &[&str] = &["--json", "--wait", "--check"];
+const FLAGS: &[&str] = &["--json", "--wait", "--check", "--refresh"];
 
 fn parse(args: Vec<String>) -> Result<Args, String> {
     let (mut words, mut opts, mut flags) = (Vec::new(), Vec::new(), Vec::new());
@@ -319,6 +324,57 @@ fn run_inner(args: Vec<String>) -> Result<(), String> {
             };
             run_goal(&addr, &goal.id, a.opt("parallel"), a.flag("--wait"), json)
         }
+        ["fiche", verb @ ("list" | "show" | "start" | "plan")] => {
+            let mut c = Conn::open(&addr)?;
+            let project = a.opt("projet").unwrap_or_else(|| ".".into());
+            let project_id = resolve_project(&mut c, &project)?;
+            let session = match *verb {
+                "list" => {
+                    let req = Request::ListFiches {
+                        project_id,
+                        refresh: a.flag("--refresh"),
+                    };
+                    let Response::Plan { plan } = c.call(&req)? else {
+                        return Err("réponse inattendue".into());
+                    };
+                    if json {
+                        print_json(&plan);
+                    } else {
+                        print_plan(&plan);
+                    }
+                    return Ok(());
+                }
+                "show" => {
+                    let id = a.word(2, "fiche")?.to_owned();
+                    let Response::Text { text } = c.call(&Request::GetFiche { project_id, id })?
+                    else {
+                        return Err("réponse inattendue".into());
+                    };
+                    println!("{text}");
+                    return Ok(());
+                }
+                "start" => c.call(&Request::StartFiche {
+                    project_id,
+                    id: a.word(2, "fiche")?.to_owned(),
+                    cols: 120,
+                    rows: 40,
+                })?,
+                _ => c.call(&Request::StartPlanning {
+                    project_id,
+                    note: a.opt("note"),
+                    cols: 120,
+                    rows: 40,
+                })?,
+            };
+            let Response::SessionCreated { session } = session else {
+                return Err("réponse inattendue".into());
+            };
+            if a.flag("--wait") {
+                let s = wait_session(&addr, &session.id, None)?;
+                return output_session(&s, json);
+            }
+            output_session(&session, json)
+        }
         ["update", ..] => update(a.flag("--check")),
         ["restart"] => restart(&addr),
         ["service", verb @ ("install" | "uninstall")] => service(*verb == "install"),
@@ -337,6 +393,69 @@ fn print_session(s: &SessionSummary) {
         .unwrap_or_default();
     let attention = s.attention.as_deref().unwrap_or("");
     println!("{:<24} {:<17} {}  {attention}", s.id, state, s.title);
+}
+
+/// Libellé court de l'état d'une fiche.
+fn fiche_state(s: FicheState) -> &'static str {
+    match s {
+        FicheState::Draft => "brouillon",
+        FicheState::Waiting => "attend",
+        FicheState::Ready => "prête",
+        FicheState::Running => "en cours",
+        FicheState::Blocked => "bloquée",
+        FicheState::ToValidate => "à valider",
+        FicheState::Done => "faite",
+        FicheState::Abandoned => "abandonnée",
+    }
+}
+
+fn print_plan(plan: &Plan) {
+    if let Some(e) = &plan.error {
+        println!("erreur : {e}");
+    }
+    for w in &plan.warnings {
+        println!("attention : {w}");
+    }
+    let mut milestone: Option<&str> = None;
+    for f in plan
+        .fiches
+        .iter()
+        .filter(|f| f.state != FicheState::Abandoned)
+    {
+        if f.milestone.as_deref() != milestone {
+            milestone = f.milestone.as_deref();
+            println!("== {}", milestone.unwrap_or("sans jalon"));
+        }
+        let stop = if f.stop { " ⏸" } else { "" };
+        let session = f
+            .session_id
+            .as_deref()
+            .map(|s| format!("  [{s}]"))
+            .unwrap_or_default();
+        let missing = if f.state == FicheState::Waiting && !f.missing.is_empty() {
+            format!("  ← {}", f.missing.join(", "))
+        } else {
+            String::new()
+        };
+        println!(
+            "{:<16} {:<10} {}{stop}{session}{missing}",
+            f.id,
+            fiche_state(f.state),
+            f.title
+        );
+    }
+    if let Some(s) = &plan.planning_session {
+        println!("session bureau : {s}");
+    }
+    let count = |st| plan.fiches.iter().filter(|f| f.state == st).count();
+    println!(
+        "{} fiches ({} prêtes, {} en cours, {} faites) lues dans {}",
+        plan.fiches.len(),
+        count(FicheState::Ready),
+        count(FicheState::Running),
+        count(FicheState::Done),
+        plan.source
+    );
 }
 
 fn output_session(s: &SessionSummary, json: bool) -> Result<(), String> {

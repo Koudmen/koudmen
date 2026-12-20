@@ -233,6 +233,7 @@ async fn serve(config: Config) -> Result<(), String> {
         .map_err(|e| format!("écoute sur {addr} : {e}"))?;
     daemon.watch_idle();
     daemon.watch_prs(std::time::Duration::from_secs(60));
+    daemon.load_plans();
     tracing::info!(
         "koudmend {} à l'écoute sur {addr}, données dans {} ({agent}, {} sessions actives au plus)",
         env!("CARGO_PKG_VERSION"),
@@ -390,7 +391,7 @@ async fn events(
                 Ok(event) => send(&mut write, &event).await?,
                 // Abonné en retard : on renvoie l'état complet plutôt que de perdre des changements.
                 Err(RecvError::Lagged(_)) => {
-                    let snapshot = Event::Snapshot { projects: daemon.projects(), sessions: daemon.sessions(), goals: daemon.goals() };
+                    let snapshot = Event::Snapshot { projects: daemon.projects(), sessions: daemon.sessions(), goals: daemon.goals(), plans: daemon.plans() };
                     send(&mut write, &snapshot).await?;
                 }
                 Err(RecvError::Closed) => return Ok(()),
@@ -600,6 +601,42 @@ async fn respond(request: Request, daemon: &Arc<Daemon>) -> Response {
         }),
         Request::LaunchGoal { id } => reply(daemon.launch_goal(&id).await, |()| Response::Ok),
         Request::RemoveGoal { id } => reply(daemon.remove_goal(&id).await, |()| Response::Ok),
+        Request::ListFiches {
+            project_id,
+            refresh,
+        } => reply(
+            daemon.read_plan_or_cached(&project_id, refresh).await,
+            |plan| Response::Plan {
+                plan: Box::new(plan),
+            },
+        ),
+        Request::GetFiche { project_id, id } => {
+            reply(daemon.fiche_text(&project_id, &id).await, |text| {
+                Response::Text { text }
+            })
+        }
+        Request::StartFiche {
+            project_id,
+            id,
+            cols,
+            rows,
+        } => reply(
+            daemon.start_fiche(&project_id, &id, cols, rows).await,
+            |session| Response::SessionCreated {
+                session: Box::new(session),
+            },
+        ),
+        Request::StartPlanning {
+            project_id,
+            note,
+            cols,
+            rows,
+        } => reply(
+            daemon.start_planning(&project_id, note, cols, rows).await,
+            |session| Response::SessionCreated {
+                session: Box::new(session),
+            },
+        ),
         Request::GetBoxConfig { project_id } => reply(daemon.box_config(&project_id), |text| {
             Response::Text { text }
         }),

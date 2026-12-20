@@ -5,6 +5,8 @@
 //! sur le crédit Agent SDK, pas sur le quota de l'abonnement. On peut s'en passer en saisissant
 //! les tâches à la main.
 
+pub mod fiches;
+
 use std::collections::HashMap;
 
 use koudmen_proto::{SessionState, Task};

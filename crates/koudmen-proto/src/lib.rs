@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 /// Version du protocole, vérifiée à la connexion.
-pub const PROTOCOL_VERSION: u32 = 9;
+pub const PROTOCOL_VERSION: u32 = 10;
 
 /// Projet réservé des sessions hors projet : chacune dans son propre dossier, sans Git.
 pub const FREE_PROJECT: &str = "_libre";
@@ -118,6 +118,35 @@ pub enum Request {
     },
     RemoveGoal {
         id: String,
+    },
+    /// Plan du projet : fiches lues dans la branche de base. Avec `refresh`, la branche est
+    /// d'abord rapatriée (`git fetch`) et les fiches relues ; la réponse est [`Response::Plan`].
+    ListFiches {
+        project_id: String,
+        #[serde(default)]
+        refresh: bool,
+    },
+    /// Texte d'une fiche (Markdown, en-tête compris), lu dans la branche de base.
+    GetFiche {
+        project_id: String,
+        id: String,
+    },
+    /// Lance une session sur une fiche prête : la fiche sert de consigne ; agent, modèle et
+    /// effort sont ceux de la fiche.
+    StartFiche {
+        project_id: String,
+        id: String,
+        cols: u16,
+        rows: u16,
+    },
+    /// Lance la session « bureau » du projet : elle lit les sources et écrit plan et fiches,
+    /// sans coder, puis ouvre la PR « Plan ». `note` s'ajoute à sa consigne.
+    StartPlanning {
+        project_id: String,
+        #[serde(default)]
+        note: Option<String>,
+        cols: u16,
+        rows: u16,
     },
     /// Contenu de `koudmen.toml` du projet (vide s'il n'y en a pas).
     GetBoxConfig {
@@ -251,6 +280,9 @@ pub enum Response {
     Image {
         png: String,
     },
+    Plan {
+        plan: Box<Plan>,
+    },
     Error {
         message: String,
     },
@@ -266,6 +298,9 @@ pub enum Event {
         sessions: Vec<SessionSummary>,
         #[serde(default)]
         goals: Vec<Goal>,
+        /// Plans des projets qui ont des fiches.
+        #[serde(default)]
+        plans: Vec<Plan>,
     },
     Projects {
         projects: Vec<Project>,
@@ -281,6 +316,10 @@ pub enum Event {
     },
     GoalRemoved {
         id: String,
+    },
+    /// Plan d'un projet relu (fiches, états, session bureau).
+    Plan {
+        plan: Box<Plan>,
     },
 }
 
@@ -331,6 +370,93 @@ pub struct Goal {
     #[serde(default)]
     pub error: Option<String>,
     pub created_at: u64,
+}
+
+/// État d'une fiche, calculé par Koudmen à partir de son statut, de ses dépendances et des
+/// sessions qui la portent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FicheState {
+    /// Brouillon : pas encore publiée.
+    Draft,
+    /// À faire, mais des dépendances ne sont pas satisfaites (voir `Fiche::missing`).
+    #[default]
+    Waiting,
+    /// À faire, dépendances satisfaites : peut être lancée.
+    Ready,
+    /// Une session Koudmen la porte, ou son statut dit « en cours ».
+    Running,
+    /// Bloquée par une question, ou en attente d'une décision.
+    Blocked,
+    /// Faite, avec un point d'arrêt : attend ta validation avant ses dépendantes.
+    ToValidate,
+    /// Faite, relue ou validée.
+    Done,
+    /// Abandonnée.
+    Abandoned,
+}
+
+/// Une fiche de tâche : un fichier Markdown du dépôt, avec un en-tête YAML.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Fiche {
+    pub id: String,
+    pub title: String,
+    /// Chemin relatif à la racine du dépôt.
+    pub path: String,
+    /// Jalon (ou lot) qui groupe la fiche.
+    #[serde(default)]
+    pub milestone: Option<String>,
+    /// Statut tel qu'écrit dans la fiche.
+    pub status: String,
+    pub state: FicheState,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    /// Dépendances non satisfaites, avec leur motif (« M00-L01-06 (en_cours) »).
+    #[serde(default)]
+    pub missing: Vec<String>,
+    /// Point d'arrêt : ta validation est attendue avant les fiches qui en dépendent.
+    #[serde(default)]
+    pub stop: bool,
+    #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    /// Dernière session Koudmen qui porte la fiche.
+    #[serde(default)]
+    pub session_id: Option<String>,
+}
+
+/// Plan d'un projet : ses fiches, dans l'ordre du dépôt.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Plan {
+    pub project_id: String,
+    /// Dossier des fiches (`[projet].fiches` de `koudmen.toml`).
+    pub dir: String,
+    /// Référence Git lue (`origin/main`…).
+    #[serde(default)]
+    pub source: String,
+    pub fiches: Vec<Fiche>,
+    /// Jalons dans l'ordre de leur première fiche.
+    #[serde(default)]
+    pub milestones: Vec<String>,
+    /// Lecture impossible (dossier absent, référence inconnue…).
+    #[serde(default)]
+    pub error: Option<String>,
+    /// Fichiers écartés (en-tête illisible, identifiant en double), avec la raison.
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    /// Dernière session bureau du projet (qui écrit plan et fiches).
+    #[serde(default)]
+    pub planning_session: Option<String>,
+    pub read_at: u64,
+}
+
+impl Plan {
+    pub fn fiche(&self, id: &str) -> Option<&Fiche> {
+        self.fiches.iter().find(|f| f.id == id)
+    }
 }
 
 /// Ce que le client envoie sur une connexion terminal.
@@ -406,6 +532,12 @@ pub struct SessionSummary {
     /// Adresses locales vues dans ses terminaux (serveur de dev à prévisualiser).
     #[serde(default)]
     pub previews: Vec<String>,
+    /// Fiche que porte la session (mode projet).
+    #[serde(default)]
+    pub fiche: Option<String>,
+    /// Session « bureau » : écrit plan et fiches, sans coder.
+    #[serde(default)]
+    pub planning: bool,
 }
 
 /// Un message de la conversation de l'agent : `user`, `assistant` ou `tool`.
@@ -717,6 +849,8 @@ mod tests {
             shells: Vec::new(),
             pinned: false,
             previews: Vec::new(),
+            fiche: None,
+            planning: false,
         }
     }
 
@@ -883,6 +1017,16 @@ mod tests {
                 projects: vec![project()],
                 sessions: vec![summary()],
                 goals: vec![goal()],
+                plans: vec![Plan {
+                    project_id: "p".into(),
+                    dir: "docs/taches".into(),
+                    fiches: vec![Fiche {
+                        id: "LOT0-01".into(),
+                        depends_on: vec!["LOT0-00".into()],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
             },
             Event::Goal {
                 goal: Box::new(goal()),

@@ -14,6 +14,10 @@ koudmend session wait <id> [--timeout S]     attend que l'agent ait besoin de to
 koudmend send <id> <texte>                   tape un message dans le terminal de l'agent
 koudmend pr open|merge <id>
 koudmend task start <projet> <objectif> [--parallel N] [--wait]
+koudmend fiche list [--refresh]              fiches du projet et leur état (mode projet)
+koudmend fiche show <id>                     texte d'une fiche
+koudmend fiche start <id> [--wait]           lance une session sur une fiche prête
+koudmend fiche plan [--note N] [--wait]      lance la session bureau (plan et fiches)
 koudmend update [--check]                    installe la dernière version du daemon (Linux, WSL2)
 koudmend restart                             redémarre le daemon
 koudmend service install|uninstall           démarre koudmend avec ta session (systemd --user)
@@ -39,6 +43,9 @@ koudmend send <id> "Oui, garde l'ancien format aussi"
 # Tout un objectif, deux workers à la fois
 koudmend task start . "Export CSV des devis" --parallel 2 --wait
 ```
+
+Les commandes `fiche` visent le projet du dossier courant, ou `--projet <id>` ; voir
+[Mode projet](Mode-projet).
 
 `session wait` et `--wait` rendent la main quand l'agent n'avance plus seul (il attend, a fini,
 a échoué, PR prête…). `send` est refusé tant que l'agent attend un **choix** dans son terminal :

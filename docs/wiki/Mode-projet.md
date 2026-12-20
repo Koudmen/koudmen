@@ -1,9 +1,10 @@
 # Mode projet de bout en bout
 
-> **Prévu pour les versions 1.6 à 1.8, pas encore disponible.** Cette page décrit le parcours visé ;
-> elle sert de cahier des charges et sera complétée à chaque version (repères **1.6**, **1.7**,
-> **1.8**). Aujourd'hui (1.5), utilise [Objectifs et tâches](Objectifs-et-taches) pour confier un
-> travail découpé à plusieurs agents.
+> **En préparation (versions 1.6 à 1.8).** Cette page décrit le parcours visé et sera complétée à
+> chaque version (repères **1.6**, **1.7**, **1.8**). La prochaine version (1.6) apporte déjà la
+> lecture des fiches, leur lancement et la session bureau (`koudmend fiche`). Aujourd'hui (1.5),
+> utilise [Objectifs et tâches](Objectifs-et-taches) pour confier un travail découpé à plusieurs
+> agents.
 
 Le mode projet confie un **projet entier** à Koudmen. Tu fournis tes besoins, tes documents et tes
 maquettes ; Koudmen en tire un plan et des **fiches** de tâches, des agents les développent un par
@@ -91,8 +92,33 @@ jalon: M1
 - Les tests de l'écran passent en CI.
 ```
 
-Le bureau ne code pas. Il ouvre une PR « Plan » : **relis-la et merge-la pour valider le plan**.
-Tu peux aussi corriger les fiches à la main : ce sont de simples fichiers du dépôt.
+Le bureau ne code pas. Quand il a fini, ouvre sa PR « Plan » : **relis-la et merge-la pour valider
+le plan** ; Koudmen relit aussitôt les fiches. Tu peux aussi corriger les fiches à la main : ce sont
+de simples fichiers du dépôt.
+
+```sh
+koudmend fiche plan --note "ajoute l'export PDF"   # lance (ou relance) la session bureau
+```
+
+Une seule session bureau à la fois par projet. Pour replanifier, lance-la de nouveau avec une
+note : elle reçoit la liste des fiches existantes et en ajoute plutôt que de réécrire une fiche
+faite ou en cours.
+
+**Format des fiches.** L'en-tête est une suite de lignes `clé: valeur`. Koudmen reconnaît `id`
+(obligatoire), `titre`, `statut`, `depend_de`, `jalon` (ou `lot`), `arret` (ou `point_arret`,
+`true`/`oui`), `agent`, `modele`, `effort`. Statuts : `brouillon`, `prete` (ou `a_faire`),
+`en-cours`, `bloquee`, `en_attente`, `faite`, `relue`, `validee`, `abandonnee`. Une fiche rangée
+dans un sous-dossier (`docs/taches/M1/004-liste.md`) prend le nom du dossier pour jalon. Si ton
+dépôt utilise d'autres noms :
+
+```toml
+[projet.format]
+statut = "etat"                    # nom du champ
+statuts = { ok = "faite", todo = "a_faire" }
+```
+
+Une dépendance est satisfaite quand sa fiche est faite (ou relue, validée). Une fiche faite avec un
+point d'arrêt est **à valider** : ses dépendantes attendent que tu passes son statut à `validee`.
 
 ## 4. Lancer une fiche à la main — 1.6
 
@@ -101,9 +127,15 @@ faites. « Lancer » démarre une session sur une fiche prête, avec la fiche po
 la boucle habituelle ([PR, CI et relecteur](PR-CI-et-relecteur)) ; la PR passe la fiche à `faite`.
 
 ```sh
-koudmend fiche list .
-koudmend fiche start . 004 --wait
+koudmend fiche list                 # fiches du projet du dossier courant, par jalon
+koudmend fiche show 004             # texte de la fiche
+koudmend fiche start 004 --wait     # session sur la fiche, attend qu'elle ait besoin de toi
 ```
+
+Ajoute `--projet <id>` hors du dossier du projet, `--refresh` à `list` pour rapatrier la branche de
+base d'abord. Koudmen refuse de lancer une fiche qui n'est pas prête et dit quelles dépendances
+manquent. L'agent reçoit la fiche pour consigne : il la suit, commite le code avec la fiche passée
+à `faite`, et ne pousse pas (Koudmen ouvre la PR).
 
 C'est le bon moyen de vérifier que tes fiches sont assez précises avant de laisser Koudmen enchaîner.
 
