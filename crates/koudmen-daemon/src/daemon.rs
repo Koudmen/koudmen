@@ -1771,10 +1771,13 @@ impl Daemon {
             .pty(id)
             .ok_or("L'agent ne tourne pas : reprends la session pour lui écrire.")?;
         let s = self.record(id)?.summary;
+        // Une saisie dans le terminal depuis l'annonce : le dialogue a eu sa réponse (l'annonce
+        // ne change qu'au prochain hook, qui peut tarder si aucune consigne n'est partie).
         if s.state == SessionState::WaitingForUser
             && s.attention
                 .as_deref()
                 .is_some_and(koudmen_agents::is_dialog_notice)
+            && pty.last_input() < s.updated_at
         {
             // Texte puis Entrée validerait l'option par défaut (« No, exit » : l'agent s'arrête).
             return Err(
@@ -2446,6 +2449,11 @@ mod tests {
         .await;
         let refus = d.send_message(&s.id, "bonjour").await.expect_err("refus");
         assert!(refus.contains("attend un choix"), "{refus}");
+        // Réponse tapée dans le terminal (flèche bas) : le message part, même si l'annonce reste.
+        d.pty(&s.id).expect("pty").write(b"\x1b[B").expect("saisie");
+        d.send_message(&s.id, "bonjour")
+            .await
+            .expect("envoi après réponse");
         // Hors dialogue, le message part, et l'agent repart aussitôt.
         d.set_state(&s.id, SessionState::WaitingForUser, None).await;
         d.send_message(&s.id, "bonjour").await.expect("envoi");

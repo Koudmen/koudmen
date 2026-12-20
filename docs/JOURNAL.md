@@ -365,3 +365,10 @@
   Un message envoyé à une session au repos la passe maintenant « en cours » ; le hook `Stop`, ou
   l'inactivité pour les agents sans hooks, la remet au repos.
 
+## 2026-12-20 — dialogue déjà répondu
+
+- Vu en vrai après #36 : session hors projet sans consigne, confiance répondue dans le terminal ;
+  l'annonce « confiance » restait (aucun hook avant la première consigne) et `send` était refusé
+  pour toujours. Le refus ne vaut plus que si rien n'a été tapé dans le terminal depuis
+  l'annonce (`last_input` < `updated_at`, la règle de la veille d'inactivité).
+
