@@ -3634,13 +3634,16 @@ impl Koudmen {
             }
             Some(Ok(files)) => files,
         };
+        // Liste bornée et défilante : longue, elle débordait sur le contenu du diff.
         let mut list = div()
+            .id("diff-files")
             .flex_none()
             .flex()
             .flex_col()
             .gap(px(2.))
             .p_2()
             .max_h(px(180.))
+            .overflow_y_scroll()
             .border_b_1()
             .border_color(rgb(BORDER))
             .font_family(MONO)
@@ -3663,12 +3666,8 @@ impl Koudmen {
                         this.diff_file = i;
                         cx.notify();
                     }))
-                    .child(
-                        div()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .child(f.path.clone()),
-                    )
+                    .flex_none()
+                    .child(div().min_w_0().truncate().child(f.path.clone()))
                     .child(
                         div()
                             .flex()

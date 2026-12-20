@@ -588,3 +588,7 @@
   verte et « Prêt à merger ». Défauts corrigés ensuite : le résumé du connecteur Codex comptait
   comme un commentaire de revue (agent relancé pour rien), et la description reprenait les
   commits de la PR « Plan » (comparaison à `main` local en retard au lieu d'`origin/main`).
+- PR #120 mergée par Jessie : Koudmen l'a vue en moins d'une minute, 26a faite, 26b « prête ».
+  Bouton « Lancer » de la vue Plan essayé sur la 26b : session ouverte, consigne reçue ; session
+  arrêtée et retirée aussitôt (la 26b reste à l'atelier d'app-erp). L'onglet Diff comparait encore
+  à `main` local (en retard) : corrigé, comparaison à `origin/<base>`.

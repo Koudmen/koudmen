@@ -124,6 +124,14 @@ fn untracked(worktree: &Path, path: &str) -> DiffFile {
 /// Tout ce que la session a changé depuis `base` : commits, modifications en cours, nouveaux
 /// fichiers.
 pub fn worktree_diff(worktree: &Path, base: &str) -> io::Result<Vec<DiffFile>> {
+    // La base distante quand elle existe : la branche locale peut être en retard (travail mergé
+    // depuis sur GitHub), et le diff montrerait alors des changements qui ne sont pas les siens.
+    let remote = format!("origin/{base}");
+    let base = if git(worktree, &["rev-parse", "--verify", "--quiet", &remote]).is_ok() {
+        remote.as_str()
+    } else {
+        base
+    };
     let fork = git(worktree, &["merge-base", base, "HEAD"])?;
     let text = git(
         worktree,
