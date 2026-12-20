@@ -104,13 +104,20 @@ const SSH_OPTS: [&str; 6] = [
     "ServerAliveInterval=15",
 ];
 
-/// `ssh` avec nos options ; `KOUDMEN_SSH_CONFIG` désigne un fichier de configuration SSH à part.
-fn ssh_command() -> std::process::Command {
+/// `ssh [options] [-p port] hôte` : nos options, puis `extra`, puis la destination, dont le port
+/// éventuel (`moi@serveur:2222`) passe par `-p`. `KOUDMEN_SSH_CONFIG` désigne un fichier de
+/// configuration SSH à part. Le reste des arguments est la commande distante.
+fn ssh_command(dest: &str, extra: &[&str]) -> std::process::Command {
     let mut cmd = quiet("ssh");
     if let Some(config) = std::env::var_os("KOUDMEN_SSH_CONFIG") {
         cmd.arg("-F").arg(config);
     }
-    cmd.args(SSH_OPTS);
+    cmd.args(SSH_OPTS).args(extra);
+    let (host, port) = crate::hosts::split(dest);
+    if let Some(port) = port {
+        cmd.arg("-p").arg(port);
+    }
+    cmd.arg(host);
     cmd
 }
 
@@ -167,8 +174,7 @@ impl Client {
         }
         let t = match &self.ssh {
             Some(ssh) => {
-                let out = ssh_command()
-                    .arg(&ssh.dest)
+                let out = ssh_command(&ssh.dest, &[])
                     .arg(r#"cat "${XDG_DATA_HOME:-$HOME/.local/share}/koudmen/token""#)
                     .output()?;
                 let token = String::from_utf8_lossy(&out.stdout).trim().to_owned();
@@ -200,14 +206,15 @@ impl Client {
         }
         let port = self.addr.rsplit(':').next().unwrap_or_default();
         let forward = format!("{port}:{}", koudmen_proto::DEFAULT_ADDR);
-        let child = ssh_command()
-            .args(["-N", "-o", "ExitOnForwardFailure=yes", "-L", &forward])
-            .arg(&ssh.dest)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map_err(|e| io::Error::other(format!("ssh introuvable : {e}")))?;
+        let child = ssh_command(
+            &ssh.dest,
+            &["-N", "-o", "ExitOnForwardFailure=yes", "-L", &forward],
+        )
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| io::Error::other(format!("ssh introuvable : {e}")))?;
         *tunnel = Some(child);
         // Le tunnel écoute quand la connexion SSH est établie.
         let deadline = std::time::Instant::now() + Duration::from_secs(12);

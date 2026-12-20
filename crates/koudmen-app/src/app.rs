@@ -713,7 +713,7 @@ impl Koudmen {
                     FormKind::AddHost,
                     vec![Field::new(
                         "Destination SSH",
-                        "moi@serveur ou un alias de ~/.ssh/config (clé SSH, koudmend lancé dessus)",
+                        "moi@serveur, moi@serveur:2222 ou un alias de ~/.ssh/config (clé SSH, koudmend lancé dessus)",
                         true,
                     )],
                     0,

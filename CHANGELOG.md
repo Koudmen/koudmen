@@ -8,7 +8,7 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 ### Ajouté
 
 - **Machines distantes** : Koudmen pilote le daemon d'un serveur Linux à toi, par SSH. Palette ›
-  « Ajouter une machine » (`moi@serveur` ou un alias de `~/.ssh/config`), puis « Machine : … »
+  « Ajouter une machine » (`moi@serveur`, `moi@serveur:2222` ou un alias de `~/.ssh/config`), puis « Machine : … »
   pour passer de l'une à l'autre ; la pastille « Machine » de la barre du haut dit où tu es. Le
   daemon distant reste fermé au réseau : tout passe par un tunnel SSH et tes clés.
 - `koudmend service install` : koudmend démarre avec ta session (systemd utilisateur), sur un
