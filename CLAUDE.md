@@ -114,7 +114,8 @@ Protocole v8, sur une seule adresse TCP locale. Chaque connexion commence par
   y validerait l'option par défaut.
 - **Hôtes distants** : l'interface joint le daemon d'une autre machine Linux par SSH
   (`Client::ssh`) : tunnel `ssh -N -L <port libre>:127.0.0.1:47321`, jeton lu par `ssh … cat`,
-  `BatchMode=yes` (clé ou agent SSH, jamais de mot de passe), `KOUDMEN_SSH_CONFIG` pour un
+  `BatchMode=yes` (clé ou agent SSH, jamais de mot de passe), port de `moi@hôte:port` passé par
+  `-p` (`hosts::split`), `KOUDMEN_SSH_CONFIG` pour un
   fichier de configuration à part. Le daemon distant n'écoute toujours que sur `127.0.0.1`.
   Machines connues et machine courante dans le dossier de données de l'interface (`hosts`,
   `host`), choix par la palette ou la pastille « Machine ». `koudmend service install` : service

@@ -25,14 +25,37 @@ fn parse(text: &str) -> Vec<String> {
     hosts
 }
 
-/// Destination SSH acceptable : `hôte`, `moi@hôte` ou un alias de `~/.ssh/config`, sans espace
-/// ni option (elle est passée telle quelle à `ssh`).
+/// Destination SSH acceptable : `hôte`, `moi@hôte`, `moi@hôte:port` ou un alias de
+/// `~/.ssh/config`, sans espace ni option (elle est passée à `ssh`).
 pub fn valid(dest: &str) -> bool {
     !dest.is_empty()
         && !dest.starts_with('-')
         && dest
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "@._-:[]".contains(c))
+}
+
+/// Hôte et port d'une destination : `moi@hôte:2222` → (`moi@hôte`, `Some("2222")`), car `ssh`
+/// ne lit pas de port dans la destination. `[::1]:2222` pour une adresse IPv6 avec port ; une
+/// adresse IPv6 nue (`::1`) n'a pas de port.
+pub fn split(dest: &str) -> (String, Option<String>) {
+    let (user, host) = match dest.rsplit_once('@') {
+        Some((u, h)) => (format!("{u}@"), h),
+        None => (String::new(), dest),
+    };
+    let (name, port) = match host.strip_prefix('[').and_then(|r| r.split_once(']')) {
+        Some((ip, tail)) => (ip, tail.strip_prefix(':')),
+        None => match host.split_once(':') {
+            Some((h, p)) if !p.contains(':') => (h, Some(p)),
+            _ => (host, None),
+        },
+    };
+    match port {
+        Some(p) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => {
+            (format!("{user}{name}"), Some(p.to_owned()))
+        }
+        _ => (dest.to_owned(), None),
+    }
 }
 
 pub fn add(dest: &str) -> std::io::Result<()> {
@@ -75,5 +98,21 @@ mod tests {
         assert!(!valid("moi@serveur; rm -rf /"));
         assert!(!valid(""));
         assert_eq!(parse("a\n\n  b \n-x\nb\n"), ["a", "b"]);
+        assert!(valid("moi@serveur:2222"));
+    }
+
+    #[test]
+    fn port_apart() {
+        let s = |d| split(d);
+        assert_eq!(s("moi@serveur"), ("moi@serveur".into(), None));
+        assert_eq!(
+            s("moi@serveur:2222"),
+            ("moi@serveur".into(), Some("2222".into()))
+        );
+        assert_eq!(s("build-01:22"), ("build-01".into(), Some("22".into())));
+        assert_eq!(s("moi@[::1]:2222"), ("moi@::1".into(), Some("2222".into())));
+        assert_eq!(s("::1"), ("::1".into(), None));
+        assert_eq!(s("moi@serveur:"), ("moi@serveur:".into(), None));
+        assert_eq!(s("serveur:ssh"), ("serveur:ssh".into(), None));
     }
 }

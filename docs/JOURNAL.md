@@ -409,3 +409,10 @@
   `KOUDMEN_SSH_CONFIG`) : abonnement, requêtes, tunnel fermé avec le client, hôte injoignable
   signalé. Test ignoré `remote_daemon_over_ssh`.
 - `koudmend service install` : unité écrite ; `systemctl` absent du labo, à vérifier sous WSL2.
+
+## 2026-12-20 — test de la 1.4 sous Windows + WSL2
+
+- `moi@hôte:port` accepté par le formulaire mais passé tel quel à `ssh`, qui n'y lit pas de port
+  (« Could not resolve hostname 127.0.0.1:2222 ») : le port part maintenant par `-p`
+  (`hosts::split`, IPv6 entre crochets). Vérifié par `remote_daemon_over_ssh` avec
+  `jessie@127.0.0.1:2222`.
