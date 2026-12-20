@@ -460,3 +460,15 @@
 - Windows affichait l'icône système par défaut (fenêtre, barre des tâches, raccourci) : l'icône ne
   servait qu'à l'installeur, `koudmen.exe` n'en contenait pas. `build.rs` embarque
   `assets/icon.ico` (`winresource`) sous le n° 1, celui que GPUI charge pour la fenêtre.
+
+## 2026-12-20 — essai de la 1.4.1 sous Windows
+
+- Clic dans la barre d'état, avec un paquet d'essai numéroté 1.3.9 : 1.4.0 téléchargée, vérifiée,
+  installée et relancée en quelques secondes, sans question.
+- Icône visible dans la fenêtre et la barre des tâches.
+- Piège du poste de test : une application empaquetée (Claude) voit une copie privée de `AppData`
+  et de `HKCU`. Un installeur lancé depuis elle n'installe rien pour le reste de Windows ; le
+  lancer depuis un terminal ordinaire.
+- Avast (CyberCapture) met `setup.exe` et `koudmen.exe`, non signés, dans un bac à sable le temps
+  de l'analyse : installeur figé une fois, interface « koudmend injoignable » une autre. Sans
+  signature, rien à corriger côté Koudmen ; noté dans les limites.

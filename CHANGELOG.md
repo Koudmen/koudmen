@@ -3,18 +3,22 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
-## [Non publié] — 1.4.1
+## [1.4.1] — 2026-12-20
 
 ### Corrigé
 
 - Windows : la mise à jour depuis la barre d'état ouvrait l'assistant d'installation complet
   (sept écrans, dont une désinstallation). Un clic suffit maintenant : Koudmen se met à jour et se
   relance.
+- Windows : Koudmen a son icône (fenêtre, barre des tâches, raccourcis) au lieu de l'icône système
+  par défaut.
 
 ### Limites
 
 - La mise à jour **vers** la 1.4.1 depuis une version antérieure passe encore par l'assistant :
   c'est la version installée qui lance l'installeur.
+- Koudmen n'est pas signé : un antivirus peut l'analyser au premier lancement. Avast le met alors
+  dans un bac à sable ; l'installeur paraît figé, ou l'interface dit « koudmend injoignable ».
 
 ## [1.4.0] — 2026-12-20
 
@@ -323,6 +327,7 @@ Première préversion : l'étape 0, une session Claude Code pilotée dans un ter
 - La liste des sessions est interrogée chaque seconde ; elle n'est pas conservée au redémarrage
   du daemon.
 
+[1.4.1]: https://github.com/Koudmen/koudmen/releases/tag/v1.4.1
 [1.4.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.4.0
 [1.3.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.3.0
 [1.2.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.2.0
