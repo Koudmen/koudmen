@@ -81,7 +81,9 @@ fn run(browser: &Path, url: &str, dir: &Path) -> io::Result<Vec<u8>> {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    std::fs::read(&png).map_err(|_| io::Error::other("le navigateur n'a pas rendu d'image"))
+    std::fs::read(&png).map_err(|_| {
+        io::Error::other("rien à capturer : le serveur de cette adresse répond-il encore ?")
+    })
 }
 
 #[cfg(all(test, unix))]

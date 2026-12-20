@@ -3519,7 +3519,14 @@ impl Koudmen {
         if let Some((url, image)) = &self.preview {
             list = list.child(div().mt_2().text_color(rgb(MUTED)).child(url.clone()));
             list = match image {
-                Ok(image) => list.child(gpui::img(image.clone()).w_full().rounded(px(6.))),
+                // Hauteur fixée : avec une largeur relative, GPUI garderait celle de l'image (800 px).
+                Ok(image) => list.child(
+                    gpui::img(image.clone())
+                        .w_full()
+                        .flex_none()
+                        .h(px((ASIDE_W - 24.) * 800. / 1280.))
+                        .rounded(px(6.)),
+                ),
                 Err(e) => list.child(div().text_color(rgb(MUTED)).child(e.clone())),
             };
         }
