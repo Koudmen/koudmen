@@ -497,6 +497,16 @@ fn finish_goal(goal: &Goal, json: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Le service systemd utilisateur de koudmend tourne-t-il ?
+fn service_active() -> bool {
+    cfg!(target_os = "linux")
+        && std::process::Command::new("systemctl")
+            .args(["--user", "is-active", "--quiet", "koudmend.service"])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+}
+
 /// Service systemd utilisateur : koudmend démarre avec la session (et, avec `loginctl
 /// enable-linger`, au démarrage de la machine, pour un serveur joint par SSH).
 fn service(install: bool) -> Result<(), String> {
@@ -529,12 +539,7 @@ fn service(install: bool) -> Result<(), String> {
         println!("service retiré");
         return Ok(());
     }
-    let active = || {
-        std::process::Command::new("systemctl")
-            .args(["--user", "is-active", "--quiet", "koudmend.service"])
-            .status()
-            .is_ok_and(|s| s.success())
-    };
+    let active = service_active;
     // Un daemon lancé à la main tient déjà le port : le service échouerait en boucle.
     if !active()
         && std::net::TcpStream::connect_timeout(
@@ -627,9 +632,15 @@ fn update(check: bool) -> Result<(), String> {
         .map_err(err)?;
     std::fs::rename(&staged, &exe).map_err(err)?;
     let _ = std::fs::remove_dir_all(&dir);
+    // Sous le service systemd, un koudmend relancé à la main buterait sur le port du service.
+    let restart = if service_active() {
+        "systemctl --user restart koudmend"
+    } else {
+        "arrête l'ancien (pkill -x koudmend) et relance koudmend"
+    };
     println!(
-        "koudmend {} installé dans {}. Redémarre-le : les sessions en cours passeront « \
-         Interrompues » et se reprennent.",
+        "koudmend {} installé dans {}. Redémarre-le ({restart}) : les sessions en cours \
+         passeront « Interrompues » et se reprennent.",
         release.version,
         exe.display()
     );
