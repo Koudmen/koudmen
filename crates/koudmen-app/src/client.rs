@@ -125,6 +125,8 @@ fn ssh_command(dest: &str, extra: &[&str]) -> std::process::Command {
 struct Ssh {
     dest: String,
     tunnel: Mutex<Option<std::process::Child>>,
+    /// Client fermé (changement de machine) : plus de tunnel relancé.
+    closed: std::sync::atomic::AtomicBool,
 }
 
 pub struct Client {
@@ -154,6 +156,7 @@ impl Client {
             ssh: Some(Ssh {
                 dest,
                 tunnel: Mutex::new(None),
+                closed: Default::default(),
             }),
         })
     }
@@ -204,13 +207,20 @@ impl Client {
         {
             return Ok(());
         }
+        if ssh.closed.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(io::Error::other("machine quittée"));
+        }
         let port = self.addr.rsplit(':').next().unwrap_or_default();
         let forward = format!("{port}:{}", koudmen_proto::DEFAULT_ADDR);
+        // Pas de `-N` : la commande distante lit l'entrée standard, un tube que seul ce processus
+        // tient ouvert. Si l'interface se ferme ou plante, le tube se ferme, `cat` se termine et
+        // ssh avec lui : aucun tunnel orphelin, sous Windows comme ailleurs.
         let child = ssh_command(
             &ssh.dest,
-            &["-N", "-o", "ExitOnForwardFailure=yes", "-L", &forward],
+            &["-T", "-o", "ExitOnForwardFailure=yes", "-L", &forward],
         )
-        .stdin(std::process::Stdio::null())
+        .arg("cat > /dev/null")
+        .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
@@ -318,15 +328,25 @@ impl Client {
     }
 }
 
+impl Client {
+    /// Ferme le tunnel d'une machine distante et n'en rouvre plus : les flux en cours (événements,
+    /// terminaux) s'arrêtent, même si un fil tient encore ce client.
+    pub fn close(&self) {
+        if let Some(ssh) = &self.ssh {
+            ssh.closed.store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Ok(mut tunnel) = ssh.tunnel.lock()
+                && let Some(mut child) = tunnel.take()
+            {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+}
+
 impl Drop for Client {
     fn drop(&mut self) {
-        if let Some(ssh) = &self.ssh
-            && let Ok(mut tunnel) = ssh.tunnel.lock()
-            && let Some(mut child) = tunnel.take()
-        {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        self.close();
     }
 }
 
@@ -422,6 +442,25 @@ mod tests {
             TcpStream::connect(&addr).is_err(),
             "tunnel fermé avec le client"
         );
+        // Interface fermée ou plantée : le tube d'entrée de ssh se ferme, le tunnel s'arrête seul.
+        let c = Client::ssh(dest.clone()).expect("client");
+        assert!(c.request(&Request::ListProjects).is_ok());
+        let ssh = c.ssh.as_ref().expect("ssh");
+        let mut child = ssh.tunnel.lock().expect("verrou").take().expect("tunnel");
+        drop(child.stdin.take());
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while child.try_wait().expect("état").is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "ssh survit à l'interface"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        // Changement de machine : client fermé, plus de tunnel rouvert.
+        let c = Client::ssh(dest.clone()).expect("client");
+        assert!(c.request(&Request::ListProjects).is_ok());
+        c.close();
+        assert!(c.request(&Request::ListProjects).is_err());
         let bad = Client::ssh("koudmen-hote-inexistant.invalid".into()).expect("client");
         assert!(bad.request(&Request::ListProjects).is_err());
     }
