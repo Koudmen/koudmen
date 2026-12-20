@@ -426,3 +426,19 @@
   Ctrl+C : sessions « Arrêtée », services arrêtés, code 0.
 - Tests : `sigterm_stops_sessions_cleanly`, et `postgres_per_session` finit par un SIGTERM (il
   laissait deux PostgreSQL derrière lui à chaque passage).
+
+## 2026-12-20 — 1.4.0 : bilan du test sous Windows + WSL2
+
+- Vérifié avec les paquets du run Release et le client OpenSSH de Windows :
+  - service systemd : installation, `koudmend status`, retour du daemon après `wsl --shutdown`,
+    un seul daemon une fois l'interface lancée, désinstallation sans reste ;
+  - machine distante (sshd de test dans WSL2, clé jetable) : ajout par alias et par
+    `moi@hôte:port`, pastille « Machine », projets et sessions distants, session créée et terminal
+    utilisable, retour sur la machine locale ; hôte injoignable et clé refusée expliqués ; aucun
+    `ssh` orphelin après fermeture ou arrêt brutal de l'interface ;
+  - 1.2 et 1.3 : onglets, touches mortes, CLI.
+- Correctifs #43 à #48 : port SSH, tunnel fermé avec l'interface, erreurs SSH expliquées, refus
+  d'installer le service quand un koudmend tient le port, commande de redémarrage, SIGTERM.
+- `cargo test --workspace`, vrais conteneurs et `remote_daemon_over_ssh` : verts.
+- Pas vérifié : un vrai serveur distant (latence, coupures réseau), `loginctl enable-linger`,
+  macOS et Linux comme poste de départ.

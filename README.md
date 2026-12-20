@@ -6,7 +6,7 @@
 
 > *Koudmen*, en créole antillais (de « coup de main ») : on se rassemble pour faire un travail ensemble.
 
-**Version 1.0.0.** Kanban des sessions, orchestrateur qui découpe un objectif en tâches, terminaux intégrés, diff commenté, boucle PR/CI, suivi des tokens, services de dev et bac à sable rootless par session (Linux et WSL2).
+**Version 1.4.0.** Kanban des sessions, orchestrateur qui découpe un objectif en tâches, terminaux intégrés, diff commenté, boucle PR/CI, suivi des tokens, services de dev et bac à sable rootless par session (Linux et WSL2), machines distantes par SSH, ligne de commande.
 
 ## Installer
 
@@ -109,7 +109,7 @@ Pousser un tag `vX.Y.Z` (ou `vX.Y.Z-alpha.N` pour une préversion) déclenche `.
 | Plateforme | Fichiers |
 | --- | --- |
 | Windows x86_64 | `*-setup.exe` (NSIS), `.msi` |
-| Ubuntu / Debian x86_64 | `.deb`, `.AppImage`, `koudmend-*.tar.gz` |
+| Ubuntu / Debian x86_64 | `.deb`, `.AppImage`, `.rpm`, `koudmend-*.tar.gz` |
 | macOS (Apple Silicon et Intel) | `.dmg` |
 
 Les installeurs ne sont pas encore signés : macOS demandera un clic droit › Ouvrir, et Windows SmartScreen affichera un avertissement.
