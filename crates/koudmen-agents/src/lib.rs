@@ -162,14 +162,32 @@ pub fn hook_transition(
         "UserPromptSubmit" | "PreToolUse" | "PostToolUse" => Some((SessionState::Running, None)),
         "Notification" => Some((
             SessionState::WaitingForUser,
-            Some(message.unwrap_or("L'agent a besoin de toi").to_owned()),
+            Some(notification_notice(message)),
         )),
-        "Stop" => Some((
-            SessionState::WaitingForUser,
-            Some("A terminé son tour : à toi de répondre".to_owned()),
-        )),
+        "Stop" => Some((SessionState::WaitingForUser, Some(TURN_NOTICE.to_owned()))),
         _ => None,
     }
+}
+
+/// Annonce d'une fin de tour (hook `Stop`).
+pub const TURN_NOTICE: &str = "A terminé son tour : à toi de répondre";
+/// Annonce d'une question posée par Claude Code (outil `AskUserQuestion`).
+pub const QUESTION_NOTICE: &str = "L'agent te pose une question dans son terminal";
+
+/// Ce qu'affiche une notification de Claude Code. Une question (`AskUserQuestion`) passe par une
+/// demande de permission : on l'annonce comme une question.
+fn notification_notice(message: Option<&str>) -> String {
+    match message {
+        Some(m) if m.contains("AskUserQuestion") => QUESTION_NOTICE.to_owned(),
+        Some(m) => m.to_owned(),
+        None => "L'agent a besoin de toi".to_owned(),
+    }
+}
+
+/// Notification d'inactivité de Claude Code (« Claude is waiting for your input ») : l'agent a
+/// fini son tour depuis un moment, rien ne l'attend en particulier.
+pub fn is_idle_notice(attention: &str) -> bool {
+    attention == TURN_NOTICE || attention.contains("waiting for your input")
 }
 
 /// Met une chaîne entre apostrophes pour `sh` (les hooks sont lancés par un shell POSIX).
@@ -283,6 +301,15 @@ mod tests {
             Some(SessionState::WaitingForUser)
         );
         assert_eq!(hook_transition("SessionStart", None), None);
+        assert_eq!(
+            hook_transition(
+                "Notification",
+                Some("Claude needs your permission to use AskUserQuestion")
+            )
+            .and_then(|t| t.1)
+            .as_deref(),
+            Some(QUESTION_NOTICE)
+        );
     }
 
     #[test]
@@ -452,8 +479,13 @@ pub const CHOICE_NOTICE: &str = "L'agent attend un choix dans son terminal";
 
 /// L'annonce d'attente est celle d'un dialogue à choix : un message tapé (texte puis Entrée) y
 /// validerait l'option par défaut, « No, exit » pour la confiance de Claude Code.
+///
+/// Une demande de permission de Claude Code (« Claude needs your permission… ») est aussi un
+/// dialogue : Entrée y accepterait l'outil. Une question (`QUESTION_NOTICE`) accepte une réponse.
 pub fn is_dialog_notice(attention: &str) -> bool {
-    attention == TRUST_NOTICE || attention == CHOICE_NOTICE
+    attention == TRUST_NOTICE
+        || attention == CHOICE_NOTICE
+        || attention.starts_with("Claude needs your permission")
 }
 
 pub fn trust_prompt(screen: &str) -> Option<String> {
@@ -582,6 +614,11 @@ pas du json"#;
         assert!(trust_prompt("Do you trust this folder?").is_some_and(|n| is_dialog_notice(&n)));
         assert!(pending_choice("enter to confirm").is_some_and(|n| is_dialog_notice(&n)));
         assert!(!is_dialog_notice("A terminé son tour : à toi de répondre"));
+        assert!(is_dialog_notice("Claude needs your permission to use Bash"));
+        assert!(!is_dialog_notice(QUESTION_NOTICE));
+        assert!(is_idle_notice("Claude is waiting for your input"));
+        assert!(is_idle_notice(TURN_NOTICE));
+        assert!(!is_idle_notice("Claude needs your permission to use Bash"));
         // Claude Code 2.1.353, tel que relevé dans le PTY (espaces perdues).
         assert!(trust_prompt("Trustthisrepository?\n/home/u/repo").is_some());
         assert!(

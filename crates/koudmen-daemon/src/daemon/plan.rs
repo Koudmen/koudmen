@@ -350,8 +350,16 @@ impl Daemon {
             .get(project_id)
             .map(|c| c.projet.clone())
             .unwrap_or_default();
+        // Sources absentes du dépôt (valeurs par défaut sans `koudmen.toml`) : la consigne
+        // renvoie alors à la documentation du dépôt.
+        let sources: Vec<String> = projet
+            .sources
+            .iter()
+            .filter(|s| project.path.join(s).exists())
+            .cloned()
+            .collect();
         let prompt = fiches::bureau_prompt(&BureauContext {
-            sources: &projet.sources,
+            sources: &sources,
             plan: &projet.plan,
             dir: &projet.fiches,
             existing: &plan.fiches,

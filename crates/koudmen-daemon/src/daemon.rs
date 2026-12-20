@@ -1516,8 +1516,11 @@ impl Daemon {
         let has_pr = lock(&self.sessions)
             .get(id)
             .is_some_and(|e| e.record.summary.pr.is_some());
-        if event == "Stop" && has_pr {
-            // Fin de tour avec une PR : le relevé de la PR dira où en est la session.
+        // Fin de tour, ou rappel d'inactivité de Claude Code, avec une PR : le relevé de la PR
+        // dira où en est la session (sinon elle resterait « attend ton action »).
+        let turn_over = event == "Stop"
+            || event == "Notification" && message.is_some_and(koudmen_agents::is_idle_notice);
+        if turn_over && has_pr {
             self.set_state(id, SessionState::PrOpen, Some("Relevé de la PR…".into()))
                 .await;
             let (d, id) = (self.clone(), id.to_owned());
@@ -1947,8 +1950,8 @@ impl Daemon {
         {
             // Texte puis Entrée validerait l'option par défaut (« No, exit » : l'agent s'arrête).
             return Err(
-                "L'agent attend un choix dans son terminal (confiance, réglage…) : un \
-                 message validerait l'option par défaut. Réponds-y dans l'onglet Agent de \
+                "L'agent attend un choix dans son terminal (permission, confiance, réglage…) : \
+                 un message validerait l'option par défaut. Réponds-y dans l'onglet Agent de \
                  l'interface."
                     .into(),
             );
@@ -2007,12 +2010,12 @@ impl Daemon {
             );
         }
         let base = self.base_of(&s);
-        let body = format!(
-            "{}\n\n---\nOuverte par Koudmen (session `{}`, agent {}).",
-            record.prompt.as_deref().unwrap_or(&s.title),
-            s.id,
-            s.agent
+        let footer = format!(
+            "---\nOuverte par Koudmen (session `{}`, agent {}).",
+            s.id, s.agent
         );
+        let fiche = s.fiche.clone();
+        let planning = s.planning;
         let (wt, branch, title, b) = (
             s.worktree.clone(),
             s.branch.clone(),
@@ -2028,6 +2031,14 @@ impl Daemon {
             if koudmen_git::git(&wt, &["rev-list", "--count", &format!("{b}..HEAD")])? == "0" {
                 return Err(std::io::Error::other(format!("Aucun commit par rapport à {b} : rien à proposer.")));
             }
+            let range = format!("{b}..HEAD");
+            let commits = koudmen_git::git(&wt, &["log", "--reverse", "--format=%B", &range])?;
+            let files = if planning {
+                koudmen_git::git(&wt, &["diff", "--name-status", &range])?
+            } else {
+                String::new()
+            };
+            let body = pr_body(&commits, fiche.as_deref(), &files, &footer);
             koudmen_git::git(&wt, &["push", "-u", "origin", &branch])?;
             koudmen_scm::open(&wt, &pty::agent_path(), &b, &branch, &title, &body)
         })
@@ -2137,11 +2148,15 @@ impl Daemon {
                 _ => {}
             }
         }
-        // L'agent travaille ou attend une réponse : on n'interrompt pas, on réévaluera.
+        // L'agent travaille ou attend une réponse : on n'interrompt pas, on réévaluera. Une
+        // attente de simple fin de tour (ou d'inactivité) n'attend rien de précis : la PR décide.
         let idle = matches!(
             state,
             SessionState::PrOpen | SessionState::ReadyToMerge | SessionState::NeedsFix
-        );
+        ) || state == SessionState::WaitingForUser
+            && s.attention
+                .as_deref()
+                .is_some_and(koudmen_agents::is_idle_notice);
         let final_state = matches!(decision.state, SessionState::Done | SessionState::Stopped);
         if !idle && !final_state {
             self.publish_session(id);
@@ -2470,9 +2485,57 @@ fn handoff_prompt(branch: &str, base: &str, previous: &str) -> String {
     )
 }
 
+/// Corps d'une PR ouverte par Koudmen : les messages de commit de la branche (pas la consigne
+/// de l'agent), la fiche traitée, et pour la session bureau les fichiers du plan touchés.
+fn pr_body(commits: &str, fiche: Option<&str>, files: &str, footer: &str) -> String {
+    let mut body = String::new();
+    if let Some(f) = fiche {
+        body.push_str(&format!("Fiche `{f}`.\n\n"));
+    }
+    let commits = commits.trim();
+    if !commits.is_empty() {
+        body.push_str(commits);
+        body.push_str("\n\n");
+    }
+    let files: Vec<String> = files
+        .lines()
+        .filter_map(|l| {
+            let (status, path) = l.split_once('\t')?;
+            let what = match status.chars().next()? {
+                'A' => "ajouté",
+                'D' => "supprimé",
+                _ => "modifié",
+            };
+            Some(format!("- `{}` ({what})", path.replace('\t', " → ")))
+        })
+        .collect();
+    if !files.is_empty() {
+        body.push_str("Fichiers du plan :\n");
+        body.push_str(&files.join("\n"));
+        body.push_str("\n\nMerger cette PR vaut validation du plan.\n\n");
+    }
+    body.push_str(footer);
+    body
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pr_body_reads_the_commits() {
+        let body = pr_body(
+            "Écrire le plan\n\nTrois fiches.\n",
+            None,
+            "A\tdocs/taches/01-a.md\nM\tdocs/PLAN.md\n",
+            "---\npied",
+        );
+        assert!(body.starts_with("Écrire le plan\n\nTrois fiches.\n\nFichiers du plan :"));
+        assert!(body.contains("- `docs/taches/01-a.md` (ajouté)\n- `docs/PLAN.md` (modifié)"));
+        assert!(body.ends_with("---\npied"));
+        let body = pr_body("Faire A", Some("M00-01"), "", "pied");
+        assert_eq!(body, "Fiche `M00-01`.\n\nFaire A\n\npied");
+    }
     use koudmen_proto::FicheState;
 
     #[test]

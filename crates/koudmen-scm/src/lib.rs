@@ -67,8 +67,13 @@ pub fn open(
     Ok((number, url))
 }
 
-const VIEW_FIELDS: &str =
-    "number,url,state,mergeable,reviewDecision,statusCheckRollup,headRefOid,comments,reviews";
+const VIEW_FIELDS: &str = "number,url,state,mergeable,reviewDecision,statusCheckRollup,headRefOid,\
+     comments,reviews,createdAt";
+
+/// Délai pendant lequel une PR neuve sans vérification attend encore sa CI : GitHub met
+/// quelques secondes à quelques minutes à enregistrer les workflows d'une PR qui vient d'être
+/// ouverte. Passé ce délai, la PR est « sans CI ».
+pub const CI_GRACE_SECS: i64 = 180;
 
 /// Relève l'état de la PR.
 pub fn view(dir: &Path, path: &OsStr, number: u64) -> io::Result<PullRequest> {
@@ -137,6 +142,36 @@ fn checks(rollup: &[serde_json::Value]) -> (Checks, Vec<String>) {
 
 /// Lit la sortie JSON de `gh pr view`.
 pub fn parse(json: &str) -> Option<PullRequest> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    parse_at(json, now)
+}
+
+/// Secondes depuis l'époque Unix d'un horodatage RFC 3339 en UTC (`2026-12-20T14:37:05Z`).
+fn unix_seconds(ts: &str) -> Option<i64> {
+    let ts = ts.strip_suffix('Z')?;
+    let (date, time) = ts.split_once('T')?;
+    let mut d = date.splitn(3, '-').map(|x| x.parse::<i64>().ok());
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    let mut t = time
+        .splitn(3, ':')
+        .map(|x| x.split('.').next()?.parse::<i64>().ok());
+    let (h, min, sec) = (t.next()??, t.next()??, t.next()??);
+    // Jours depuis le 1970-01-01 (algorithme « days from civil »).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + h * 3600 + min * 60 + sec)
+}
+
+/// [`parse`] à l'instant `now` (secondes Unix) : une PR ouverte depuis moins de
+/// [`CI_GRACE_SECS`] sans aucune vérification a sa CI « en cours », pas absente.
+pub fn parse_at(json: &str, now: i64) -> Option<PullRequest> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_owned();
     let list = |k: &str| {
@@ -145,7 +180,11 @@ pub fn parse(json: &str) -> Option<PullRequest> {
             .cloned()
             .unwrap_or_default()
     };
-    let (checks, failed) = checks(&list("statusCheckRollup"));
+    let (mut checks, failed) = checks(&list("statusCheckRollup"));
+    let young = unix_seconds(&s("createdAt")).is_some_and(|t| now - t < CI_GRACE_SECS);
+    if checks == Checks::None && young && s("state") == "OPEN" {
+        checks = Checks::Pending;
+    }
     // Les revues sans texte (simple approbation) ne sont pas des commentaires à traiter.
     let reviews = list("reviews")
         .iter()
@@ -270,6 +309,23 @@ pub fn decide(pr: &PullRequest, last: Option<&PullRequest>, base: &str) -> Decis
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn young_pr_waits_for_its_ci() {
+        assert_eq!(unix_seconds("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(unix_seconds("2026-12-20T14:37:05Z"), Some(1_797_777_425));
+        let json = r#"{"number":7,"url":"u","state":"OPEN","statusCheckRollup":[],
+            "createdAt":"2026-12-20T14:37:05Z"}"#;
+        let t = 1_797_777_425;
+        assert_eq!(
+            parse_at(json, t + 10).map(|p| p.checks),
+            Some(Checks::Pending)
+        );
+        assert_eq!(
+            parse_at(json, t + CI_GRACE_SECS).map(|p| p.checks),
+            Some(Checks::None)
+        );
+    }
 
     fn pr(checks: Checks) -> PullRequest {
         PullRequest {

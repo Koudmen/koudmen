@@ -50,8 +50,9 @@ Les commandes `fiche` visent le projet du dossier courant, ou `--projet <id>` ; 
 [Mode projet](Mode-projet).
 
 `session wait` et `--wait` rendent la main quand l'agent n'avance plus seul (il attend, a fini,
-a échoué, PR prête…). `send` est refusé tant que l'agent attend un **choix** dans son terminal :
-Entrée y validerait l'option par défaut ; réponds alors dans le terminal.
+a échoué, PR prête…). `send` est refusé tant que l'agent attend un **choix** dans son terminal (permission
+d'outil, confiance, réglage) : Entrée y validerait l'option par défaut ; réponds alors dans le
+terminal. Une question de Claude (« L'agent te pose une question ») accepte une réponse par `send`.
 
 ## Options du daemon
 

@@ -131,8 +131,11 @@ Protocole v10, sur une seule adresse TCP locale. Chaque connexion commence par
   `task start --wait` découpe, lance et attend la fin de l'objectif. Vit dans `koudmend` parce que
   les agents tournent là où il tourne (WSL2 sous Windows).
   `session wait --timeout S` rend la main à l'échéance. `SendMessage` (donc `send`) est refusé
-  tant que l'agent attend un choix dans son terminal (`koudmen_agents::is_dialog_notice`) : Entrée
-  y validerait l'option par défaut.
+  tant que l'agent attend un choix dans son terminal (`koudmen_agents::is_dialog_notice`, demandes
+  de permission comprises) : Entrée y validerait l'option par défaut. Une question
+  (`AskUserQuestion`) s'annonce `QUESTION_NOTICE` et accepte une réponse. Avec une PR, la fin de
+  tour comme le rappel d'inactivité de Claude Code (`is_idle_notice`) relancent le relevé de la
+  PR ; une PR neuve sans vérification reste « CI en cours » `koudmen_scm::CI_GRACE_SECS` (3 min).
 - **Aperçu et conversation** : la sortie de l'agent et des shells est examinée
   (`koudmen_agents::local_urls`) ; les adresses locales (localhost, 127.0.0.1, 0.0.0.0) vont dans
   `SessionSummary.previews` (5 dernières). `Screenshot` : capture PNG (base64) par Chromium ou

@@ -169,6 +169,19 @@ impl Args {
 }
 
 pub fn run(args: Vec<String>) -> ExitCode {
+    // Sortie coupée (`koudmend fiche list | head`) : on s'arrête sans bruit, comme les outils
+    // Unix, au lieu de paniquer dans `println!`.
+    #[cfg(unix)]
+    // SAFETY : rétablit le traitement par défaut de SIGPIPE au début du client, avant tout
+    // thread ; aucun gestionnaire n'est installé.
+    unsafe {
+        use nix::sys::signal::{SigHandler, Signal, signal};
+        let _ = signal(Signal::SIGPIPE, SigHandler::SigDfl);
+    }
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     match run_inner(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -475,8 +488,12 @@ fn print_plan(plan: &Plan) {
         println!("session bureau : {s}");
     }
     let count = |st| plan.fiches.iter().filter(|f| f.state == st).count();
+    let abandoned = match count(FicheState::Abandoned) {
+        0 => String::new(),
+        n => format!(" ; {n} abandonnée(s), non listée(s)"),
+    };
     println!(
-        "{} fiches ({} prêtes, {} en cours, {} faites) lues dans {}",
+        "{} fiches ({} prêtes, {} en cours, {} faites{abandoned}) lues dans {}",
         plan.fiches.len(),
         count(FicheState::Ready),
         count(FicheState::Running),
