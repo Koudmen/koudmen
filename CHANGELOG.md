@@ -3,7 +3,7 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
-## [Non publié] — 1.4 : machines distantes
+## [1.4.0] — 2026-12-20
 
 ### Ajouté
 
@@ -310,6 +310,7 @@ Première préversion : l'étape 0, une session Claude Code pilotée dans un ter
 - La liste des sessions est interrogée chaque seconde ; elle n'est pas conservée au redémarrage
   du daemon.
 
+[1.4.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.4.0
 [1.3.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.3.0
 [1.2.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.2.0
 [1.1.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.1.0
