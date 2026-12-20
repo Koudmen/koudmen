@@ -301,3 +301,14 @@
   il reconnaissait au retour le même identifiant et alimentait l'écran avec le nouveau flux.
   Correctif : un numéro par attachement (`attach_seq`).
 
+## 2026-12-20 — publication de la 1.2.0
+
+- Test de la 1.2 sous Windows + WSL2 terminé ; correctifs #30 (hors projet sans Git), #31
+  (touches mortes sous Windows) et #32 (terminal affiché en double) mergés.
+- Vérifié dans l'interface Windows, par saisie réelle (`SendInput`) et captures : touches mortes
+  (terminal, formulaire, palette), aucune lettre doublée, sélection à la souris puis Ctrl+Maj+C
+  (presse-papiers Windows) et Ctrl+Maj+V, onglets « + Terminal », « Terminal N × », « Résumé »,
+  « Fichiers », épinglage depuis la palette (★ en tête), « Hors projet » dans le formulaire.
+- Pas vérifié : AltGr au vrai clavier, IME, macOS et Linux au clavier.
+- Version 1.2.0, tag `v1.2.0`. La 1.3 du Mac (#29) attend le tag.
+
