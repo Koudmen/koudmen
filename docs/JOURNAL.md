@@ -502,3 +502,13 @@
   `remote_daemon_over_ssh` : verts.
 - Pas vérifié : capture par Chromium ou Chrome sous Linux (le paquet snap de Chromium a son propre
   `/tmp`), un vrai serveur distant, la 1.5 sur macOS après ces changements.
+
+## 2026-12-20 — publication de la 1.5.0, mise à jour 1.4.1 → 1.5.0
+
+- Tag `v1.5.0`, release stable : 9 fichiers, empreintes vérifiées, manifestes conformes (ni le tap ni
+  la PR winget ne sont publiés). Site à jour.
+- Clic dans la barre d'état de la 1.4.1 : daemon de WSL2 remplacé (identique à celui de la release),
+  installeur passé sans question, Koudmen relancé en 35 s. La 1.5.0 reconnaît l'ancien daemon encore
+  lancé ; le bouton le redémarre et l'interface se connecte.
+- Avast a de nouveau mis la nouvelle version dans son bac à sable : « koudmend injoignable » pendant
+  une à deux minutes, puis relance normale. Seule une signature du binaire l'éviterait.
