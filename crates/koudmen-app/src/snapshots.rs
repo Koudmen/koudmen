@@ -281,7 +281,7 @@ fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
             .as_bytes(),
     );
     k.terminal = Some(AttachedTerminal {
-        id: "devis-export".into(),
+        attach: 0,
         model,
         writer: writer(),
         ended: false,

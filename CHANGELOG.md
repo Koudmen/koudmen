@@ -25,6 +25,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - Windows : les touches mortes du clavier français (^ puis e → ê, ¨ puis i → ï) ne se composaient
   pas : le terminal recevait « ^e ». Elles passent maintenant par le gestionnaire de saisie, dans
   le terminal, les formulaires et la palette.
+- Terminal affiché en double (« eecchhoo ») après un aller-retour entre onglets (Terminal 1 →
+  Agent → Terminal 1) : l'ancien flux se réveillait. Chaque attachement a maintenant son numéro.
 
 ### Limites
 

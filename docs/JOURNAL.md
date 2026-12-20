@@ -293,3 +293,11 @@
   composé revient par `replace_text_in_range`, routé vers la palette, le formulaire ou le
   terminal. Sous Windows seulement : macOS et Linux ne changent pas.
 
+## 2026-12-20 — terminal affiché en double
+
+- Sous Windows, après Terminal 1 → Agent → Terminal 1, chaque caractère s'affichait deux fois
+  (le shell, lui, ne recevait la commande qu'une fois). Le flux d'un attachement ne vérifiait
+  l'identifiant du terminal qu'à l'arrivée d'octets : resté muet pendant le passage sur Agent,
+  il reconnaissait au retour le même identifiant et alimentait l'écran avec le nouveau flux.
+  Correctif : un numéro par attachement (`attach_seq`).
+
