@@ -472,3 +472,10 @@
 - Avast (CyberCapture) met `setup.exe` et `koudmen.exe`, non signés, dans un bac à sable le temps
   de l'analyse : installeur figé une fois, interface « koudmend injoignable » une autre. Sans
   signature, rien à corriger côté Koudmen ; noté dans les limites.
+
+## 2026-12-20 — 1.5 : aperçu et conversation
+
+- Pas de mode chat headless (le brief impose `claude` interactif dans un PTY) : la vue
+  « Conversation » lit le transcript, seulement les lignes `user` et `assistant`.
+- Vérifié : adresse locale repérée dans la sortie d'un faux agent (test d'intégration), capture
+  réelle d'une page locale par Chrome sur le Mac. Pas vérifié : Chromium dans WSL2.

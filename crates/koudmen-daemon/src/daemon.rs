@@ -40,6 +40,38 @@ pub struct Config {
     pub box_dir: PathBuf,
 }
 
+/// Ajoute les adresses locales vues dans `screen` (les 5 dernières) ; `true` si ça change.
+fn add_previews(previews: &mut Vec<String>, screen: &str) -> bool {
+    let mut changed = false;
+    for url in koudmen_agents::local_urls(screen) {
+        if !previews.contains(&url) {
+            previews.push(url);
+            changed = true;
+        }
+    }
+    if previews.len() > 5 {
+        previews.drain(..previews.len() - 5);
+    }
+    changed
+}
+
+/// Navigateur sans fenêtre pour les captures : Chromium ou Chrome.
+fn headless_browser() -> Option<PathBuf> {
+    let path = pty::agent_path();
+    [
+        "chromium",
+        "chromium-browser",
+        "google-chrome",
+        "google-chrome-stable",
+    ]
+    .iter()
+    .find_map(|b| pty::find_in_path(b, &path))
+    .or_else(|| {
+        let mac = PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+        mac.exists().then_some(mac)
+    })
+}
+
 /// Fichiers sous `root` (chemins relatifs), sans `.git` ni `node_modules`.
 fn walk(root: &std::path::Path, max: usize) -> Vec<String> {
     let mut files = Vec::new();
@@ -97,6 +129,8 @@ struct Entry {
     sandbox: Option<(koudmen_box::config::Sandbox, koudmen_box::image::Image)>,
     /// Terminaux ouverts dans le worktree : identifiant `<session>:<n>`.
     shells: Vec<(String, Arc<Pty>)>,
+    /// Sortie des terminaux déjà examinée (adresses locales à prévisualiser).
+    shells_seen: std::collections::HashMap<String, u64>,
 }
 
 pub struct Daemon {
@@ -168,6 +202,7 @@ impl Daemon {
                     agent_env: Vec::new(),
                     sandbox: None,
                     shells: Vec::new(),
+                    shells_seen: Default::default(),
                 },
             );
         }
@@ -385,6 +420,73 @@ impl Daemon {
         for (_, pty) in shells {
             pty.kill();
         }
+    }
+
+    /// Conversation de l'agent, d'après son transcript (Claude Code, annoncé par ses hooks).
+    pub async fn conversation(&self, id: &str) -> Result<Vec<koudmen_proto::ChatMessage>> {
+        let path = lock(&self.sessions)
+            .get(id)
+            .ok_or_else(|| format!("session inconnue : {id}"))?
+            .transcript
+            .clone()
+            .ok_or(
+                "Pas encore de conversation (Claude Code seulement, après sa première réponse).",
+            )?;
+        let text = tokio::fs::read_to_string(&path).await.map_err(err)?;
+        let mut messages = koudmen_agents::transcript_messages(&text);
+        if messages.len() > 400 {
+            messages.drain(..messages.len() - 400);
+        }
+        Ok(messages)
+    }
+
+    /// Capture PNG (base64) d'une adresse locale, par un navigateur sans fenêtre.
+    pub async fn screenshot(&self, id: &str, url: &str) -> Result<String> {
+        use base64::Engine;
+        self.record(id)?;
+        if koudmen_agents::local_urls(url) != [url.to_owned()] {
+            return Err("seules les adresses locales (localhost) se capturent".into());
+        }
+        let browser = headless_browser().ok_or(
+            "pas de navigateur pour la capture : installe chromium (ou Google Chrome) là où \
+             tourne koudmend",
+        )?;
+        let file =
+            std::env::temp_dir().join(format!("koudmen-capture-{}.png", uuid::Uuid::new_v4()));
+        let (shot, url) = (file.clone(), url.to_owned());
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let mut child = std::process::Command::new(browser)
+                .args([
+                    "--headless=new",
+                    "--disable-gpu",
+                    "--hide-scrollbars",
+                    "--no-first-run",
+                    "--window-size=1280,800",
+                ])
+                .arg(format!("--screenshot={}", shot.display()))
+                .arg(&url)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map_err(err)?;
+            let deadline = std::time::Instant::now() + Duration::from_secs(30);
+            while child.try_wait().map_err(err)?.is_none() {
+                if std::time::Instant::now() > deadline {
+                    let _ = child.kill();
+                    return Err("capture trop longue".into());
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Ok(())
+        })
+        .await
+        .map_err(err)??;
+        let png = tokio::fs::read(&file)
+            .await
+            .map_err(|_| "capture ratée".to_owned())?;
+        let _ = tokio::fs::remove_file(&file).await;
+        Ok(base64::engine::general_purpose::STANDARD.encode(png))
     }
 
     /// Fichiers du worktree : suivis, et nouveaux non ignorés.
@@ -644,6 +746,7 @@ impl Daemon {
                 prompt: prompt.clone().filter(|p| !p.trim().is_empty()),
                 shells: Vec::new(),
                 pinned: false,
+                previews: Vec::new(),
             },
             prompt: prompt.filter(|p| !p.trim().is_empty()),
             agent_session_id: adapter
@@ -674,6 +777,7 @@ impl Daemon {
                 agent_env: Vec::new(),
                 sandbox: None,
                 shells: Vec::new(),
+                shells_seen: Default::default(),
             },
         );
         if preparing {
@@ -1441,6 +1545,19 @@ impl Daemon {
                         idle_transition(s.state, idle).map(|t| (id.clone(), t))
                     })
                     .collect();
+                // Adresses locales des terminaux ajoutés (serveur de dev lancé à la main).
+                let mut previews: Vec<String> = Vec::new();
+                for (id, e) in lock(&d.sessions).iter_mut() {
+                    for (sid, pty) in &e.shells {
+                        let seen = e.shells_seen.get(sid).copied().unwrap_or(0);
+                        let (fresh, now_seen) = pty.output_since(seen);
+                        e.shells_seen.insert(sid.clone(), now_seen);
+                        let screen = koudmen_agents::strip_ansi(&fresh);
+                        if add_previews(&mut e.record.summary.previews, &screen) {
+                            previews.push(id.clone());
+                        }
+                    }
+                }
                 // Limite d'usage de l'abonnement annoncée par l'agent : la session t'attend.
                 for (id, e) in lock(&d.sessions).iter_mut() {
                     let Some(pty) = e
@@ -1456,6 +1573,9 @@ impl Daemon {
                         continue;
                     }
                     let screen = koudmen_agents::strip_ansi(&fresh);
+                    if add_previews(&mut e.record.summary.previews, &screen) {
+                        previews.push(id.clone());
+                    }
                     if let Some(notice) = koudmen_agents::quota_notice(&screen)
                         .or_else(|| koudmen_agents::trust_prompt(&screen))
                         .or_else(|| koudmen_agents::pending_choice(&screen))
@@ -1466,6 +1586,10 @@ impl Daemon {
                 }
                 for (id, (state, why)) in changes {
                     d.set_state(&id, state, why).await;
+                }
+                previews.dedup();
+                for id in previews {
+                    d.publish_session(&id);
                 }
                 d.advance_goals().await;
             }

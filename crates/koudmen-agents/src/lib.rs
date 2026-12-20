@@ -292,6 +292,81 @@ mod tests {
     }
 }
 
+/// Conversation lue dans un transcript de Claude Code (JSONL) : tes messages, ses réponses, ses
+/// appels d'outils (nom et argument principal). Seules les lignes `user` et `assistant` sont lues.
+pub fn transcript_messages(jsonl: &str) -> Vec<koudmen_proto::ChatMessage> {
+    use koudmen_proto::ChatMessage;
+    let mut out: Vec<ChatMessage> = Vec::new();
+    for line in jsonl.lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let role = v["type"].as_str().unwrap_or_default();
+        if !matches!(role, "user" | "assistant")
+            || v["isMeta"].as_bool() == Some(true)
+            || v["isSidechain"].as_bool() == Some(true)
+        {
+            continue;
+        }
+        let push = |out: &mut Vec<ChatMessage>, role: &str, text: String| {
+            let text = text.trim().to_owned();
+            if !text.is_empty() {
+                out.push(ChatMessage {
+                    role: role.to_owned(),
+                    text,
+                });
+            }
+        };
+        match &v["message"]["content"] {
+            serde_json::Value::String(text) => push(&mut out, role, text.clone()),
+            serde_json::Value::Array(blocks) => {
+                for b in blocks {
+                    match b["type"].as_str() {
+                        Some("text") => {
+                            push(&mut out, role, b["text"].as_str().unwrap_or("").into())
+                        }
+                        Some("tool_use") => {
+                            let input = &b["input"];
+                            let arg = ["command", "file_path", "pattern", "url", "description"]
+                                .iter()
+                                .find_map(|k| input[*k].as_str())
+                                .unwrap_or("");
+                            let name = b["name"].as_str().unwrap_or("outil");
+                            push(&mut out, "tool", format!("{name} {arg}"));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Adresses locales (serveur de dev de l'agent) dans une sortie de terminal.
+pub fn local_urls(screen: &str) -> Vec<String> {
+    let mut urls: Vec<String> = Vec::new();
+    for word in screen.split(|c: char| c.is_whitespace() || "\"'<>()[]".contains(c)) {
+        let Some(start) = word.find("http://").or_else(|| word.find("https://")) else {
+            continue;
+        };
+        let url = word[start..].trim_end_matches(['.', ',', ';', ':']);
+        let host = url.split("://").nth(1).unwrap_or("");
+        let local = ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"]
+            .iter()
+            .any(|h| {
+                host == *h
+                    || host.starts_with(&format!("{h}:"))
+                    || host.starts_with(&format!("{h}/"))
+            });
+        if local && !urls.iter().any(|u| u == url) {
+            urls.push(url.replace("0.0.0.0", "localhost"));
+        }
+    }
+    urls
+}
+
 /// Additionne les tokens d'un transcript de Claude Code (JSONL). Un même message apparaît sur
 /// plusieurs lignes (un bloc de contenu par ligne) : on garde la dernière par identifiant.
 pub fn transcript_usage(jsonl: &str) -> koudmen_proto::Usage {
@@ -436,6 +511,36 @@ pub fn quota_notice(screen: &str) -> Option<String> {
 #[cfg(test)]
 mod usage_tests {
     use super::*;
+
+    #[test]
+    fn conversation_and_local_urls() {
+        let jsonl = r#"{"type":"api-request-route","credential":"secret"}
+{"type":"user","message":{"role":"user","content":"Ajoute un test"}}
+{"type":"user","isMeta":true,"message":{"role":"user","content":"caveat"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Je regarde."},{"type":"tool_use","name":"Bash","input":{"command":"cargo test"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"ok"}]}}"#;
+        let m = transcript_messages(jsonl);
+        let got: Vec<_> = m
+            .iter()
+            .map(|m| (m.role.as_str(), m.text.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("user", "Ajoute un test"),
+                ("assistant", "Je regarde."),
+                ("tool", "Bash cargo test")
+            ]
+        );
+        assert!(!m.iter().any(|m| m.text.contains("secret")));
+
+        let out = "  ➜  Local:   http://localhost:5173/\n  serveur sur http://0.0.0.0:8000. voir https://docs.rs/x";
+        assert_eq!(
+            local_urls(out),
+            ["http://localhost:5173/", "http://localhost:8000"]
+        );
+        assert!(local_urls("http://localhost.evil.com/x").is_empty());
+    }
 
     #[test]
     fn transcript_usage_deduplicates_messages() {

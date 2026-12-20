@@ -525,6 +525,12 @@ async fn respond(request: Request, daemon: &Arc<Daemon>) -> Response {
             },
         ),
         Request::ReviewSession { id } => reply(daemon.review_session(&id).await, |()| Response::Ok),
+        Request::GetConversation { id } => reply(daemon.conversation(&id).await, |messages| {
+            Response::Conversation { messages }
+        }),
+        Request::Screenshot { id, url } => reply(daemon.screenshot(&id, &url).await, |png| {
+            Response::Image { png }
+        }),
         Request::PinProject { id, pinned } => {
             reply(daemon.pin_project(&id, pinned).await, |()| Response::Ok)
         }
