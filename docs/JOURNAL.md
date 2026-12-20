@@ -350,3 +350,10 @@
 - Correctif : `SendMessage` est refusé tant que l'annonce d'attente est celle d'un dialogue
   (`koudmen_agents::is_dialog_notice`). Répondre aux dialogues depuis la CLI reste à faire.
 
+## 2026-12-20 — dialogue déjà répondu
+
+- Vu en vrai après #36 : session hors projet sans consigne, confiance répondue dans le terminal ;
+  l'annonce « confiance » restait (aucun hook avant la première consigne) et `send` était refusé
+  pour toujours. Le refus ne vaut plus que si rien n'a été tapé dans le terminal depuis
+  l'annonce (`last_input` < `updated_at`, la règle de la veille d'inactivité).
+
