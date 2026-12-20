@@ -1790,6 +1790,11 @@ impl Daemon {
         // Laisse l'agent recevoir le collage avant la validation.
         tokio::time::sleep(Duration::from_millis(150)).await;
         pty.write(b"\r").map_err(err)?;
+        // L'agent repart : « en cours » tout de suite, sans attendre son hook, pour qu'un
+        // `koudmend session wait` lancé juste après ne lise pas l'état du tour précédent.
+        if s.state == SessionState::WaitingForUser {
+            self.set_state(id, SessionState::Running, None).await;
+        }
         self.journal_add(id, "message", serde_json::json!({ "text": text }))
             .await;
         Ok(())
@@ -2441,9 +2446,11 @@ mod tests {
         .await;
         let refus = d.send_message(&s.id, "bonjour").await.expect_err("refus");
         assert!(refus.contains("attend un choix"), "{refus}");
-        // Hors dialogue, le message part.
+        // Hors dialogue, le message part, et l'agent repart aussitôt.
         d.set_state(&s.id, SessionState::WaitingForUser, None).await;
         d.send_message(&s.id, "bonjour").await.expect("envoi");
+        let after = d.record(&s.id).expect("session").summary;
+        assert_eq!(after.state, SessionState::Running);
     }
 
     #[tokio::test]

@@ -358,3 +358,10 @@
   que la fonction d'aide. Correctif : `mark_launched` passe par Running, puis au repos ; test
   `resumed_session_really_waits` sur une vraie session.
 
+## 2026-12-20 — envoyer puis attendre
+
+- `koudmend send <id> …` puis `koudmend session wait <id>` : le `wait` revenait en 0,04 s avec
+  « attend ton action » du tour précédent (le hook `UserPromptSubmit` n'était pas encore passé).
+  Un message envoyé à une session au repos la passe maintenant « en cours » ; le hook `Stop`, ou
+  l'inactivité pour les agents sans hooks, la remet au repos.
+
