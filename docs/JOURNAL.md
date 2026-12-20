@@ -592,3 +592,10 @@
   Bouton « Lancer » de la vue Plan essayé sur la 26b : session ouverte, consigne reçue ; session
   arrêtée et retirée aussitôt (la 26b reste à l'atelier d'app-erp). L'onglet Diff comparait encore
   à `main` local (en retard) : corrigé, comparaison à `origin/<base>`.
+
+## 2026-12-20 — Publication de la 1.6.0 « Bureau »
+
+- Essai sur app-erp réussi de bout en bout (Mac de Jessie, daemon isolé) : session bureau →
+  PR « Plan » #119 mergée → fiche M00-L02-26a codée par un agent → PR #120 ouverte par Koudmen,
+  CI verte, mergée ; bouton « Lancer » essayé sur la 26b. Défauts trouvés corrigés par #66 à #69.
+- Feu vert de Jessie pour publier. Non essayé en vrai : la correction automatique d'une CI rouge.

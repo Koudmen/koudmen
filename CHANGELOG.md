@@ -3,9 +3,11 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
-## [Non publié]
+## [1.6.0] — 2026-12-20
 
-Mode projet, 1.6 « Bureau » (en cours).
+Mode projet, 1.6 « Bureau » : des besoins au plan et aux fiches, puis chaque fiche lancée depuis
+la vue Plan. Essayé de bout en bout sur app-erp (plan écrit par la session bureau et mergé, fiche
+codée par un agent, PR ouverte par Koudmen, CI verte, mergée).
 
 ### Ajouté
 
@@ -423,6 +425,7 @@ Première préversion : l'étape 0, une session Claude Code pilotée dans un ter
 - La liste des sessions est interrogée chaque seconde ; elle n'est pas conservée au redémarrage
   du daemon.
 
+[1.6.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.6.0
 [1.5.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.5.0
 [1.4.1]: https://github.com/Koudmen/koudmen/releases/tag/v1.4.1
 [1.4.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.4.0
