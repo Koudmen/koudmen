@@ -24,9 +24,14 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - Une session reprise (`koudmend session resume`, bouton Reprendre, changement de modèle) restait
   « en cours » alors que Claude Code attendait une consigne : `session wait` n'en revenait pas.
   Elle passe en « attend ton action ».
+- `koudmend send` (et « Envoyer » dans l'interface) sur un agent arrêté devant une question à
+  choix validait l'option par défaut : pour la confiance de Claude Code, « No, exit », et l'agent
+  s'arrêtait en erreur. Le message est maintenant refusé avec une explication.
 
 ### Limites
 
+- Les questions à choix d'un agent (confiance, réglages) se répondent dans l'interface, pas par
+  la CLI.
 - Installeurs toujours non signés : l'empreinte protège d'un fichier abîmé, pas d'une release
   compromise.
 - Après `koudmend update`, le daemon est à redémarrer (les sessions en cours se reprennent).

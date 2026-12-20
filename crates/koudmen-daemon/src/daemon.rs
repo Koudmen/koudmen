@@ -1754,6 +1754,20 @@ impl Daemon {
         let pty = self
             .pty(id)
             .ok_or("L'agent ne tourne pas : reprends la session pour lui écrire.")?;
+        let s = self.record(id)?.summary;
+        if s.state == SessionState::WaitingForUser
+            && s.attention
+                .as_deref()
+                .is_some_and(koudmen_agents::is_dialog_notice)
+        {
+            // Texte puis Entrée validerait l'option par défaut (« No, exit » : l'agent s'arrête).
+            return Err(
+                "L'agent attend un choix dans son terminal (confiance, réglage…) : un \
+                 message validerait l'option par défaut. Réponds-y dans l'onglet Agent de \
+                 l'interface."
+                    .into(),
+            );
+        }
         let text = text.replace('\x1b', "");
         pty.write(format!("\x1b[200~{text}\x1b[201~").as_bytes())
             .map_err(err)?;
@@ -2364,6 +2378,35 @@ mod tests {
                 .exists()
         );
         assert!(d.sessions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn no_message_into_a_dialog() {
+        let (d, repo) = daemon(Some(("sleep", &["30"]))).await;
+        let p = d.add_project(repo).await.expect("projet");
+        let s = d
+            .create_session(
+                &p.id,
+                "Dialogue",
+                None,
+                None,
+                AgentChoice::default(),
+                80,
+                24,
+            )
+            .await
+            .expect("session");
+        d.set_state(
+            &s.id,
+            SessionState::WaitingForUser,
+            Some(koudmen_agents::TRUST_NOTICE.into()),
+        )
+        .await;
+        let refus = d.send_message(&s.id, "bonjour").await.expect_err("refus");
+        assert!(refus.contains("attend un choix"), "{refus}");
+        // Hors dialogue, le message part.
+        d.set_state(&s.id, SessionState::WaitingForUser, None).await;
+        d.send_message(&s.id, "bonjour").await.expect("envoi");
     }
 
     #[tokio::test]

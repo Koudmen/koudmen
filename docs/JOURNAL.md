@@ -342,3 +342,11 @@
   WaitingForUser (« Reprise : l'agent attend ta consigne ») ; les agents sans hooks gardent la
   détection d'inactivité.
 
+## 2026-12-20 — message sur une question à choix
+
+- `koudmend session new … --prompt` dans un nouveau dépôt : Claude Code demande la confiance,
+  « No, exit » présélectionné. `koudmend send <id> 2` colle « 2 » puis Entrée : « No, exit » est
+  validé, la session passe en Failed. Une flèche bas puis Entrée, tapées brutes, marchent.
+- Correctif : `SendMessage` est refusé tant que l'annonce d'attente est celle d'un dialogue
+  (`koudmen_agents::is_dialog_notice`). Répondre aux dialogues depuis la CLI reste à faire.
+
