@@ -388,3 +388,17 @@
 - Vu en passant : une session sans consigne ne se reprend pas après un redémarrage du daemon
   (`claude --resume` sans conversation) ; noté dans les limites.
 
+## 2026-12-20 — publication de la 1.3.0
+
+- Tag `v1.3.0`, release stable : 9 fichiers (les 8 habituels et
+  `koudmen-1.3.0-1.x86_64.rpm`), toutes les empreintes de `SHA256SUMS.txt` vérifiées.
+- `packaging/manifests.sh 1.3.0` : empreintes du cask Homebrew (arm, intel) et du manifeste
+  winget (setup.exe) identiques aux fichiers de la release, URL en 200. Ni le tap ni la PR winget
+  ne sont publiés : décision de Jessie.
+- Paquets 1.3.0 installés sur le poste Windows + WSL2 : `koudmend update --check` dit « à jour »
+  (1.3.0 contre 1.3.0), et la barre d'état de l'application n'annonçait rien quand la dernière
+  release (1.2.0) était plus ancienne que la version installée.
+- À tester avec la 1.3.1 : remplacement réel du daemon par `koudmend update`, mise à jour de
+  l'application depuis la barre d'état.
+- Page koudmen.github.io encore sur la 1.2.0 (pas demandé dans cette mission).
+
