@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 koudmen-proto.workspace = true
+koudmen-update.workspace = true
 serde_json.workspace = true
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["runtime_shaders", "font-kit"] }
@@ -52,3 +53,21 @@ depends = [
   "libfreetype6",
   "git",
 ]
+
+# Paquet .rpm (Fedora, RHEL) : `cargo generate-rpm -p crates/koudmen-app`, dans le workflow Release.
+[package.metadata.generate-rpm]
+name = "koudmen"
+summary = "Orchestrateur d'agents de code, 100 % Rust"
+assets = [
+  { source = "target/release/koudmen", dest = "/usr/bin/koudmen", mode = "755" },
+  { source = "target/release/koudmend", dest = "/usr/bin/koudmend", mode = "755" },
+  { source = "../../packaging/linux/koudmen.desktop", dest = "/usr/share/applications/koudmen.desktop", mode = "644" },
+  { source = "../../assets/icon-256.png", dest = "/usr/share/icons/hicolor/256x256/apps/koudmen.png", mode = "644" },
+]
+
+[package.metadata.generate-rpm.requires]
+git = "*"
+libxkbcommon = "*"
+libxkbcommon-x11 = "*"
+vulkan-loader = "*"
+fontconfig = "*"

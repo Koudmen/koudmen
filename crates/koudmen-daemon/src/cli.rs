@@ -1,0 +1,559 @@
+//! `koudmend <commande>` : piloter Koudmen depuis un terminal ou depuis un agent.
+//!
+//! Parle au daemon par le même protocole que l'interface (jeton du dossier de données). Sortie
+//! lisible par défaut, JSON avec `--json`.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use koudmen_proto::{
+    DEFAULT_ADDR, Event, FREE_PROJECT, Goal, GoalStatus, PROTOCOL_VERSION, Project, Request,
+    Response, SessionState, SessionSummary,
+};
+
+/// Premiers mots qui font de `koudmend` un client.
+pub const COMMANDS: &[&str] = &[
+    "status", "agents", "project", "session", "send", "pr", "task", "update", "help",
+];
+
+pub const USAGE: &str = "\
+koudmend status [--json]                     projets et sessions
+koudmend agents [--json]                     agents connus, installés ou non
+koudmend project add <dossier>               ajoute un dépôt Git
+koudmend session new <projet> <titre> [--prompt P] [--agent A] [--model M] [--effort E]
+                     [--base B] [--wait]     crée une session (projet « . » : celui du dossier
+                                             courant ; « libre » : hors projet)
+koudmend session show|stop|resume|remove <id>
+koudmend session wait <id> [--timeout S]     attend que l'agent ait besoin de toi ou finisse
+koudmend send <id> <texte>                   tape un message dans le terminal de l'agent
+koudmend pr open|merge <id>
+koudmend task start <projet> <objectif> [--parallel N] [--wait]
+                                             découpe l'objectif, lance ses tâches
+koudmend update [--check]                    installe la dernière version du daemon (Linux, WSL2)
+Options communes : --addr ADDR (sinon KOUDMEN_ADDR, puis 127.0.0.1:47321), --json.";
+
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+struct Conn {
+    r: BufReader<TcpStream>,
+}
+
+impl Conn {
+    fn open(addr: &str) -> Result<Self, String> {
+        let token = koudmen_proto::read_token()
+            .ok_or("jeton introuvable : le daemon a-t-il déjà tourné sur cette machine ?")?;
+        let stream = TcpStream::connect(addr)
+            .map_err(|e| format!("koudmend injoignable sur {addr} : {e}"))?;
+        stream.set_read_timeout(Some(TIMEOUT)).map_err(err)?;
+        let mut c = Self {
+            r: BufReader::new(stream),
+        };
+        match c.call(&Request::Hello {
+            protocol: PROTOCOL_VERSION,
+            token,
+        })? {
+            Response::Welcome { .. } => Ok(c),
+            other => Err(format!("salut refusé : {}", describe(&other))),
+        }
+    }
+
+    fn send(&mut self, req: &Request) -> Result<(), String> {
+        let mut line = serde_json::to_vec(req).map_err(err)?;
+        line.push(b'\n');
+        self.r.get_mut().write_all(&line).map_err(err)
+    }
+
+    fn line<T: serde::de::DeserializeOwned>(&mut self) -> Result<T, String> {
+        let mut line = String::new();
+        if self.r.read_line(&mut line).map_err(err)? == 0 {
+            return Err("connexion fermée par le daemon".into());
+        }
+        serde_json::from_str(&line).map_err(err)
+    }
+
+    fn call(&mut self, req: &Request) -> Result<Response, String> {
+        self.send(req)?;
+        match self.line()? {
+            Response::Error { message } => Err(message),
+            r => Ok(r),
+        }
+    }
+
+    /// Connexion d'événements : l'état complet, puis chaque changement.
+    fn subscribe(mut self) -> Result<Events, String> {
+        self.r.get_ref().set_read_timeout(None).map_err(err)?;
+        self.call(&Request::Subscribe)?;
+        Ok(Events { c: self })
+    }
+}
+
+struct Events {
+    c: Conn,
+}
+
+impl Events {
+    fn next(&mut self) -> Result<Event, String> {
+        self.c.line()
+    }
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn describe(r: &Response) -> String {
+    serde_json::to_string(r).unwrap_or_default()
+}
+
+/// Options et arguments positionnels.
+struct Args {
+    words: Vec<String>,
+    opts: Vec<(String, String)>,
+    flags: Vec<String>,
+}
+
+const FLAGS: &[&str] = &["--json", "--wait", "--check"];
+
+fn parse(args: Vec<String>) -> Result<Args, String> {
+    let (mut words, mut opts, mut flags) = (Vec::new(), Vec::new(), Vec::new());
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        if FLAGS.contains(&a.as_str()) {
+            flags.push(a);
+        } else if let Some(name) = a.strip_prefix("--") {
+            let value = it
+                .next()
+                .ok_or_else(|| format!("--{name} attend une valeur"))?;
+            opts.push((name.to_owned(), value));
+        } else {
+            words.push(a);
+        }
+    }
+    Ok(Args { words, opts, flags })
+}
+
+impl Args {
+    fn opt(&self, name: &str) -> Option<String> {
+        self.opts
+            .iter()
+            .rev()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.clone())
+    }
+
+    fn flag(&self, name: &str) -> bool {
+        self.flags.iter().any(|f| f == name)
+    }
+
+    fn word(&self, i: usize, what: &str) -> Result<&str, String> {
+        self.words
+            .get(i)
+            .map(String::as_str)
+            .ok_or_else(|| format!("{what} manquant\n\n{USAGE}"))
+    }
+}
+
+pub fn run(args: Vec<String>) -> ExitCode {
+    match run_inner(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("koudmend : {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_inner(args: Vec<String>) -> Result<(), String> {
+    let a = parse(args)?;
+    let addr = a
+        .opt("addr")
+        .or_else(|| std::env::var("KOUDMEN_ADDR").ok())
+        .unwrap_or_else(|| DEFAULT_ADDR.to_owned());
+    let json = a.flag("--json");
+    let cmd: Vec<&str> = a.words.iter().take(2).map(String::as_str).collect();
+    match cmd.as_slice() {
+        ["help", ..] | [] => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        ["status", ..] => {
+            let mut c = Conn::open(&addr)?;
+            let projects = projects(&mut c)?;
+            let sessions = sessions(&mut c)?;
+            if json {
+                print_json(&serde_json::json!({ "projects": projects, "sessions": sessions }));
+            } else {
+                for p in &projects {
+                    println!("projet  {}  {}", p.id, p.path.display());
+                }
+                for s in &sessions {
+                    print_session(s);
+                }
+            }
+            Ok(())
+        }
+        ["agents", ..] => {
+            let Response::Agents { agents } = Conn::open(&addr)?.call(&Request::ListAgents)? else {
+                return Err("réponse inattendue".into());
+            };
+            if json {
+                print_json(&agents);
+            } else {
+                for a in agents {
+                    let mark = if a.installed { "installé" } else { "absent" };
+                    println!("{:<10} {:<16} {mark}", a.id, a.name);
+                }
+            }
+            Ok(())
+        }
+        ["project", "add"] => {
+            let path = absolute(Path::new(a.word(2, "dossier")?))?;
+            match Conn::open(&addr)?.call(&Request::AddProject { path })? {
+                Response::ProjectAdded { project } if json => print_json(&project),
+                Response::ProjectAdded { project } => println!("{}", project.id),
+                other => return Err(format!("réponse inattendue : {}", describe(&other))),
+            }
+            Ok(())
+        }
+        ["session", "new"] => {
+            let mut c = Conn::open(&addr)?;
+            let project_id = resolve_project(&mut c, a.word(2, "projet")?)?;
+            let title = a.word(3, "titre")?.to_owned();
+            let req = Request::CreateSession {
+                project_id,
+                title,
+                prompt: a.opt("prompt"),
+                base_branch: a.opt("base"),
+                agent: a.opt("agent"),
+                model: a.opt("model"),
+                effort: a.opt("effort"),
+                cols: 120,
+                rows: 40,
+            };
+            let Response::SessionCreated { session } = c.call(&req)? else {
+                return Err("réponse inattendue".into());
+            };
+            if a.flag("--wait") {
+                let s = wait_session(&addr, &session.id, None)?;
+                return output_session(&s, json);
+            }
+            output_session(&session, json)
+        }
+        ["session", "show"] => {
+            let mut c = Conn::open(&addr)?;
+            let id = a.word(2, "session")?;
+            let s = sessions(&mut c)?
+                .into_iter()
+                .find(|s| s.id == id)
+                .ok_or_else(|| format!("session inconnue : {id}"))?;
+            output_session(&s, json)
+        }
+        ["session", "wait"] => {
+            let timeout = a
+                .opt("timeout")
+                .map(|t| {
+                    t.parse::<u64>()
+                        .map_err(|_| "--timeout attend des secondes")
+                })
+                .transpose()?
+                .map(Duration::from_secs);
+            let s = wait_session(&addr, a.word(2, "session")?, timeout)?;
+            output_session(&s, json)
+        }
+        ["session", verb @ ("stop" | "resume" | "remove")] => {
+            let id = a.word(2, "session")?.to_owned();
+            let req = match *verb {
+                "stop" => Request::StopSession { id },
+                "resume" => Request::ResumeSession {
+                    id,
+                    cols: 120,
+                    rows: 40,
+                },
+                _ => Request::RemoveSession { id },
+            };
+            Conn::open(&addr)?.call(&req)?;
+            Ok(())
+        }
+        ["send", ..] => {
+            let id = a.word(1, "session")?.to_owned();
+            let text = a.words[2..].join(" ");
+            if text.trim().is_empty() {
+                return Err(format!("texte manquant\n\n{USAGE}"));
+            }
+            Conn::open(&addr)?.call(&Request::SendMessage { id, text })?;
+            Ok(())
+        }
+        ["pr", verb @ ("open" | "merge")] => {
+            let id = a.word(2, "session")?.to_owned();
+            let req = if *verb == "open" {
+                Request::OpenPr { id }
+            } else {
+                Request::MergePr { id }
+            };
+            match Conn::open(&addr)?.call(&req)? {
+                Response::SessionCreated { session } => output_session(&session, json),
+                _ => Ok(()),
+            }
+        }
+        ["task", "start"] => {
+            let mut c = Conn::open(&addr)?;
+            let project_id = resolve_project(&mut c, a.word(2, "projet")?)?;
+            let text = a.words[3..].join(" ");
+            if text.trim().is_empty() {
+                return Err(format!("objectif manquant\n\n{USAGE}"));
+            }
+            let Response::GoalCreated { goal } = c.call(&Request::CreateGoal {
+                project_id,
+                text,
+                plan: true,
+            })?
+            else {
+                return Err("réponse inattendue".into());
+            };
+            run_goal(&addr, &goal.id, a.opt("parallel"), a.flag("--wait"), json)
+        }
+        ["update", ..] => update(a.flag("--check")),
+        _ => Err(format!("commande inconnue\n\n{USAGE}")),
+    }
+}
+
+fn print_json<T: serde::Serialize>(v: &T) {
+    println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+}
+
+fn print_session(s: &SessionSummary) {
+    let state = serde_json::to_value(s.state)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let attention = s.attention.as_deref().unwrap_or("");
+    println!("{:<24} {:<17} {}  {attention}", s.id, state, s.title);
+}
+
+fn output_session(s: &SessionSummary, json: bool) -> Result<(), String> {
+    if json {
+        print_json(s);
+    } else {
+        print_session(s);
+    }
+    Ok(())
+}
+
+fn projects(c: &mut Conn) -> Result<Vec<Project>, String> {
+    match c.call(&Request::ListProjects)? {
+        Response::Projects { projects } => Ok(projects),
+        other => Err(format!("réponse inattendue : {}", describe(&other))),
+    }
+}
+
+fn sessions(c: &mut Conn) -> Result<Vec<SessionSummary>, String> {
+    match c.call(&Request::ListSessions)? {
+        Response::Sessions { sessions } => Ok(sessions),
+        other => Err(format!("réponse inattendue : {}", describe(&other))),
+    }
+}
+
+fn absolute(p: &Path) -> Result<PathBuf, String> {
+    let p = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir().map_err(err)?.join(p)
+    };
+    Ok(p.canonicalize().unwrap_or(p))
+}
+
+/// Projet désigné par son identifiant, « libre » (hors projet), ou « . » : celui du dossier
+/// courant (dépôt du projet, ou worktree d'une de ses sessions).
+fn resolve_project(c: &mut Conn, arg: &str) -> Result<String, String> {
+    match arg {
+        "libre" => return Ok(FREE_PROJECT.into()),
+        "." => {}
+        id => return Ok(id.to_owned()),
+    }
+    let cwd = absolute(Path::new("."))?;
+    if let Some(p) = projects(c)?.into_iter().find(|p| cwd.starts_with(&p.path)) {
+        return Ok(p.id);
+    }
+    sessions(c)?
+        .into_iter()
+        .find(|s| cwd.starts_with(&s.worktree) && s.project_id != FREE_PROJECT)
+        .map(|s| s.project_id)
+        .ok_or_else(|| format!("aucun projet ne contient {}", cwd.display()))
+}
+
+/// L'agent a besoin de toi, a ouvert sa PR, ou s'est arrêté.
+fn settled(state: SessionState) -> bool {
+    !matches!(
+        state,
+        SessionState::Created | SessionState::Preparing | SessionState::Running
+    )
+}
+
+fn wait_session(addr: &str, id: &str, timeout: Option<Duration>) -> Result<SessionSummary, String> {
+    let deadline = timeout.map(|t| Instant::now() + t);
+    let mut events = Conn::open(addr)?.subscribe()?;
+    loop {
+        if deadline.is_some_and(|d| Instant::now() > d) {
+            return Err("délai dépassé".into());
+        }
+        let session = match events.next()? {
+            Event::Snapshot { sessions, .. } => sessions.into_iter().find(|s| s.id == id),
+            Event::Session { session } if session.id == id => Some(*session),
+            Event::SessionRemoved { id: gone } if gone == id => {
+                return Err("session retirée".into());
+            }
+            _ => None,
+        };
+        if let Some(s) = session.filter(|s| settled(s.state)) {
+            return Ok(s);
+        }
+    }
+}
+
+/// Attend le découpage, lance l'objectif, et avec `--wait` suit ses tâches jusqu'au bout.
+fn run_goal(
+    addr: &str,
+    id: &str,
+    parallel: Option<String>,
+    wait: bool,
+    json: bool,
+) -> Result<(), String> {
+    let mut events = Conn::open(addr)?.subscribe()?;
+    let mut launched = false;
+    let mut last = String::new();
+    loop {
+        let goal: Option<Goal> = match events.next()? {
+            Event::Snapshot { goals, .. } => goals.into_iter().find(|g| g.id == id),
+            Event::Goal { goal } if goal.id == id => Some(*goal),
+            Event::GoalRemoved { id: gone } if gone == id => {
+                return Err("objectif retiré".into());
+            }
+            _ => None,
+        };
+        let Some(goal) = goal else { continue };
+        let line = format!("{:?} · {} tâche(s)", goal.status, goal.tasks.len());
+        if line != last && !json {
+            eprintln!("{line}");
+            last = line;
+        }
+        match goal.status {
+            GoalStatus::Planning => {}
+            GoalStatus::Failed => {
+                return Err(goal.error.unwrap_or_else(|| "découpage impossible".into()));
+            }
+            GoalStatus::Draft if !launched => {
+                let mut c = Conn::open(addr)?;
+                if let Some(n) = parallel.as_deref() {
+                    let max_parallel = n.parse().map_err(|_| "--parallel attend un entier")?;
+                    c.call(&Request::UpdateGoal {
+                        id: id.to_owned(),
+                        tasks: goal.tasks.clone(),
+                        max_parallel,
+                    })?;
+                }
+                c.call(&Request::LaunchGoal { id: id.to_owned() })?;
+                launched = true;
+                if !wait {
+                    return finish_goal(&goal, json);
+                }
+            }
+            GoalStatus::Done => return finish_goal(&goal, json),
+            _ => {}
+        }
+    }
+}
+
+fn finish_goal(goal: &Goal, json: bool) -> Result<(), String> {
+    if json {
+        print_json(goal);
+    } else {
+        println!("{}", goal.id);
+        for (i, t) in goal.tasks.iter().enumerate() {
+            println!("  {}. {}", i + 1, t.title);
+        }
+    }
+    Ok(())
+}
+
+/// Remplace ce binaire par celui de la dernière release (archive Linux, empreinte vérifiée).
+fn update(check: bool) -> Result<(), String> {
+    let current = env!("CARGO_PKG_VERSION");
+    let release = koudmen_update::latest().map_err(err)?;
+    if !koudmen_update::is_newer(&release, current) {
+        println!("koudmend {current} est à jour.");
+        return Ok(());
+    }
+    println!(
+        "koudmend {} disponible ({current} installé).",
+        release.version
+    );
+    if check {
+        return Ok(());
+    }
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return Err("ici, koudmend est livré avec l'application : mets-la à jour.".into());
+    }
+    let dir = std::env::temp_dir().join(format!("koudmend-update-{}", std::process::id()));
+    let archive =
+        koudmen_update::download(&release, koudmen_update::DAEMON_ASSET, &dir).map_err(err)?;
+    let ok = std::process::Command::new("tar")
+        .arg("-xzf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&dir)
+        .status()
+        .map_err(err)?
+        .success();
+    let fresh = dir.join("koudmend");
+    if !ok || !fresh.exists() {
+        return Err("archive du daemon illisible".into());
+    }
+    let exe = std::env::current_exe().map_err(err)?;
+    // Copie à côté puis renommage : le daemon en cours garde l'ancien fichier jusqu'au redémarrage.
+    let staged = exe.with_extension("nouveau");
+    std::fs::copy(&fresh, &staged).map_err(err)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(&staged, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .map_err(err)?;
+    std::fs::rename(&staged, &exe).map_err(err)?;
+    let _ = std::fs::remove_dir_all(&dir);
+    println!(
+        "koudmend {} installé dans {}. Redémarre-le : les sessions en cours passeront « \
+         Interrompues » et se reprennent.",
+        release.version,
+        exe.display()
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_flags_and_words() {
+        let a = parse(
+            [
+                "session", "new", ".", "Export", "--prompt", "fais-le", "--wait", "--json",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        )
+        .expect("arguments");
+        assert_eq!(a.words, ["session", "new", ".", "Export"]);
+        assert_eq!(a.opt("prompt").as_deref(), Some("fais-le"));
+        assert!(a.flag("--wait") && a.flag("--json"));
+        assert!(parse(vec!["--prompt".into()]).is_err());
+    }
+
+    #[test]
+    fn settled_states() {
+        assert!(!settled(SessionState::Running));
+        assert!(settled(SessionState::WaitingForUser));
+        assert!(settled(SessionState::PrOpen));
+        assert!(settled(SessionState::Failed));
+    }
+}

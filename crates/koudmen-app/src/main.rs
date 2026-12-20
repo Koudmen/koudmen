@@ -9,6 +9,7 @@ mod form;
 mod palette;
 mod terminal;
 mod theme;
+mod update;
 
 use gpui::{
     App, Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowOptions, actions, prelude::*, px,

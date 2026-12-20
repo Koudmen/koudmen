@@ -312,3 +312,13 @@
 - Pas vérifié : AltGr au vrai clavier, IME, macOS et Linux au clavier.
 - Version 1.2.0, tag `v1.2.0`. La 1.3 du Mac (#29) attend le tag.
 
+## 2026-12-20 — 1.3 : CLI, mises à jour, paquets
+
+- CLI dans `koudmend` (les agents tournent avec lui, WSL2 compris) ; tests : client de bout en bout,
+  et `task start --wait` avec le faux découpeur.
+- Mise à jour par `curl` + SHA-256 (pas de pile TLS ajoutée) ; `koudmend update --check` vérifié
+  contre GitHub. Le remplacement de `Koudmen.app` et de l'installeur Windows n'est vérifiable qu'avec
+  une release plus récente que l'application installée : à tester à la sortie de la 1.3.
+- `.rpm` par `cargo generate-rpm` ; cask Homebrew et manifestes winget générés par
+  `packaging/manifests.sh` (testé sur la 1.0.0). Publication du tap et de la PR winget : décision
+  de Jessie (nouveau dépôt public, PR chez Microsoft).

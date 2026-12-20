@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 koudmen-proto.workspace = true
+koudmen-update.workspace = true
 serde.workspace = true
 koudmen-store.workspace = true
 koudmen-agents.workspace = true
