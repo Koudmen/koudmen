@@ -285,6 +285,8 @@ impl Koudmen {
         self.events_stop
             .store(true, std::sync::atomic::Ordering::Relaxed);
         self.events_stop = Default::default();
+        // Les fils de l'ancienne machine tiennent encore son client : on ferme son tunnel.
+        self.client.close();
         self.client = Arc::new(client);
         self.conn = ConnState::Connecting;
         self.projects.clear();
