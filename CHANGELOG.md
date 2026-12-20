@@ -14,6 +14,12 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - `koudmend service install` : koudmend démarre avec ta session (systemd utilisateur), sur un
   serveur comme dans WSL2.
 
+### Corrigé
+
+- Arrêter `koudmend` par `pkill` ou par systemd (`systemctl --user restart koudmend`) laissait
+  tourner les services de dev des sessions (PostgreSQL, Redis). L'arrêt est maintenant propre,
+  comme avec Ctrl+C.
+
 ### Limites
 
 - Clé SSH (ou agent) obligatoire : pas de mot de passe demandé. La première connexion à une

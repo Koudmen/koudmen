@@ -72,6 +72,22 @@ impl Daemon {
         let _ = self.child.wait();
         self.data.clone()
     }
+
+    /// Arrêt par SIGTERM, comme `systemctl stop` ou `pkill` : doit être propre (code 0).
+    fn terminate(mut self) -> PathBuf {
+        let pid = nix::unistd::Pid::from_raw(self.child.id() as i32);
+        nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGTERM).expect("SIGTERM");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let status = loop {
+            if let Some(status) = self.child.try_wait().expect("état") {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "koudmend ignore SIGTERM");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert!(status.success(), "arrêt propre attendu : {status}");
+        self.data.clone()
+    }
 }
 
 /// Journal du daemon, dans son dossier de données (affiché si le test échoue).
@@ -360,6 +376,25 @@ fn hook_command_drives_the_state() {
         Response::Ok
     );
     wait_state(&mut events, &session.id, SessionState::Stopped);
+}
+
+#[test]
+fn sigterm_stops_sessions_cleanly() {
+    let agent = ["bash", "-c", "echo démarré; sleep 30"];
+    let d = Daemon::start("sigterm", &agent);
+    let repo = temp_repo("sigterm");
+    let mut cmd = d.connect();
+    let project = add_project(&mut cmd, &repo);
+    create(&mut cmd, &project, "Arrêt propre");
+    drop(cmd);
+    let d = Daemon::start_in(d.terminate(), &agent);
+    let mut cmd = d.connect();
+    let Response::Sessions { sessions } = call(&mut cmd, &Request::ListSessions) else {
+        panic!("sessions");
+    };
+    assert_eq!(sessions[0].state, SessionState::Stopped);
+    let notice = sessions[0].attention.as_deref().unwrap_or("");
+    assert!(notice.contains("koudmend arrêté"), "{notice}");
 }
 
 #[test]
@@ -1211,6 +1246,16 @@ fn postgres_per_session() {
         .join(&pa.container)
         .join("PG_VERSION");
     assert!(pgdata.exists(), "{}", pgdata.display());
+
+    // `systemctl --user restart koudmend` envoie SIGTERM : aucune base ne doit rester.
+    d.terminate();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    for port in [port, pb.port.expect("port B")] {
+        while TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            assert!(Instant::now() < deadline, "PostgreSQL tourne encore");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
 }
 
 /// Bac à sable de l'agent : il tourne dans le conteneur, voit son worktree, pas le reste.

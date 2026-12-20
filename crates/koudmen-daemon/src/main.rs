@@ -240,6 +240,7 @@ async fn serve(config: Config) -> Result<(), String> {
         daemon.max_sessions(),
     );
     let token = Arc::new(token);
+    let mut stop = std::pin::pin!(stop_requested());
     loop {
         tokio::select! {
             accepted = listener.accept() => {
@@ -251,13 +252,33 @@ async fn serve(config: Config) -> Result<(), String> {
                     }
                 });
             }
-            _ = tokio::signal::ctrl_c() => {
+            _ = &mut stop => {
                 tracing::info!("arrêt demandé : les sessions passent en « Arrêtée »");
                 daemon.stop_all().await;
                 return Ok(());
             }
         }
     }
+}
+
+/// Ctrl+C, ou SIGTERM : `systemctl stop|restart` et `pkill` l'envoient. Sans arrêt propre, les
+/// services de dev, qui tournent dans leur propre scope systemd, survivraient au daemon.
+async fn stop_requested() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut term) => {
+                tokio::select! {
+                    _ = term.recv() => {}
+                    _ = tokio::signal::ctrl_c() => {}
+                }
+                return;
+            }
+            Err(e) => tracing::warn!("SIGTERM ne sera pas intercepté : {e}"),
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 async fn send<T: serde::Serialize>(write: &mut OwnedWriteHalf, msg: &T) -> std::io::Result<()> {

@@ -416,3 +416,13 @@
   (« Could not resolve hostname 127.0.0.1:2222 ») : le port part maintenant par `-p`
   (`hosts::split`, IPv6 entre crochets). Vérifié par `remote_daemon_over_ssh` avec
   `jessie@127.0.0.1:2222`.
+
+## 2026-12-20 — SIGTERM : arrêt propre du daemon
+
+- `koudmend` n'interceptait que Ctrl+C. `systemctl --user stop|restart koudmend` (service de la
+  1.4) et `pkill -x koudmend` envoient SIGTERM : le daemon mourait sur-le-champ, et les services
+  de dev (Redis, PostgreSQL), lancés dans leur propre scope systemd, restaient orphelins avec leur
+  port. Constaté sous WSL2 avec un Redis de session. SIGTERM suit maintenant le même chemin que
+  Ctrl+C : sessions « Arrêtée », services arrêtés, code 0.
+- Tests : `sigterm_stops_sessions_cleanly`, et `postgres_per_session` finit par un SIGTERM (il
+  laissait deux PostgreSQL derrière lui à chaque passage).
