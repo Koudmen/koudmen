@@ -25,6 +25,14 @@ pub enum Action {
     /// Change de machine : `None`, celle-ci ; sinon une destination SSH.
     Host(Option<String>),
     AddHost,
+    /// Vue Plan (mode projet), du projet filtré ou du premier qui a des fiches.
+    ShowPlan,
+    /// Session bureau du projet.
+    StartPlanning(String),
+    /// Session sur une fiche : projet, fiche.
+    StartFiche(String, String),
+    /// Relit les fiches dans le dépôt (après `git fetch`).
+    RefreshPlan(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +60,7 @@ pub fn items(
         item("Afficher le Kanban".into(), "vue", Action::ShowBoard),
         item("Nouvel objectif".into(), "orchestrateur", Action::NewGoal),
         item("Afficher les objectifs".into(), "vue", Action::ShowGoals),
+        item("Afficher le plan".into(), "mode projet", Action::ShowPlan),
         item(
             "Tous les projets".into(),
             "filtre",
@@ -96,6 +105,11 @@ pub fn items(
             ),
             "colonne latérale",
             Action::PinProject(p.id.clone(), !p.pinned),
+        ));
+        items.push(item(
+            format!("Session bureau : {}", p.name),
+            "plan et fiches",
+            Action::StartPlanning(p.id.clone()),
         ));
     }
     for s in sessions {
