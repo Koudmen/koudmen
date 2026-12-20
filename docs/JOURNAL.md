@@ -599,3 +599,6 @@
   PR « Plan » #119 mergée → fiche M00-L02-26a codée par un agent → PR #120 ouverte par Koudmen,
   CI verte, mergée ; bouton « Lancer » essayé sur la 26b. Défauts trouvés corrigés par #66 à #69.
 - Feu vert de Jessie pour publier. Non essayé en vrai : la correction automatique d'une CI rouge.
+- Site `koudmen.github.io` : la page affichait déjà la 1.6.0 (son script lit la dernière release
+  au chargement), mais sa version et ses liens de secours en HTML restaient en 1.5.0 ; passés en
+  1.6.0. Règle ajoutée à CLAUDE.md : le site se met à jour à chaque publication.

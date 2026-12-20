@@ -261,6 +261,11 @@ cargo run -p koudmen-app                        # interface
 - Pas d'`unwrap()` hors tests sur un chemin faillible ; tout `unsafe` est justifié en commentaire.
 - Aucun secret dans le repo.
 - Journal de bord : `docs/JOURNAL.md` (à reprendre en cas d'interruption).
+- **Publication d'une version** : PR de version (Cargo, CHANGELOG, README, wiki, CLAUDE.md), tag
+  `v*` posé par Jessie, workflow Release, puis **site `koudmen.github.io` mis à jour dans la
+  foulée** : version et liens de secours de `index.html` (le script de la page les remplace au
+  chargement par ceux de la dernière release, mais pas si l'API GitHub échoue), et texte des
+  fonctionnalités si la version en ajoute. Site, téléchargements et wiki montrent la même version.
 - Wiki utilisateur : source dans `docs/wiki/` (pages en français, liens `[texte](Nom-de-page)`),
   recopiée dans le wiki GitHub par `.github/workflows/wiki.yml` au merge sur `main`. Ne pas
   éditer le wiki en ligne (écrasé) ; mettre à jour la page concernée avec chaque changement visible.
