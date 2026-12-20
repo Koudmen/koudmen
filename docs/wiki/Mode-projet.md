@@ -1,10 +1,10 @@
 # Mode projet de bout en bout
 
-> **En préparation (versions 1.6 à 1.8).** Cette page décrit le parcours visé et sera complétée à
-> chaque version (repères **1.6**, **1.7**, **1.8**). La prochaine version (1.6) apporte déjà la
-> lecture des fiches, leur lancement et la session bureau (`koudmend fiche`). Aujourd'hui (1.5),
-> utilise [Objectifs et tâches](Objectifs-et-taches) pour confier un travail découpé à plusieurs
-> agents.
+> **Disponible en partie (1.6).** Cette page décrit le parcours complet et sera complétée à
+> chaque version (repères **1.6**, **1.7**, **1.8**). La 1.6 apporte les étapes 1 à 4 : nouveau
+> projet depuis un dossier, session bureau qui écrit le plan et les fiches, vue Plan et lancement
+> d'une fiche. L'enchaînement sans clic (1.7) et le tableau de bord à distance (1.8) restent à
+> venir.
 
 Le mode projet confie un **projet entier** à Koudmen. Tu fournis tes besoins, tes documents et tes
 maquettes ; Koudmen en tire un plan et des **fiches** de tâches, des agents les développent un par

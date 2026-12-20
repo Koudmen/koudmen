@@ -191,7 +191,7 @@ Paquets (cargo-packager, config dans `crates/koudmen-app/Cargo.toml`) : `koudmen
 tourne dans WSL2 (archive `koudmend-x86_64-unknown-linux-gnu.tar.gz`).
 
 À venir, d'après `docs/ARCHITECTURE.md` (ne pas implémenter avant l'étape concernée) :
-mode projet (1.6 bureau : essai sur app-erp avant publication ; 1.7 pilote : enchaînement sans clic ;
+mode projet (1.6 bureau publiée ; 1.7 pilote : enchaînement sans clic ;
 1.8 tableau de bord à distance et publication validée), essayé sur app-erp à chaque version ;
 réseau isolé par `pasta` (sortie restreinte du bac à sable), `koudmen-scm` (`octocrab`,
 Azure DevOps), agent relecteur avant PR. Le document nomme la crate
