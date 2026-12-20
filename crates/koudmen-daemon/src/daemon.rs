@@ -1098,7 +1098,9 @@ impl Daemon {
             )
         };
         self.set_state(id, next, why.map(str::to_owned)).await;
-        tracing::info!(%id, ?next, "agent terminé");
+        // `next` n'est qu'une proposition : l'état a pu être fixé avant (PR mergée, nettoyage).
+        let state = self.record(id).map(|r| r.summary.state).ok();
+        tracing::info!(%id, ?state, "agent terminé");
     }
 
     pub async fn resume_session(
@@ -1531,7 +1533,12 @@ impl Daemon {
             });
             return Ok(());
         }
-        if let Some((state, why)) = hook_transition(event, message) {
+        if let Some((state, mut why)) = hook_transition(event, message) {
+            // Fin de tour d'une fiche sans PR : si l'agent l'a passée à « faite » et commitée,
+            // c'est la suite qu'on annonce, plutôt qu'une réponse attendue.
+            if event == "Stop" && self.fiche_committed(id).await {
+                why = Some(koudmen_agents::FICHE_DONE_NOTICE.into());
+            }
             self.set_state(id, state, why).await;
         }
         Ok(())
@@ -2335,7 +2342,13 @@ impl Daemon {
         let (path, branch) = (s.worktree.clone(), s.branch.clone());
         let cleaned = tokio::task::spawn_blocking(move || {
             worktree::remove(&repo, &path)?;
-            koudmen_git::git(&repo, &["branch", "-D", &branch]).map(drop)
+            koudmen_git::git(&repo, &["branch", "-D", &branch])?;
+            // PR mergée sur GitHub (pas par Koudmen, qui passe `--delete-branch`) : la branche
+            // distante reste si le dépôt ne la supprime pas seul. Déjà supprimée : sans effet.
+            if let Err(e) = koudmen_git::git(&repo, &["push", "origin", "--delete", &branch]) {
+                tracing::debug!(%branch, "branche distante : {e}");
+            }
+            Ok::<(), std::io::Error>(())
         })
         .await;
         let note = match cleaned {
@@ -2463,7 +2476,7 @@ fn launched_state(
     note: Option<String>,
 ) -> (SessionState, Option<String>) {
     if resume && reports_state {
-        let why = note.unwrap_or_else(|| "Reprise : l'agent attend ta consigne".into());
+        let why = note.unwrap_or_else(|| koudmen_agents::RESUME_NOTICE.into());
         (SessionState::WaitingForUser, Some(why))
     } else {
         (SessionState::Running, note)
