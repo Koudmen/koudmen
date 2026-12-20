@@ -41,11 +41,11 @@ const ASIDE_W: f32 = 440.;
 const ASIDE_MIN_VIEWPORT: f32 = 1150.;
 
 /// Commande à afficher quand le daemon ne répond pas.
-fn daemon_hint() -> &'static str {
-    if cfg!(windows) {
-        "Dans WSL2 : wsl -- ~/.local/bin/koudmend"
-    } else {
-        "Dans un terminal : koudmend"
+fn daemon_hint(remote: Option<&str>) -> String {
+    match remote {
+        Some(dest) => format!("Sur {dest} : koudmend service install"),
+        None if cfg!(windows) => "Dans WSL2 : wsl -- ~/.local/bin/koudmend".into(),
+        None => "Dans un terminal : koudmend".into(),
     }
 }
 
@@ -308,12 +308,14 @@ impl Koudmen {
         let stopped = move || stop.load(std::sync::atomic::Ordering::Relaxed);
         std::thread::spawn(move || {
             let mut tried_bundled = false;
+            let mut retry = Duration::from_secs(1);
             loop {
                 if stopped() {
                     return;
                 }
                 match client.subscribe() {
                     Ok((state, events)) => {
+                        retry = Duration::from_secs(1);
                         if tx.send_blocking(Msg::Conn(state)).is_err() {
                             return;
                         }
@@ -333,19 +335,34 @@ impl Koudmen {
                             tried_bundled = true;
                             client::spawn_bundled_daemon(client.addr());
                         }
+                        let refused = e.kind() == std::io::ErrorKind::PermissionDenied;
                         let down = Msg::Conn(ConnState::Unreachable {
                             error: e.to_string(),
                         });
                         if tx.send_blocking(down).is_err() {
                             return;
                         }
+                        // Clé refusée : on ne réessaie pas seul (le serveur bannirait l'adresse) ;
+                        // choisir à nouveau la machine dans la palette relance la connexion.
+                        if refused {
+                            return;
+                        }
+                        if client.remote().is_some() {
+                            // Machine distante : chaque essai est une connexion SSH, on espace.
+                            retry = (retry * 2).min(Duration::from_secs(30));
+                        }
                     }
                 }
-                std::thread::sleep(Duration::from_secs(1));
+                std::thread::sleep(retry);
             }
         });
+        let stop = self.events_stop.clone();
         cx.spawn(async move |this, cx| {
             while let Ok(msg) = rx.recv().await {
+                // Machine quittée : ses derniers messages ne la concernent plus.
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
                 if this.update(cx, |this, cx| this.on_msg(msg, cx)).is_err() {
                     return;
                 }
@@ -1012,7 +1029,7 @@ impl Koudmen {
         cx.notify();
     }
 
-    fn submit_form(&mut self, cx: &mut Context<Self>) {
+    fn submit_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current_goal = self.selected_goal().cloned();
         let Some(form) = self.form.as_mut().filter(|f| !f.busy) else {
             return;
@@ -1035,7 +1052,8 @@ impl Koudmen {
                 return;
             }
             self.hosts = crate::hosts::list();
-            self.form = None;
+            // Le clavier revient à la fenêtre (palette, raccourcis).
+            self.close_form(window, cx);
             self.switch_host(Some(dest), cx);
             return;
         }
@@ -1194,7 +1212,7 @@ impl Koudmen {
         };
         let edit = match ks.key.as_str() {
             "escape" => return self.close_form(window, cx),
-            "enter" => return self.submit_form(cx),
+            "enter" => return self.submit_form(window, cx),
             "tab" if m.shift => Edit::Prev,
             "tab" | "down" => Edit::Next,
             "up" => Edit::Prev,
@@ -3471,7 +3489,11 @@ impl Koudmen {
             .child(
                 div()
                     .text_color(rgb(MUTED))
-                    .child(format!("{} : {error}", self.client.addr())),
+                    .text_center()
+                    .child(match self.client.remote() {
+                        Some(dest) => format!("ssh {dest} : {error}"),
+                        None => format!("{} : {error}", self.client.addr()),
+                    }),
             )
             .child(
                 div()
@@ -3484,14 +3506,16 @@ impl Koudmen {
                     .border_color(rgb(CONTROL_BORDER))
                     .font_family(MONO)
                     .text_size(px(12.5))
-                    .child(daemon_hint()),
+                    .child(daemon_hint(self.client.remote())),
             )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(rgb(MUTED))
-                    .child("Koudmen réessaie chaque seconde."),
-            )
+            .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(
+                if self.client.remote().is_some() {
+                    "Koudmen réessaie de plus en plus espacé (jamais après une clé refusée). \
+                         Palette › « Machine : … » pour réessayer tout de suite ou revenir."
+                } else {
+                    "Koudmen réessaie chaque seconde."
+                },
+            ))
     }
 
     fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3769,7 +3793,9 @@ impl Koudmen {
                                         }),
                                     ))
                                     .child(button("form-submit", "Valider", true).on_click(
-                                        cx.listener(|this, _, _, cx| this.submit_form(cx)),
+                                        cx.listener(|this, _, window, cx| {
+                                            this.submit_form(window, cx)
+                                        }),
                                     )),
                             ),
                     ),
