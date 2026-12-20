@@ -1073,7 +1073,8 @@ impl Daemon {
             return self.record(id).map(|r| r.summary);
         }
         self.launch(id, adapter.as_ref(), &program, resume, cols, rows)?;
-        self.set_state(id, SessionState::Running, None).await;
+        let (state, why) = launched_state(resume, adapter.reports_state(), None);
+        self.set_state(id, state, why).await;
         self.sessions()
             .into_iter()
             .find(|s| s.id == id)
@@ -1209,7 +1210,10 @@ impl Daemon {
             .ok_or_else(|| format!("agent introuvable : `{}`", adapter.program()))
             .and_then(|program| self.launch(id, adapter.as_ref(), &program, resume, cols, rows));
         match launched {
-            Ok(()) => self.set_state(id, SessionState::Running, note).await,
+            Ok(()) => {
+                let (state, why) = launched_state(resume, adapter.reports_state(), note);
+                self.set_state(id, state, why).await
+            }
             Err(e) => {
                 self.services.release(id);
                 self.set_state(id, SessionState::Failed, Some(e)).await;
@@ -2220,6 +2224,23 @@ const ORIGINAL: &str = "Consigne d'origine : ";
 
 /// Consigne de l'agent qui reprend le travail du worktree. Celle qu'il reçoit garde la consigne
 /// d'origine, pas la consigne de reprise d'un changement d'agent précédent.
+/// État d'un agent qui vient d'être lancé. Une conversation reprise attend une consigne sans
+/// rien faire, et un agent à hooks ne le signale qu'à son prochain tour : il est au repos, pas
+/// « en cours » (sinon `koudmend session wait` attendrait pour rien). Les agents sans hooks
+/// passent au repos par l'inactivité.
+fn launched_state(
+    resume: bool,
+    reports_state: bool,
+    note: Option<String>,
+) -> (SessionState, Option<String>) {
+    if resume && reports_state {
+        let why = note.unwrap_or_else(|| "Reprise : l'agent attend ta consigne".into());
+        (SessionState::WaitingForUser, Some(why))
+    } else {
+        (SessionState::Running, note)
+    }
+}
+
 fn handoff_prompt(branch: &str, base: &str, previous: &str) -> String {
     // Toutes les couches : une session peut en avoir accumulé plusieurs avant ce correctif.
     let mut original = previous;
@@ -2238,6 +2259,16 @@ fn handoff_prompt(branch: &str, base: &str, previous: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resumed_agent_with_hooks_is_idle() {
+        let (state, why) = launched_state(true, true, None);
+        assert_eq!(state, SessionState::WaitingForUser);
+        assert!(why.is_some_and(|w| w.contains("Reprise")));
+        // Nouveau départ (consigne tapée) ou agent sans hooks : en cours.
+        assert_eq!(launched_state(false, true, None).0, SessionState::Running);
+        assert_eq!(launched_state(true, false, None).0, SessionState::Running);
+    }
 
     #[test]
     fn handoff_prompt_keeps_the_original_prompt() {
