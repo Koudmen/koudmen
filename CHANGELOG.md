@@ -3,7 +3,9 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
-## [Non publié] — 1.5 : aperçu et conversation
+## [1.5.0] — 2026-12-20
+
+Aperçu et conversation.
 
 ### Ajouté
 
@@ -22,7 +24,9 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 - La conversation n'existe que pour Claude Code (les autres agents n'ont pas de transcript lu).
 - Sur une machine distante, « Ouvrir ↗ » vise localhost de ton poste : passe par la capture, ou
-  un tunnel SSH vers le port.
+  un tunnel SSH vers le port. La capture demande alors Chromium ou Chrome sur cette machine.
+- La mise à jour depuis la 1.4 laisse tourner l'ancien daemon : Koudmen s'ouvre sur le bouton qui
+  le redémarre.
 
 ## [1.4.1] — 2026-12-20
 
@@ -348,6 +352,7 @@ Première préversion : l'étape 0, une session Claude Code pilotée dans un ter
 - La liste des sessions est interrogée chaque seconde ; elle n'est pas conservée au redémarrage
   du daemon.
 
+[1.5.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.5.0
 [1.4.1]: https://github.com/Koudmen/koudmen/releases/tag/v1.4.1
 [1.4.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.4.0
 [1.3.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.3.0
