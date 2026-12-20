@@ -55,6 +55,25 @@ fn add_previews(previews: &mut Vec<String>, screen: &str) -> bool {
     changed
 }
 
+/// Transcript d'une conversation de Claude Code, d'après son identifiant : les hooks ne
+/// l'annoncent qu'au premier tour, donc pas encore après un redémarrage du daemon. Cherché dans
+/// `projects/*/<identifiant>.jsonl` du dossier de configuration de Claude Code.
+fn find_transcript(config: &std::path::Path, session: &str) -> Option<PathBuf> {
+    // L'identifiant est un UUID que nous avons tiré ; vide, il désignerait « .jsonl ».
+    uuid::Uuid::parse_str(session).ok()?;
+    std::fs::read_dir(config.join("projects"))
+        .ok()?
+        .flatten()
+        .map(|d| d.path().join(format!("{session}.jsonl")))
+        .find(|p| p.is_file())
+}
+
+fn claude_config_dir() -> Option<PathBuf> {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".claude")))
+}
+
 /// Navigateur sans fenêtre pour les captures : Chromium ou Chrome.
 fn headless_browser() -> Option<PathBuf> {
     let path = pty::agent_path();
@@ -422,13 +441,15 @@ impl Daemon {
         }
     }
 
-    /// Conversation de l'agent, d'après son transcript (Claude Code, annoncé par ses hooks).
+    /// Conversation de l'agent, d'après son transcript (Claude Code) : annoncé par ses hooks,
+    /// sinon retrouvé par l'identifiant de sa conversation.
     pub async fn conversation(&self, id: &str) -> Result<Vec<koudmen_proto::ChatMessage>> {
-        let path = lock(&self.sessions)
+        let (announced, session) = lock(&self.sessions)
             .get(id)
-            .ok_or_else(|| format!("session inconnue : {id}"))?
-            .transcript
-            .clone()
+            .map(|e| (e.transcript.clone(), e.record.agent_session_id.clone()))
+            .ok_or_else(|| format!("session inconnue : {id}"))?;
+        let path = announced
+            .or_else(|| find_transcript(&claude_config_dir()?, &session?))
             .ok_or(
                 "Pas encore de conversation (Claude Code seulement, après sa première réponse).",
             )?;
@@ -2391,6 +2412,23 @@ fn handoff_prompt(branch: &str, base: &str, previous: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transcript_found_by_session_id() {
+        let config = std::env::temp_dir().join(format!("koudmen-tr-{}", uuid::Uuid::new_v4()));
+        let dir = config.join("projects/-home-moi-depot");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let id = uuid::Uuid::new_v4().to_string();
+        let file = dir.join(format!("{id}.jsonl"));
+        std::fs::write(&file, "{}").expect("transcript");
+        assert_eq!(find_transcript(&config, &id), Some(file));
+        assert_eq!(
+            find_transcript(&config, &uuid::Uuid::new_v4().to_string()),
+            None
+        );
+        assert_eq!(find_transcript(&config, ""), None);
+        let _ = std::fs::remove_dir_all(config);
+    }
 
     #[tokio::test]
     async fn resumed_session_really_waits() {
