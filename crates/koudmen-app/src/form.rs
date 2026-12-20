@@ -51,6 +51,8 @@ pub enum FormKind {
     Task,
     /// Agent, modèle et effort d'une session en cours.
     SwitchAgent,
+    /// Machine distante (destination SSH).
+    AddHost,
 }
 
 #[derive(Debug, Clone)]

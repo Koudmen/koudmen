@@ -141,11 +141,22 @@ pub struct Koudmen {
     /// Version plus récente publiée, et mise à jour en cours.
     update: Option<koudmen_update::Release>,
     updating: bool,
+    /// Adresse du daemon de cette machine, et machines distantes connues (SSH).
+    local_addr: String,
+    hosts: Vec<String>,
+    /// Arrête le fil d'événements de la machine précédente.
+    events_stop: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Koudmen {
     pub fn new(addr: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let this = Self::empty(addr, window, cx);
+        let mut this = Self::empty(addr.clone(), window, cx);
+        this.local_addr = addr;
+        this.hosts = crate::hosts::list();
+        // Dernière machine choisie : la même au lancement suivant.
+        if let Some(client) = crate::hosts::current().and_then(|d| Client::ssh(d).ok()) {
+            this.client = Arc::new(client);
+        }
         this.start_events(cx);
         this.check_update(cx);
         // Clic sur une notification « attend ton action » : on ouvre la session.
@@ -200,6 +211,9 @@ impl Koudmen {
             file_view: None,
             update: None,
             updating: false,
+            local_addr: String::new(),
+            hosts: Vec::new(),
+            events_stop: Default::default(),
         }
     }
 
@@ -253,18 +267,58 @@ impl Koudmen {
         .detach();
     }
 
+    /// Change de machine : `None` pour celle-ci, sinon une destination SSH.
+    fn switch_host(&mut self, dest: Option<String>, cx: &mut Context<Self>) {
+        let client = match &dest {
+            None => Client::new(self.local_addr.clone()),
+            Some(d) => match Client::ssh(d.clone()) {
+                Ok(c) => c,
+                Err(e) => {
+                    self.notice = Some(e.to_string());
+                    return;
+                }
+            },
+        };
+        if let Err(e) = crate::hosts::set_current(dest.as_deref()) {
+            self.notice = Some(format!("machine non mémorisée : {e}"));
+        }
+        self.events_stop
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self.events_stop = Default::default();
+        self.client = Arc::new(client);
+        self.conn = ConnState::Connecting;
+        self.projects.clear();
+        self.sessions.clear();
+        self.goals.clear();
+        self.agents.clear();
+        self.terminal = None;
+        self.selected = None;
+        self.project_filter = None;
+        self.view = View::Board;
+        self.start_events(cx);
+        cx.notify();
+    }
+
     fn start_events(&self, cx: &mut Context<Self>) {
         let (tx, rx) = async_channel::unbounded::<Msg>();
         let client = self.client.clone();
+        let stop = self.events_stop.clone();
+        let stopped = move || stop.load(std::sync::atomic::Ordering::Relaxed);
         std::thread::spawn(move || {
             let mut tried_bundled = false;
             loop {
+                if stopped() {
+                    return;
+                }
                 match client.subscribe() {
                     Ok((state, events)) => {
                         if tx.send_blocking(Msg::Conn(state)).is_err() {
                             return;
                         }
                         for event in events {
+                            if stopped() {
+                                return;
+                            }
                             let Ok(event) = event else { break };
                             if tx.send_blocking(Msg::Event(event)).is_err() {
                                 return;
@@ -273,7 +327,7 @@ impl Koudmen {
                     }
                     Err(e) => {
                         // Sous macOS et Linux, le daemon livré avec l'application démarre ici.
-                        if !tried_bundled {
+                        if !tried_bundled && client.remote().is_none() {
                             tried_bundled = true;
                             client::spawn_bundled_daemon(client.addr());
                         }
@@ -653,6 +707,20 @@ impl Koudmen {
                 });
             }
             Action::SwitchAgent(id) => self.open_switch_agent(id, window, cx),
+            Action::Host(dest) => self.switch_host(dest, cx),
+            Action::AddHost => {
+                self.form = Some(Form::new(
+                    FormKind::AddHost,
+                    vec![Field::new(
+                        "Destination SSH",
+                        "moi@serveur ou un alias de ~/.ssh/config (clé SSH, koudmend lancé dessus)",
+                        true,
+                    )],
+                    0,
+                    0,
+                ));
+                window.focus(&self.form_focus, cx);
+            }
             Action::PinSession(id, pinned) => {
                 self.send_simple(Request::PinSession { id, pinned }, cx)
             }
@@ -952,6 +1020,23 @@ impl Koudmen {
             cx.notify();
             return;
         }
+        if form.kind == FormKind::AddHost {
+            let dest = form.value(0).trim().to_owned();
+            if !crate::hosts::valid(&dest) {
+                form.error = Some("Destination SSH invalide (ex. moi@serveur).".into());
+                cx.notify();
+                return;
+            }
+            if let Err(e) = crate::hosts::add(&dest) {
+                form.error = Some(e.to_string());
+                cx.notify();
+                return;
+            }
+            self.hosts = crate::hosts::list();
+            self.form = None;
+            self.switch_host(Some(dest), cx);
+            return;
+        }
         form.busy = true;
         let request = match form.kind {
             FormKind::AddProject => {
@@ -1032,6 +1117,8 @@ impl Koudmen {
                     rows,
                 }
             }
+            // Traité plus haut, sans requête au daemon.
+            FormKind::AddHost => return,
             FormKind::SwitchAgent => {
                 let Some(id) = self.selected.clone() else {
                     form.busy = false;
@@ -1145,7 +1232,7 @@ impl Koudmen {
     fn palette_items(&self) -> Vec<palette::Item> {
         let query = self.palette.as_ref().map_or("", |p| p.query.as_str());
         palette::filter(
-            &palette::items(&self.projects, &self.sessions, &self.goals),
+            &palette::items(&self.projects, &self.sessions, &self.goals, &self.hosts),
             query,
         )
     }
@@ -1476,6 +1563,17 @@ impl Koudmen {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .child(
+                        pill(format!(
+                            "Machine : {}",
+                            self.client.remote().unwrap_or("celle-ci")
+                        ))
+                        .id("host-pill")
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_palette("Machine", window, cx)
+                        })),
+                    )
                     .child(pill("Abonnement · interactif"))
                     .child(pill(format!("{} / {max} sessions", self.live_count())))
                     .child(button("new-session", "Nouvelle session", false).on_click(
@@ -3427,7 +3525,10 @@ impl Koudmen {
             .text_size(px(11.5))
             .text_color(rgb(MUTED))
             .child(div().text_color(rgb(dot)).child(label))
-            .child(self.client.addr().to_owned())
+            .child(match self.client.remote() {
+                Some(dest) => format!("ssh {dest}"),
+                None => self.client.addr().to_owned(),
+            })
             .child(format!(
                 "{} projet{} · {} session{}",
                 self.projects.len(),
@@ -3479,6 +3580,7 @@ impl Koudmen {
             FormKind::Goal => "Nouvel objectif",
             FormKind::Task => "Ajouter une tâche",
             FormKind::SwitchAgent => "Changer d'agent",
+            FormKind::AddHost => "Ajouter une machine",
         };
         let mut fields = div().flex().flex_col().gap_3();
         let project_label = match self.projects.get(form.choice) {
@@ -3610,6 +3712,7 @@ impl Koudmen {
                 FormKind::Goal => "Création…",
                 FormKind::Task => "Enregistrement…",
                 FormKind::SwitchAgent => "Relance de l'agent dans le même worktree…",
+                FormKind::AddHost => "Connexion…",
             }
         } else {
             "Entrée : valider · Tab : champ suivant · Échap : annuler"

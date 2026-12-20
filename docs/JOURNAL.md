@@ -402,3 +402,10 @@
   l'application depuis la barre d'état.
 - Page koudmen.github.io encore sur la 1.2.0 (pas demandé dans cette mission).
 
+## 2026-12-20 — 1.4 : machines distantes
+
+- SSH plutôt qu'un daemon ouvert au réseau : tunnel `-L` vers un port local libre, jeton lu par
+  `ssh`. Vérifié contre un conteneur Debian avec sshd et `koudmend` (clé de test jetable,
+  `KOUDMEN_SSH_CONFIG`) : abonnement, requêtes, tunnel fermé avec le client, hôte injoignable
+  signalé. Test ignoré `remote_daemon_over_ssh`.
+- `koudmend service install` : unité écrite ; `systemctl` absent du labo, à vérifier sous WSL2.

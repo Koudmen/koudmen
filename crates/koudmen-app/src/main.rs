@@ -6,6 +6,7 @@ mod app;
 mod board;
 mod client;
 mod form;
+mod hosts;
 mod palette;
 mod terminal;
 mod theme;
