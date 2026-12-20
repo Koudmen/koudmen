@@ -150,6 +150,7 @@ pub struct Koudmen {
     /// Onglet « Conversation » (transcript de l'agent) à la place du terminal.
     show_chat: bool,
     conversation: Option<Result<Vec<ChatMessage>, String>>,
+    conversation_scroll: gpui::ScrollHandle,
     /// Capture de l'adresse locale choisie dans « Aperçu ».
     preview: Option<(String, Result<Arc<gpui::Image>, String>)>,
 }
@@ -222,6 +223,7 @@ impl Koudmen {
             events_stop: Default::default(),
             show_chat: false,
             conversation: None,
+            conversation_scroll: Default::default(),
             preview: None,
         }
     }
@@ -454,6 +456,12 @@ impl Koudmen {
             cx,
             move |this, result, _| {
                 if this.selected.as_deref() == Some(id.as_str()) {
+                    // Le dernier message d'abord ; ensuite on suit, sauf si on lit plus haut.
+                    let scroll = &this.conversation_scroll;
+                    let below = scroll.max_offset().y + scroll.offset().y;
+                    if !matches!(this.conversation, Some(Ok(_))) || below < px(40.) {
+                        scroll.scroll_to_bottom();
+                    }
                     this.conversation = Some(match result {
                         Ok(Response::Conversation { messages }) => Ok(messages),
                         Ok(other) => Err(format!("réponse inattendue : {other:?}")),
@@ -3437,11 +3445,13 @@ impl Koudmen {
     fn render_conversation(&self) -> impl IntoElement {
         let mut list = div()
             .id("conversation")
+            .track_scroll(&self.conversation_scroll)
             .size_full()
             .flex()
             .flex_col()
             .gap_2()
             .overflow_y_scroll()
+            .whitespace_normal()
             .text_size(px(13.));
         match &self.conversation {
             None => list = list.child(div().text_color(rgb(MUTED)).child("Chargement…")),
@@ -3456,6 +3466,7 @@ impl Koudmen {
                     list = list.child(
                         div()
                             .flex()
+                            .flex_none()
                             .gap_3()
                             .child(
                                 div()
@@ -3468,6 +3479,7 @@ impl Koudmen {
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w_0()
                                     .text_color(rgb(if m.role == "tool" { MUTED } else { TEXT }))
                                     .child(m.text.clone()),
                             ),
