@@ -56,7 +56,9 @@ Défauts relevés pendant l'essai sur app-erp :
 - Après le merge d'une PR sur GitHub, la branche distante est supprimée avec la branche locale ;
   le journal du daemon ne parle plus d'échec pendant ce nettoyage.
 - Vue Plan : les jalons terminés tiennent dans une colonne compacte « Jalons terminés » ; le
-  titre d'une session de fiche est raccourci ; « Relecture des fiches… » et les autres actions en
+  titre d'une session de fiche est raccourci, celui d'une carte de fiche tient sur 3 lignes ; le
+  résumé compte aussi les fiches en attente, en brouillon et abandonnées ; les noms coupés de la
+  colonne latérale finissent par « … » ; « Relecture des fiches… » et les autres actions en
   cours ne s'affichent plus en rouge.
 
 ### Modifié

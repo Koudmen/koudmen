@@ -1869,12 +1869,7 @@ impl Koudmen {
             .when_some(dot, |d, c| {
                 d.child(div().flex_none().size_2().rounded_full().bg(rgb(c)))
             })
-            .child(
-                div()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(label.into()),
-            )
+            .child(div().min_w_0().truncate().child(label.into()))
     }
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2581,6 +2576,7 @@ impl Koudmen {
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
+                    .line_clamp(3)
                     .child(f.title.clone()),
             )
             .child(pills)

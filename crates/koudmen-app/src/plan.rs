@@ -95,10 +95,13 @@ pub fn summary(plan: &Plan) -> String {
         (count(FicheState::Running), "en cours"),
         (count(FicheState::ToValidate), "à valider"),
         (count(FicheState::Blocked), "bloquée"),
+        (count(FicheState::Waiting), "en attente"),
+        (count(FicheState::Draft), "brouillon"),
         (count(FicheState::Done), "faite"),
+        (count(FicheState::Abandoned), "abandonnée"),
     ] {
         if k > 0 {
-            parts.push(if word == "en cours" || word == "à valider" {
+            parts.push(if matches!(word, "en cours" | "à valider" | "en attente") {
                 format!("{k} {word}")
             } else {
                 plural(k, word)
@@ -159,7 +162,7 @@ mod tests {
     fn summary_reads_well() {
         assert_eq!(
             summary(&plan()),
-            "5 fiches · 1 prête · 3 faites",
+            "5 fiches · 1 prête · 1 en attente · 3 faites",
             "les états absents sont omis"
         );
         assert_eq!(state_color(FicheState::Ready), GREEN);
