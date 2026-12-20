@@ -369,6 +369,18 @@ pub fn strip_ansi(bytes: &[u8]) -> String {
 
 /// Question de confiance de Claude Code sur un dossier jamais ouvert : elle bloque l'agent tant
 /// que personne n'y répond (une fois par dépôt).
+/// Annonce d'une question de confiance (voir [`trust_prompt`]).
+pub const TRUST_NOTICE: &str =
+    "L'agent demande si tu fais confiance à ce dossier (une fois par dépôt)";
+/// Annonce d'un dialogue à choix (voir [`pending_choice`]).
+pub const CHOICE_NOTICE: &str = "L'agent attend un choix dans son terminal";
+
+/// L'annonce d'attente est celle d'un dialogue à choix : un message tapé (texte puis Entrée) y
+/// validerait l'option par défaut, « No, exit » pour la confiance de Claude Code.
+pub fn is_dialog_notice(attention: &str) -> bool {
+    attention == TRUST_NOTICE || attention == CHOICE_NOTICE
+}
+
 pub fn trust_prompt(screen: &str) -> Option<String> {
     let l = compact(screen);
     [
@@ -379,7 +391,7 @@ pub fn trust_prompt(screen: &str) -> Option<String> {
     ]
     .iter()
     .any(|k| l.contains(k))
-    .then(|| "L'agent demande si tu fais confiance à ce dossier (une fois par dépôt)".to_owned())
+    .then(|| TRUST_NOTICE.to_owned())
 }
 
 /// Dialogue qui attend un choix : il bloque l'agent, quel qu'il soit (nouveauté annoncée, réglage
@@ -390,7 +402,7 @@ pub fn pending_choice(screen: &str) -> Option<String> {
     ["entertoconfirm", "useentertoselect"]
         .iter()
         .any(|k| l.contains(k))
-        .then(|| "L'agent attend un choix dans son terminal".to_owned())
+        .then(|| CHOICE_NOTICE.to_owned())
 }
 
 /// Texte en minuscules sans blancs : Claude Code remplace parfois les espaces par des
@@ -462,6 +474,9 @@ pas du json"#;
         );
         assert!(trust_prompt("Do you trust the files in this folder?").is_some());
         assert_eq!(trust_prompt("Read src/trust.rs"), None);
+        assert!(trust_prompt("Do you trust this folder?").is_some_and(|n| is_dialog_notice(&n)));
+        assert!(pending_choice("enter to confirm").is_some_and(|n| is_dialog_notice(&n)));
+        assert!(!is_dialog_notice("A terminé son tour : à toi de répondre"));
         // Claude Code 2.1.353, tel que relevé dans le PTY (espaces perdues).
         assert!(trust_prompt("Trustthisrepository?\n/home/u/repo").is_some());
         assert!(

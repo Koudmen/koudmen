@@ -17,8 +17,16 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - **Paquet .rpm** (Fedora, RHEL) dans les releases ; cask Homebrew et manifestes winget prêts à
   publier (`packaging/`).
 
+### Corrigé
+
+- `koudmend send` (et « Envoyer » dans l'interface) sur un agent arrêté devant une question à
+  choix validait l'option par défaut : pour la confiance de Claude Code, « No, exit », et l'agent
+  s'arrêtait en erreur. Le message est maintenant refusé avec une explication.
+
 ### Limites
 
+- Les questions à choix d'un agent (confiance, réglages) se répondent dans l'interface, pas par
+  la CLI.
 - Installeurs toujours non signés : l'empreinte protège d'un fichier abîmé, pas d'une release
   compromise.
 - Après `koudmend update`, le daemon est à redémarrer (les sessions en cours se reprennent).
