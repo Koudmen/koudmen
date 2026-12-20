@@ -59,6 +59,8 @@ Défauts relevés pendant l'essai sur app-erp :
   le dépôt) ne relancent plus l'agent comme une revue à traiter.
 - La description d'une PR ne reprend plus des commits déjà mergés quand la branche de base locale
   est en retard : Koudmen compare à `origin/<base>`.
+- L'onglet Diff d'une session compare aussi à `origin/<base>` quand elle existe, et ne montre
+  plus le travail déjà mergé sur GitHub.
 - Vue Plan : les jalons terminés tiennent dans une colonne compacte « Jalons terminés » ; le
   titre d'une session de fiche est raccourci, celui d'une carte de fiche tient sur 3 lignes ; le
   résumé compte aussi les fiches en attente, en brouillon et abandonnées ; les noms coupés de la
