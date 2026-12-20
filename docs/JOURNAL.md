@@ -502,3 +502,11 @@
   `remote_daemon_over_ssh` : verts.
 - Pas vérifié : capture par Chromium ou Chrome sous Linux (le paquet snap de Chromium a son propre
   `/tmp`), un vrai serveur distant, la 1.5 sur macOS après ces changements.
+
+## 2026-12-20 — wiki
+
+- Wiki utilisateur en français dans `docs/wiki/` (installation, premiers pas, agents, objectifs,
+  services, PR/CI, machines distantes, CLI, mises à jour, dépannage, FAQ), recopié dans le wiki
+  GitHub par le workflow `Wiki` à chaque merge sur `main` (choix de Jessie : sources relues par PR).
+- Le wiki GitHub n'existe qu'après la création manuelle de sa première page ; le workflow échoue
+  avec un message explicite tant que ce n'est pas fait.

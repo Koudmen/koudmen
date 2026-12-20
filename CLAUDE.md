@@ -235,3 +235,6 @@ cargo run -p koudmen-app                        # interface
 - Pas d'`unwrap()` hors tests sur un chemin faillible ; tout `unsafe` est justifié en commentaire.
 - Aucun secret dans le repo.
 - Journal de bord : `docs/JOURNAL.md` (à reprendre en cas d'interruption).
+- Wiki utilisateur : source dans `docs/wiki/` (pages en français, liens `[texte](Nom-de-page)`),
+  recopiée dans le wiki GitHub par `.github/workflows/wiki.yml` au merge sur `main`. Ne pas
+  éditer le wiki en ligne (écrasé) ; mettre à jour la page concernée avec chaque changement visible.

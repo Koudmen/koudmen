@@ -76,6 +76,8 @@ réseau.
 
 Raccourcis : `Cmd+N` (macOS) ou `Ctrl+Maj+N` pour une nouvelle session, `Cmd+V` ou `Ctrl+Maj+V` pour coller dans le terminal.
 
+Guides détaillés, dépannage et FAQ : [wiki](https://github.com/Koudmen/koudmen/wiki).
+
 ## Ce que fait Koudmen
 
 - Un **agent orchestrateur** découpe un objectif en tâches et lance un worker par tâche, dans la limite du parallélisme choisi.
