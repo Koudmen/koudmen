@@ -3,6 +3,19 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié] — 1.4.1
+
+### Corrigé
+
+- Windows : la mise à jour depuis la barre d'état ouvrait l'assistant d'installation complet
+  (sept écrans, dont une désinstallation). Un clic suffit maintenant : Koudmen se met à jour et se
+  relance.
+
+### Limites
+
+- La mise à jour **vers** la 1.4.1 depuis une version antérieure passe encore par l'assistant :
+  c'est la version installée qui lance l'installeur.
+
 ## [1.4.0] — 2026-12-20
 
 ### Ajouté

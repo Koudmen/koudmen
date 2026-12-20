@@ -125,7 +125,7 @@ Protocole v8, sur une seule adresse TCP locale. Chaque connexion commence par
   systemd utilisateur (plus `loginctl enable-linger` sur un serveur).
 - **Mises à jour** : l'interface lit `releases/latest` au lancement ; un clic télécharge
   l'installeur (empreinte vérifiée), remplace `Koudmen.app` (macOS) ou l'AppImage, ou lance le
-  `setup.exe` après `koudmend update` dans WSL2 ; sinon, ouvre la page de la release.
+  `setup.exe /P /R /NS` (sans question, relance) après `koudmend update` dans WSL2 ; sinon, ouvre la page de la release.
   `koudmend update` remplace le binaire du daemon (Linux x86_64), à redémarrer
   (`systemctl --user restart koudmend` sous le service, que la sortie indique alors).
 - **Paquets** : `.rpm` par `cargo generate-rpm` (métadonnées dans `crates/koudmen-app/Cargo.toml`) ;

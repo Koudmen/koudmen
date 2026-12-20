@@ -442,3 +442,15 @@
 - `cargo test --workspace`, vrais conteneurs et `remote_daemon_over_ssh` : verts.
 - Pas vérifié : un vrai serveur distant (latence, coupures réseau), `loginctl enable-linger`,
   macOS et Linux comme poste de départ.
+
+## 2026-12-20 — publication de la 1.4.0, mise à jour 1.3.0 → 1.4.0
+
+- Tag `v1.4.0`, release stable : 9 fichiers, empreintes de `SHA256SUMS.txt` vérifiées.
+  `packaging/manifests.sh 1.4.0` : empreintes du cask et du manifeste winget identiques aux
+  fichiers publiés. Ni le tap ni la PR winget ne sont publiés.
+- `koudmend update` (1.3.0 → 1.4.0) : binaire remplacé, identique à celui de la release.
+- Interface 1.3.0 : la barre d'état annonce la 1.4.0 ; le clic met à jour le daemon de WSL2,
+  télécharge et vérifie l'installeur, puis ouvre l'assistant NSIS complet, qui propose de
+  désinstaller. La 1.4.0 finit installée et relancée, mais après sept écrans.
+- Correctif : installeur lancé avec `/P /R /NS`. Vérifié avec l'installeur publié : 1.3.0 ouverte
+  remplacée par la 1.4.0 et relancée sans question, raccourcis inchangés.

@@ -83,7 +83,11 @@ pub fn install(release: &Release) -> io::Result<Next> {
             .args(["-e", "sh", "-lc", "~/.local/bin/koudmend update"])
             .status();
         let setup = koudmen_update::download(release, name, &work_dir())?;
-        return Ok(Next::Launch(Command::new(setup)));
+        // Installeur NSIS : sans question (/P), relance Koudmen (/R), garde les raccourcis tels
+        // quels (/NS). Sans ces options, l'assistant complet s'ouvre et propose de désinstaller.
+        let mut cmd = Command::new(setup);
+        cmd.args(["/P", "/R", "/NS"]);
+        return Ok(Next::Launch(cmd));
     }
     // Linux : seule l'AppImage se remplace d'elle-même ; un paquet .deb passe par apt.
     match std::env::var_os("APPIMAGE").map(PathBuf::from) {
