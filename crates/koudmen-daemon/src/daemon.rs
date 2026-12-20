@@ -2035,10 +2035,19 @@ impl Daemon {
                     "Des modifications ne sont pas commitées : demande à l'agent de commiter avant d'ouvrir la PR.",
                 ));
             }
-            if koudmen_git::git(&wt, &["rev-list", "--count", &format!("{b}..HEAD")])? == "0" {
-                return Err(std::io::Error::other(format!("Aucun commit par rapport à {b} : rien à proposer.")));
+            // La base telle que GitHub la voit : la branche locale peut être en retard, et la
+            // PR montrerait alors des commits déjà mergés.
+            let _ = koudmen_git::git(&wt, &["fetch", "origin", &b]);
+            let remote = format!("origin/{b}");
+            let against = if koudmen_git::git(&wt, &["rev-parse", "--verify", "--quiet", &remote]).is_ok() {
+                remote
+            } else {
+                b.clone()
+            };
+            let range = format!("{against}..HEAD");
+            if koudmen_git::git(&wt, &["rev-list", "--count", &range])? == "0" {
+                return Err(std::io::Error::other(format!("Aucun commit par rapport à {against} : rien à proposer.")));
             }
-            let range = format!("{b}..HEAD");
             let commits = koudmen_git::git(&wt, &["log", "--reverse", "--format=%B", &range])?;
             let files = if planning {
                 koudmen_git::git(&wt, &["diff", "--name-status", &range])?

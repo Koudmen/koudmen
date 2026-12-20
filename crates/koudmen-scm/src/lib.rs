@@ -140,6 +140,24 @@ fn checks(rollup: &[serde_json::Value]) -> (Checks, Vec<String>) {
     (state, failed)
 }
 
+/// Commentaire ou revue écrit par un robot : compte `[bot]`, `-bot`, ou application GitHub
+/// sans lien avec le dépôt (`authorAssociation` `NONE`, comme le connecteur de Codex).
+fn from_bot(item: &serde_json::Value) -> bool {
+    let login = item
+        .pointer("/author/login")
+        .and_then(|l| l.as_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let association = item
+        .get("authorAssociation")
+        .and_then(|a| a.as_str())
+        .unwrap_or("");
+    login.ends_with("[bot]")
+        || login.ends_with("-bot")
+        || login.ends_with("-connector")
+        || association == "NONE"
+}
+
 /// Lit la sortie JSON de `gh pr view`.
 pub fn parse(json: &str) -> Option<PullRequest> {
     let now = std::time::SystemTime::now()
@@ -185,7 +203,8 @@ pub fn parse_at(json: &str, now: i64) -> Option<PullRequest> {
     if checks == Checks::None && young && s("state") == "OPEN" {
         checks = Checks::Pending;
     }
-    // Les revues sans texte (simple approbation) ne sont pas des commentaires à traiter.
+    // Les revues sans texte (simple approbation) ne sont pas des commentaires à traiter, ni les
+    // messages de robots (résumé automatique de Codex, rapports de CI…).
     let reviews = list("reviews")
         .iter()
         .filter(|r| {
@@ -193,7 +212,9 @@ pub fn parse_at(json: &str, now: i64) -> Option<PullRequest> {
                 .and_then(|b| b.as_str())
                 .is_some_and(|b| !b.trim().is_empty())
         })
+        .filter(|r| !from_bot(r))
         .count();
+    let comments = list("comments").iter().filter(|c| !from_bot(c)).count();
     Some(PullRequest {
         number: v.get("number")?.as_u64()?,
         url: s("url"),
@@ -203,7 +224,7 @@ pub fn parse_at(json: &str, now: i64) -> Option<PullRequest> {
         failed,
         approved: s("reviewDecision") == "APPROVED",
         changes_requested: s("reviewDecision") == "CHANGES_REQUESTED",
-        comments: (list("comments").len() + reviews) as u32,
+        comments: (comments + reviews) as u32,
         conflicts: s("mergeable") == "CONFLICTING",
         head: s("headRefOid"),
     })
@@ -269,7 +290,7 @@ pub fn decide(pr: &PullRequest, last: Option<&PullRequest>, base: &str) -> Decis
             "Nouveaux commentaires de revue".into(),
             Some(format!(
                 "Il y a de nouveaux commentaires de revue sur la PR #{n}. Lis-les avec \
-                 `gh pr view {n} --comments`, traite-les, commite et pousse."
+                 `gh pr view {n} --comments`, traite-les, commite et pousse sur ta branche."
             )),
         );
     }
@@ -309,6 +330,17 @@ pub fn decide(pr: &PullRequest, last: Option<&PullRequest>, base: &str) -> Decis
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bot_comments_are_ignored() {
+        let json = r#"{"number":8,"url":"u","state":"OPEN","statusCheckRollup":[],
+          "comments":[
+            {"body":"Résumé","author":{"login":"chatgpt-codex-connector"},"authorAssociation":"NONE"},
+            {"body":"ok","author":{"login":"github-actions[bot]"}},
+            {"body":"À revoir","author":{"login":"jessie"},"authorAssociation":"OWNER"}],
+          "reviews":[{"body":"Suggestions","author":{"login":"codex"},"authorAssociation":"NONE"}]}"#;
+        assert_eq!(parse_at(json, 0).map(|p| p.comments), Some(1));
+    }
 
     #[test]
     fn young_pr_waits_for_its_ci() {
