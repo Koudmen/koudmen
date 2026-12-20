@@ -556,3 +556,19 @@
   (`-- bash`) : dépôt créé, session « Plan » lancée, plan vide sans erreur.
 - Captures de l'interface seulement sous macOS (texte Apple) : la vue Plan reste à regarder à
   l'écran pendant l'essai sur app-erp.
+
+## 2026-12-20 — 1.6 Bureau : essai sur app-erp (Mac) et corrections
+
+- PR #65 mergée. Essai sur le Mac de Jessie, daemon isolé (`KOUDMEN_DATA_DIR` et port à part) :
+  338 fiches lues, `fiche start PROD-01-12b` refusé (bloquée), seconde session bureau refusée,
+  captures propres (`16-plan.png`). Session bureau réelle (Opus, ~13 min) : une question, puis
+  3 fiches M00-L02-26a/b/c et `docs/PLAN.md` ; PR « Plan » ouverte sur app-erp (#119), CI verte,
+  non mergée (le superviseur autonome d'app-erp tourne : à mettre en pause avant le merge).
+- Défauts trouvés et corrigés : état « attend ton action » figé avec une PR après le rappel
+  d'inactivité (`Notification` non traité comme `Stop`, `refresh_pr` ignorait les sessions en
+  attente) ; « prête à merger » avant l'enregistrement de la CI ; question vue comme permission ;
+  corps de PR = consigne brute ; consigne bureau mal adaptée sans `koudmen.toml` ; décompte des
+  abandonnées ; panique sur tube coupé ; `--help`.
+- Restent : version affichée 1.5.0 (sera relevée à la publication) ; colonne « Terminé » coupée à
+  la taille de fenêtre par défaut (à revoir) ; la vue Plan n'a pas encore été vue avec les vraies
+  fiches.

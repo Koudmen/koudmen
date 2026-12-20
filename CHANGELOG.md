@@ -33,6 +33,23 @@ Mode projet, 1.6 « Bureau » (en cours).
   une fiche prête, « Session » ouvre celle qui la porte, « Session bureau » ouvre ou lance le
   bureau, « Relire » rapatrie la branche de base et relit les fiches.
 
+### Corrigé
+
+Défauts relevés pendant l'essai sur app-erp :
+
+- Une session avec une PR ne reste plus bloquée sur « attend ton action » après le rappel
+  d'inactivité de Claude Code : le relevé de la PR reprend la main.
+- Une PR qui vient d'être ouverte n'est plus « prête à merger · pas de CI » avant que GitHub ait
+  enregistré sa CI : elle reste « CI en cours » pendant ses 3 premières minutes.
+- Une question de Claude s'affiche « L'agent te pose une question » et non comme une demande de
+  permission ; `send` est refusé sur une vraie demande de permission (Entrée l'accepterait).
+- Le corps d'une PR ouverte par Koudmen reprend les messages de commit (la fiche traitée, et pour
+  la PR « Plan » la liste des fichiers du plan) au lieu de la consigne de l'agent.
+- La consigne du bureau ne cite plus de dossiers de sources absents du dépôt et résume les fiches
+  existantes (décompte par jalon, fiches ouvertes, dernières faites) au lieu des 60 premières.
+- `koudmend fiche list` signale les fiches abandonnées qu'il ne liste pas ; `koudmend … | head`
+  ne panique plus ; `--help` et `-h` affichent l'aide de toutes les commandes.
+
 ### Modifié
 
 - Protocole v10 (`ListFiches`, `GetFiche`, `StartFiche`, `StartPlanning`, `NewProject`,

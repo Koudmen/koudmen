@@ -412,6 +412,59 @@ pub struct BureauContext<'a> {
     pub note: Option<&'a str>,
 }
 
+/// Fiches à montrer au bureau : un décompte par jalon, les fiches ouvertes (pas faites) et les
+/// dernières fiches faites, pour qu'il voie où en est le projet sans lire tout l'historique.
+fn existing_summary(existing: &[Fiche]) -> String {
+    use koudmen_proto::FicheState;
+    if existing.is_empty() {
+        return String::new();
+    }
+    let line = |f: &Fiche| format!("- {} [{}] {}", f.id, f.status, f.title);
+    let mut milestones: Vec<(String, usize, usize)> = Vec::new();
+    for f in existing {
+        let name = f.milestone.clone().unwrap_or_else(|| "sans jalon".into());
+        let done = matches!(f.state, FicheState::Done | FicheState::Abandoned);
+        match milestones.iter_mut().find(|m| m.0 == name) {
+            Some(m) => {
+                m.1 += 1;
+                m.2 += usize::from(done);
+            }
+            None => milestones.push((name, 1, usize::from(done))),
+        }
+    }
+    let counts = milestones
+        .iter()
+        .map(|(name, total, done)| format!("- {name} : {total} fiches, {done} faites"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let open: Vec<&Fiche> = existing
+        .iter()
+        .filter(|f| !matches!(f.state, FicheState::Done | FicheState::Abandoned))
+        .collect();
+    let mut out = format!(
+        "\n\nFiches déjà présentes ({} ; ne réécris pas une fiche faite ou en cours : ajoute une \
+         fiche complémentaire).\nPar jalon :\n{counts}",
+        existing.len()
+    );
+    if !open.is_empty() {
+        let list = open.iter().take(40).map(|f| line(f)).collect::<Vec<_>>();
+        out.push_str(&format!("\nFiches ouvertes :\n{}", list.join("\n")));
+        if open.len() > 40 {
+            out.push_str(&format!("\n… et {} autres.", open.len() - 40));
+        }
+    }
+    let done: Vec<&Fiche> = existing
+        .iter()
+        .filter(|f| f.state == FicheState::Done)
+        .collect();
+    let recent = &done[done.len().saturating_sub(15)..];
+    if !recent.is_empty() {
+        let list = recent.iter().map(|f| line(f)).collect::<Vec<_>>();
+        out.push_str(&format!("\nDernières fiches faites :\n{}", list.join("\n")));
+    }
+    out
+}
+
 /// Consigne de la session « bureau » : de la documentation au plan et aux fiches, sans coder.
 pub fn bureau_prompt(c: &BureauContext) -> String {
     let sources = if c.sources.is_empty() {
@@ -423,27 +476,7 @@ pub fn bureau_prompt(c: &BureauContext) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let existing = if c.existing.is_empty() {
-        String::new()
-    } else {
-        let list = c
-            .existing
-            .iter()
-            .take(60)
-            .map(|f| format!("- {} [{}] {}", f.id, f.status, f.title))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let more = c.existing.len().saturating_sub(60);
-        let more = if more > 0 {
-            format!("\n… et {more} autres.")
-        } else {
-            String::new()
-        };
-        format!(
-            "\n\nFiches déjà présentes (ne réécris pas une fiche faite ou en cours : ajoute une \
-             fiche complémentaire) :\n{list}{more}"
-        )
-    };
+    let existing = existing_summary(c.existing);
     let note = c
         .note
         .filter(|n| !n.trim().is_empty())
@@ -664,6 +697,8 @@ mod tests {
         let sources = vec!["docs/besoins".to_owned()];
         let existing = [Fiche {
             status: "faite".into(),
+            state: koudmen_proto::FicheState::Done,
+            milestone: Some("M00-L01".into()),
             ..f
         }];
         let b = bureau_prompt(&BureauContext {
@@ -675,7 +710,9 @@ mod tests {
         });
         assert!(b.contains("`docs/besoins`"));
         assert!(b.contains("`docs/taches/`"));
-        assert!(b.contains("M00-L01-03 [faite] Règles"));
+        assert!(b.contains("Dernières fiches faites :\n- M00-L01-03 [faite] Règles"));
+        assert!(b.contains("- M00-L01 : 1 fiches, 1 faites"));
+        assert!(!b.contains("Fiches ouvertes"));
         assert!(b.contains("ajoute l'export PDF"));
     }
 }
