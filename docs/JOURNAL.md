@@ -546,3 +546,13 @@
   faites, `PROD-01-12b` bloquée ; aucune fiche prête aujourd'hui, l'essai de la 1.6 passera donc
   par une session bureau qui publie de nouvelles fiches. L'agent `developpeur` d'app-erp refuse
   toute autre branche qu'`atelier` : les sessions Koudmen reçoivent leur consigne directement.
+
+## 2026-12-20 — 1.6 Bureau : vue Plan et nouveau projet depuis un dossier
+
+- PR #63 mergée (lecture des fiches, session bureau, CLI). Vue Plan en PR à part (#64).
+- `koudmend project new` / palette « Nouveau projet depuis un dossier » : copie du dossier dans un
+  dépôt neuf (`koudmen_git::init`), `koudmen.toml`, premier commit, `gh repo create --private`
+  facultatif, puis session bureau. Essayé avec `exemples/mode-projet/` et un daemon local
+  (`-- bash`) : dépôt créé, session « Plan » lancée, plan vide sans erreur.
+- Captures de l'interface seulement sous macOS (texte Apple) : la vue Plan reste à regarder à
+  l'écran pendant l'essai sur app-erp.

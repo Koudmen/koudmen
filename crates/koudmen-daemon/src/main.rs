@@ -453,6 +453,18 @@ async fn respond(request: Request, daemon: &Arc<Daemon>) -> Response {
         Request::AddProject { path } => reply(daemon.add_project(path).await, |project| {
             Response::ProjectAdded { project }
         }),
+        Request::NewProject {
+            name,
+            source,
+            parent,
+            github,
+            plan,
+        } => reply(
+            daemon
+                .new_project(&name, source, parent, github, plan)
+                .await,
+            |project| Response::ProjectAdded { project },
+        ),
         Request::RemoveProject { id } => reply(daemon.remove_project(&id).await, |()| Response::Ok),
         Request::ListSessions => Response::Sessions {
             sessions: daemon.sessions(),

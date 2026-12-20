@@ -142,10 +142,6 @@ impl Daemon {
             Ok(f) => (f, None),
             Err(e) => (Vec::new(), Some(format!("lecture de {rev} : {e}"))),
         };
-        let error = error.or_else(|| {
-            (files.is_empty() && declared)
-                .then(|| format!("aucune fiche dans {} ({rev})", projet.fiches))
-        });
         let mut cache = PlanCache {
             plan: Plan {
                 project_id: project_id.to_owned(),
@@ -270,6 +266,64 @@ impl Daemon {
             .await?;
         self.rebuild_plan(project_id);
         Ok(s)
+    }
+
+    /// Nouveau projet depuis un dossier : dépôt créé, ajouté, puis session bureau si demandé.
+    pub async fn new_project(
+        self: &Arc<Self>,
+        name: &str,
+        source: std::path::PathBuf,
+        parent: Option<std::path::PathBuf>,
+        github: bool,
+        plan: bool,
+    ) -> Result<koudmen_proto::Project> {
+        let name = name.trim().to_owned();
+        let valid = !name.is_empty()
+            && !name.starts_with('.')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        if !valid {
+            return Err(format!(
+                "nom de projet invalide « {name} » : lettres, chiffres, - _ . seulement"
+            ));
+        }
+        let parent = parent
+            .or_else(|| source.parent().map(std::path::Path::to_path_buf))
+            .ok_or("dossier parent introuvable : précise-le")?;
+        let dest = parent.join(&name);
+        let (src, d, n) = (source.clone(), dest.clone(), name.clone());
+        tokio::task::spawn_blocking(move || koudmen_git::init::create_project(&src, &d, &n))
+            .await
+            .map_err(err)?
+            .map_err(err)?;
+        let mut warning = None;
+        if github {
+            // Dépôt privé, créé et poussé avec les identifiants de `gh` (aucun jeton manipulé).
+            let out = tokio::process::Command::new("gh")
+                .args(["repo", "create", &name, "--private", "--source"])
+                .arg(&dest)
+                .args(["--remote", "origin", "--push"])
+                .current_dir(&dest)
+                .output()
+                .await;
+            warning = match out {
+                Ok(o) if o.status.success() => None,
+                Ok(o) => Some(String::from_utf8_lossy(&o.stderr).trim().to_owned()),
+                Err(e) => Some(e.to_string()),
+            };
+        }
+        let project = self.add_project(dest.clone()).await?;
+        if let Some(w) = warning {
+            return Err(format!(
+                "Projet créé dans {} et ajouté, mais pas sur GitHub (gh repo create : {w}).",
+                dest.display()
+            ));
+        }
+        if plan && let Err(e) = self.start_planning(&project.id, None, 120, 40).await {
+            tracing::warn!(id = %project.id, "session bureau : {e}");
+        }
+        Ok(project)
     }
 
     /// Lance la session bureau du projet (une seule à la fois).

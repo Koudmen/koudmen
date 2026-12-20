@@ -42,7 +42,7 @@ Protocole v10, sur une seule adresse TCP locale. Chaque connexion commence par
 `data_dir` : `KOUDMEN_DATA_DIR`, sinon `~/Library/Application Support/Koudmen` (macOS),
 `~/.local/share/koudmen` (Linux, WSL2). Sous Windows, l'interface lit le jeton par `wsl.exe`.
 
-- **Commandes** (requête/réponse) : projets (`AddProject`, `ListProjects`, `RemoveProject`),
+- **Commandes** (requête/réponse) : projets (`AddProject`, `NewProject`, `ListProjects`, `RemoveProject`),
   sessions (`CreateSession`, `StopSession`, `ResumeSession`, `RemoveSession`, `ListSessions`).
 - **Événements** (`Subscribe`) : `Snapshot`, puis `Session`, `SessionRemoved`, `Projects`.
 - **Terminal** (`AttachTerminal`) : octets bruts du PTY (historique rejoué d'abord) ;
@@ -73,7 +73,12 @@ Protocole v10, sur une seule adresse TCP locale. Chaque connexion commence par
   `fiches::bureau_prompt` (sources, plan, fiches existantes, sans coder), modèle
   `[projet].modele_bureau` ou `opus` pour Claude Code. CLI `koudmend fiche list|show|start|plan`.
   Interface : vue Plan (`View::Plan`, regroupement dans `src/plan.rs`), projet filtré sinon le
-  premier qui a un plan ; jalons en colonnes, faites cachées par défaut.
+  premier qui a un plan ; jalons en colonnes, faites cachées par défaut. `NewProject` /
+  `koudmend project new <nom> --depuis D [--dans P] [--github]` : `koudmen_git::init` copie le
+  dossier (maquettes `maquette*`, `mockup*`, `design*` → `docs/maquette`, le reste →
+  `docs/besoins` ; cachés, `node_modules`, `target`… ignorés) dans `<P>/<nom>` neuf, écrit
+  `koudmen.toml`, `git init -b main` et premier commit ; `gh repo create --private --source
+  --push` si demandé ; puis session bureau. Exemple : `exemples/mode-projet/`.
 - **Services de dev** (koudmen-box, Linux et WSL2) : `koudmen.toml` du worktree déclare
   `[services.<nom>]` (image, port, env, `scope = "worktree" | "projet"`). La session naît en
   Preparing : images tirées (`oci-client`, plateforme Linux, couches aplaties en cache sous
@@ -182,7 +187,7 @@ Paquets (cargo-packager, config dans `crates/koudmen-app/Cargo.toml`) : `koudmen
 tourne dans WSL2 (archive `koudmend-x86_64-unknown-linux-gnu.tar.gz`).
 
 À venir, d'après `docs/ARCHITECTURE.md` (ne pas implémenter avant l'étape concernée) :
-mode projet (1.6 bureau : nouveau projet depuis un dossier reste à faire ; 1.7 pilote : enchaînement sans clic ;
+mode projet (1.6 bureau : essai sur app-erp avant publication ; 1.7 pilote : enchaînement sans clic ;
 1.8 tableau de bord à distance et publication validée), essayé sur app-erp à chaque version ;
 réseau isolé par `pasta` (sortie restreinte du bac à sable), `koudmen-scm` (`octocrab`,
 Azure DevOps), agent relecteur avant PR. Le document nomme la crate

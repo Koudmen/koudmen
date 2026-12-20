@@ -47,19 +47,29 @@ bureau posera de questions.
 Palette › « Nouveau projet depuis un dossier », ou :
 
 ```sh
-koudmend project new mon-projet --depuis ~/mon-projet --github   # --github : crée le dépôt privé
+koudmend project new mon-projet --depuis ~/mon-projet --github   # --github : dépôt privé sur GitHub
 ```
 
-Koudmen crée le dépôt, range tes fichiers sous `docs/besoins` et `docs/maquette`, et ajoute un
-`koudmen.toml` :
+Koudmen crée le dépôt `mon-projet` à côté de ton dossier (ou dans celui de `--dans`), copie tes
+maquettes (dossiers `maquette*`, `mockup*`, `design*`) sous `docs/maquette` et tout le reste sous
+`docs/besoins`, fait le premier commit et lance la session bureau. Ton dossier d'origine n'est pas
+modifié. Avec `--github` (ou « oui » dans le formulaire), il crée aussi le dépôt **privé** sur
+GitHub par `gh` et le pousse : indispensable pour les PR. Le `koudmen.toml` ajouté :
 
 ```toml
 [projet]
 sources = ["docs/besoins", "docs/maquette"]
 plan = "docs/PLAN.md"
 fiches = "docs/taches"
-validation = "jalons"     # "chaque-fiche" | "jalons" | "publication"
-fusion = "squash"         # ou "merge", "rebase", selon les règles de ton dépôt
+```
+
+Réglages facultatifs : `modele_bureau = "fable"` (modèle de la session bureau, Opus par défaut),
+`[projet.format]` (voir plus bas). Les clés `validation` et `fusion` arrivent avec la 1.7.
+
+Pour essayer avec le projet d'exemple :
+
+```sh
+koudmend project new courses --depuis exemples/mode-projet --dans ~/code --github
 ```
 
 Projet existant : ajoute simplement la section `[projet]` à son `koudmen.toml`.

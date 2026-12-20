@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Courses — Ma liste (maquette)</title>
+<style>
+  body { font: 16px/1.4 system-ui, sans-serif; margin: 0; background: #f6f7f9; color: #1d2228; }
+  header { background: #2f7d4f; color: #fff; padding: 14px 16px; display: flex; justify-content: space-between; }
+  main { max-width: 480px; margin: 0 auto; padding: 16px; }
+  form { display: flex; gap: 8px; margin-bottom: 16px; }
+  input { flex: 1; padding: 10px; border: 1px solid #c9ced6; border-radius: 8px; font: inherit; }
+  button { padding: 10px 14px; border: 0; border-radius: 8px; background: #2f7d4f; color: #fff; font: inherit; }
+  h2 { font-size: 13px; text-transform: uppercase; color: #6b7480; margin: 18px 0 6px; }
+  li { list-style: none; display: flex; align-items: center; gap: 10px; background: #fff; padding: 10px 12px; border-radius: 8px; margin-bottom: 6px; }
+  li.coche span { text-decoration: line-through; color: #9aa1aa; }
+  ul { padding: 0; margin: 0; }
+  .qte { margin-left: auto; color: #6b7480; }
+  .vider { background: #fff; color: #b33; border: 1px solid #e2b4b4; width: 100%; margin-top: 12px; }
+</style>
+</head>
+<body>
+<header><strong>Courses</strong><span>Partager 🔗</span></header>
+<main>
+  <form><input placeholder="Ajouter un article…" aria-label="Article"><button>Ajouter</button></form>
+  <h2>Fruits et légumes</h2>
+  <ul>
+    <li><input type="checkbox" aria-label="Pommes"><span>Pommes</span><span class="qte">1 kg</span></li>
+    <li><input type="checkbox" aria-label="Salade"><span>Salade</span></li>
+  </ul>
+  <h2>Frais</h2>
+  <ul>
+    <li><input type="checkbox" aria-label="Yaourts"><span>Yaourts nature</span><span class="qte">×8</span></li>
+  </ul>
+  <h2>Dans le chariot</h2>
+  <ul>
+    <li class="coche"><input type="checkbox" checked aria-label="Pain"><span>Pain</span></li>
+    <li class="coche"><input type="checkbox" checked aria-label="Café"><span>Café</span></li>
+  </ul>
+  <button class="vider">Vider les cochés (2)</button>
+</main>
+</body>
+</html>

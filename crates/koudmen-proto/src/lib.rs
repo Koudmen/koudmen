@@ -35,6 +35,20 @@ pub enum Request {
     RemoveProject {
         id: String,
     },
+    /// Nouveau projet depuis un dossier (mode projet) : dépôt Git neuf `<parent>/<name>` (parent
+    /// du dossier source par défaut), besoins et maquettes copiés sous `docs/`, `koudmen.toml`,
+    /// premier commit ; avec `github`, dépôt privé créé et poussé par `gh` ; avec `plan`, la
+    /// session bureau démarre. Réponse : [`Response::ProjectAdded`].
+    NewProject {
+        name: String,
+        source: PathBuf,
+        #[serde(default)]
+        parent: Option<PathBuf>,
+        #[serde(default)]
+        github: bool,
+        #[serde(default)]
+        plan: bool,
+    },
     ListSessions,
     /// Crée un worktree `koudmen/<slug>` et y lance l'agent du projet.
     CreateSession {

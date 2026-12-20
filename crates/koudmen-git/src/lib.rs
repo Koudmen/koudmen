@@ -4,6 +4,7 @@
 //! installé) ou aller plus vite.
 
 pub mod diff;
+pub mod init;
 pub mod tree;
 pub mod worktree;
 

@@ -24,6 +24,9 @@ pub const USAGE: &str = "\
 koudmend status [--json]                     projets et sessions
 koudmend agents [--json]                     agents connus, installés ou non
 koudmend project add <dossier>               ajoute un dépôt Git
+koudmend project new <nom> --depuis <dossier> [--dans D] [--github]
+                                             nouveau projet : besoins et maquettes copiés
+                                             dans un dépôt neuf, puis session bureau
 koudmend session new <projet> <titre> [--prompt P] [--agent A] [--model M] [--effort E]
                      [--base B] [--wait]     crée une session (projet « . » : celui du dossier
                                              courant ; « libre » : hors projet)
@@ -124,7 +127,7 @@ struct Args {
     flags: Vec<String>,
 }
 
-const FLAGS: &[&str] = &["--json", "--wait", "--check", "--refresh"];
+const FLAGS: &[&str] = &["--json", "--wait", "--check", "--refresh", "--github"];
 
 fn parse(args: Vec<String>) -> Result<Args, String> {
     let (mut words, mut opts, mut flags) = (Vec::new(), Vec::new(), Vec::new());
@@ -223,6 +226,30 @@ fn run_inner(args: Vec<String>) -> Result<(), String> {
             match Conn::open(&addr)?.call(&Request::AddProject { path })? {
                 Response::ProjectAdded { project } if json => print_json(&project),
                 Response::ProjectAdded { project } => println!("{}", project.id),
+                other => return Err(format!("réponse inattendue : {}", describe(&other))),
+            }
+            Ok(())
+        }
+        ["project", "new"] => {
+            let name = a.word(2, "nom")?.to_owned();
+            let source =
+                absolute(Path::new(&a.opt("depuis").ok_or_else(|| {
+                    format!("--depuis <dossier> manquant\n\n{USAGE}")
+                })?))?;
+            let parent = a.opt("dans").map(|d| absolute(Path::new(&d))).transpose()?;
+            let req = Request::NewProject {
+                name,
+                source,
+                parent,
+                github: a.flag("--github"),
+                plan: true,
+            };
+            match Conn::open(&addr)?.call(&req)? {
+                Response::ProjectAdded { project } if json => print_json(&project),
+                Response::ProjectAdded { project } => {
+                    println!("{}  {}", project.id, project.path.display());
+                    println!("session bureau lancée (koudmend status)");
+                }
                 other => return Err(format!("réponse inattendue : {}", describe(&other))),
             }
             Ok(())
