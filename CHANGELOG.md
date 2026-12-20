@@ -27,6 +27,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - `koudmend send` (et « Envoyer » dans l'interface) sur un agent arrêté devant une question à
   choix validait l'option par défaut : pour la confiance de Claude Code, « No, exit », et l'agent
   s'arrêtait en erreur. Le message est maintenant refusé avec une explication.
+- `koudmend send` suivi de `koudmend session wait` : le `wait` revenait aussitôt avec l'état du
+  tour précédent, avant le hook du nouveau tour. Un message envoyé passe la session « en cours ».
 
 ### Limites
 
