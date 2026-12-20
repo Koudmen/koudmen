@@ -479,3 +479,26 @@
   « Conversation » lit le transcript, seulement les lignes `user` et `assistant`.
 - Vérifié : adresse locale repérée dans la sortie d'un faux agent (test d'intégration), capture
   réelle d'une page locale par Chrome sur le Mac. Pas vérifié : Chromium dans WSL2.
+
+## 2026-12-20 — publication de la 1.4.1
+
+- 9 fichiers, empreintes vérifiées, manifestes conformes (ni le tap ni la PR winget ne sont publiés).
+  Installée pour de bon sur le poste Windows ; daemon mis à jour par `koudmend update`. Site à jour.
+
+## 2026-12-20 — 1.5 adaptée à Windows + WSL2
+
+- Reprise du seul commit propre à la 1.5, écrit sur un Mac. Constats et correctifs sous Windows :
+  - pas de navigateur dans WSL2 : l'interface capture avec Edge ou Chrome (`koudmen-capture`), WSL2
+    relayant `localhost` (serveurs sur 127.0.0.1, ::1 et 0.0.0.0) ;
+  - protocole v9 : après la mise à jour, le daemon 1.4 encore lancé refusait l'interface
+    (« injoignable ») ; bouton de redémarrage et `koudmend restart` ;
+  - conversation : longs messages coupés, ouverture sur le plus ancien, vide après un redémarrage
+    du daemon (transcript retrouvé par l'identifiant de la conversation) ;
+  - SSH sans PAM : `systemctl --user` sans `XDG_RUNTIME_DIR`, le daemon quittait son service.
+- Vérifié à l'écran avec des paquets du run Release et de vraies sessions Claude Code : serveur
+  lancé par l'agent et par un terminal, ouverture dans le navigateur Windows, capture, adresse
+  éteinte expliquée, conversation suivie pendant un tour ; redémarrage d'un daemon 1.4.1 dans WSL2
+  et sur une machine distante (sshd de test) ; aucun `ssh` orphelin. Vrais conteneurs et
+  `remote_daemon_over_ssh` : verts.
+- Pas vérifié : capture par Chromium ou Chrome sous Linux (le paquet snap de Chromium a son propre
+  `/tmp`), un vrai serveur distant, la 1.5 sur macOS après ces changements.

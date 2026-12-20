@@ -6,7 +6,7 @@
 
 > *Koudmen*, en créole antillais (de « coup de main ») : on se rassemble pour faire un travail ensemble.
 
-**Version 1.4.1.** Kanban des sessions, orchestrateur qui découpe un objectif en tâches, terminaux intégrés, diff commenté, boucle PR/CI, suivi des tokens, services de dev et bac à sable rootless par session (Linux et WSL2), machines distantes par SSH, ligne de commande.
+**Version 1.5.0.** Kanban des sessions, orchestrateur qui découpe un objectif en tâches, terminaux intégrés, diff commenté, boucle PR/CI, suivi des tokens, services de dev et bac à sable rootless par session (Linux et WSL2), machines distantes par SSH, aperçu des serveurs de dev, conversation avec l'agent, ligne de commande.
 
 ## Installer
 
