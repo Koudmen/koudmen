@@ -7,6 +7,7 @@
 **Guides**
 - [Agents](Agents)
 - [Objectifs et tâches](Objectifs-et-taches)
+- [Mode projet (à venir)](Mode-projet)
 - [Services et bac à sable](Services-et-bac-a-sable)
 - [PR, CI et relecteur](PR-CI-et-relecteur)
 - [Machines distantes](Machines-distantes)

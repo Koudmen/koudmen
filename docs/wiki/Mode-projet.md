@@ -1,0 +1,174 @@
+# Mode projet de bout en bout
+
+> **Prévu pour les versions 1.6 à 1.8, pas encore disponible.** Cette page décrit le parcours visé ;
+> elle sert de cahier des charges et sera complétée à chaque version (repères **1.6**, **1.7**,
+> **1.8**). Aujourd'hui (1.5), utilise [Objectifs et tâches](Objectifs-et-taches) pour confier un
+> travail découpé à plusieurs agents.
+
+Le mode projet confie un **projet entier** à Koudmen. Tu fournis tes besoins, tes documents et tes
+maquettes ; Koudmen en tire un plan et des **fiches** de tâches, des agents les développent un par
+un ou en parallèle, et toi tu **valides** : le plan, chaque jalon, puis la publication.
+
+```
+besoins + docs + maquettes ──► bureau ──► plan + fiches ──► pilote ──► PR mergées ──► publication
+                                  ▲          (tu valides)     │  (jalons : tu valides)   (tu valides)
+                                  └──── questions, replanification ◄┘
+```
+
+## Ce qu'il faut
+
+- Koudmen installé et un daemon qui tourne ([Installer](Installer)).
+- Claude Code connecté à ton compte là où tourne le daemon, et le CLI `gh` connecté
+  ([PR, CI et relecteur](PR-CI-et-relecteur)).
+- Un dépôt GitHub pour le projet (Koudmen peut le créer, privé).
+
+Pour suivre cette page pas à pas, le dépôt Koudmen contient un projet d'exemple,
+`exemples/mode-projet/` : une petite application de liste de courses, avec ses besoins et une
+maquette.
+
+## 1. Préparer le dossier de projet — 1.6
+
+Range ce que tu as dans un dossier, peu importe la forme :
+
+```
+mon-projet/
+├── besoins.md          # ce que doit faire l'outil, pour qui, ce qui compte
+├── maquette/           # HTML, images, captures
+└── docs/               # existant : notes, spécifications, contraintes
+```
+
+Écris les besoins comme pour un collègue : le problème, les utilisateurs, les écrans, ce qui est
+hors périmètre, les contraintes techniques (langage, hébergement). Plus c'est précis, moins le
+bureau posera de questions.
+
+## 2. Créer le projet — 1.6
+
+Palette › « Nouveau projet depuis un dossier », ou :
+
+```sh
+koudmend project new mon-projet --depuis ~/mon-projet --github   # --github : crée le dépôt privé
+```
+
+Koudmen crée le dépôt, range tes fichiers sous `docs/besoins` et `docs/maquette`, et ajoute un
+`koudmen.toml` :
+
+```toml
+[projet]
+sources = ["docs/besoins", "docs/maquette"]
+plan = "docs/PLAN.md"
+fiches = "docs/taches"
+validation = "jalons"     # "chaque-fiche" | "jalons" | "publication"
+fusion = "squash"         # ou "merge", "rebase", selon les règles de ton dépôt
+```
+
+Projet existant : ajoute simplement la section `[projet]` à son `koudmen.toml`.
+
+## 3. Le bureau écrit le plan — 1.6
+
+Koudmen lance la **session bureau** (Claude Code, modèle le plus fort de ton catalogue). Elle lit
+tes sources, te pose ses questions (la carte passe dans « Attend ton action » ; réponds dans son
+terminal), puis écrit :
+
+- `docs/PLAN.md` : architecture, jalons, ordre de construction ;
+- `docs/taches/*.md` : une fiche par tâche, avec ses dépendances et ses critères d'acceptation.
+
+Une fiche ressemble à ceci :
+
+```markdown
+---
+id: 004
+titre: "feat(liste): ajouter et cocher des articles"
+statut: prete
+depend_de: [002, 003]
+jalon: M1
+---
+
+## À faire
+Écran « Ma liste » d'après docs/maquette/liste.html …
+
+## Critères d'acceptation
+- Un article ajouté apparaît en tête de liste.
+- Les tests de l'écran passent en CI.
+```
+
+Le bureau ne code pas. Il ouvre une PR « Plan » : **relis-la et merge-la pour valider le plan**.
+Tu peux aussi corriger les fiches à la main : ce sont de simples fichiers du dépôt.
+
+## 4. Lancer une fiche à la main — 1.6
+
+La vue **Plan** montre les jalons en colonnes et les fiches en cartes : prêtes, bloquées, en cours,
+faites. « Lancer » démarre une session sur une fiche prête, avec la fiche pour consigne. La suite est
+la boucle habituelle ([PR, CI et relecteur](PR-CI-et-relecteur)) ; la PR passe la fiche à `faite`.
+
+```sh
+koudmend fiche list .
+koudmend fiche start . 004 --wait
+```
+
+C'est le bon moyen de vérifier que tes fiches sont assez précises avant de laisser Koudmen enchaîner.
+
+## 5. Laisser Koudmen enchaîner — 1.7
+
+Règle d'abord ce qu'un agent peut faire sans te demander, et tes plafonds :
+
+```toml
+[agent]
+permission_mode = "acceptEdits"         # ou "bypassPermissions", seulement avec [sandbox]
+commandes = ["npm test", "npm run lint", "git commit"]
+
+[pilote]
+parallelisme = 2
+fiches_par_jour = 10
+tokens_par_jour = 5_000_000
+essais_par_fiche = 3
+```
+
+Puis « Piloter » dans la vue Plan, ou `koudmend pilot on .`. Koudmen :
+
+1. démarre les fiches prêtes (dans la limite du parallélisme) ;
+2. ouvre la PR quand l'agent a fini et commité ; c'est **Koudmen** qui pousse, jamais l'agent ;
+3. renvoie à l'agent les échecs de CI, les conflits et les remarques du relecteur ;
+4. merge selon `fusion` quand la CI est verte et la relecture bonne, sauf si le dépôt exige ton
+   approbation (`CODEOWNERS`) ;
+5. passe aux fiches débloquées.
+
+Il s'arrête de lui-même à la fin d'un jalon, sur une fiche marquée `arret: true`, quand un plafond
+est atteint, ou quand un agent te pose une question. Si ton abonnement Claude atteint sa limite
+d'usage, il attend l'heure de reprise et repart seul. « Pause » laisse finir les tours en cours.
+
+## 6. Valider les jalons — 1.7
+
+À la fin d'un jalon, Koudmen te présente : les PR mergées, les aperçus de l'application
+(captures), le coût, les questions en suspens. Trois choix :
+
+- **Valider** : le jalon suivant démarre ;
+- **Corriger** : décris ce qui ne va pas ; le bureau en fait de nouvelles fiches (PR « Plan ») ;
+- **Arrêter** : le pilote se met en pause.
+
+## 7. Suivre depuis ton téléphone — 1.8
+
+Koudmen tient une issue « Tableau de bord » épinglée dans le dépôt : jalon en cours, fiches, coûts,
+questions. Dans l'application GitHub, réponds par un commentaire :
+
+| Commande | Effet |
+| --- | --- |
+| `/pause`, `/reprise` | Met le pilote en pause, le relance |
+| `/valider` | Valide le jalon ou la publication en attente |
+| `/corriger <texte>` | Demande des corrections (nouvelles fiches) |
+| texte libre | Réponse à la question de l'agent |
+
+Seuls tes commentaires sont pris en compte.
+
+## 8. Publier — 1.8
+
+Le dernier jalon prépare une PR de version : numéro, `CHANGELOG`, notes tirées des fiches faites.
+Tu la valides (clic ou `/valider`) ; Koudmen merge, crée le tag et la release. Rien n'est publié
+sans ta validation. Le déploiement reste celui de ta CI.
+
+## Bonnes pratiques
+
+- Commence par une ou deux fiches lancées à la main avant d'activer le pilote.
+- Des fiches petites (une PR relisible) avec des critères vérifiables par la CI.
+- Garde des plafonds bas les premiers jours ; regarde les coûts par fiche dans la vue Plan.
+- Le bac à sable ([Services et bac à sable](Services-et-bac-a-sable), Linux et WSL2) est le seul
+  endroit où laisser un agent tout accepter.
