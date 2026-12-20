@@ -308,12 +308,14 @@ impl Koudmen {
         let stopped = move || stop.load(std::sync::atomic::Ordering::Relaxed);
         std::thread::spawn(move || {
             let mut tried_bundled = false;
+            let mut retry = Duration::from_secs(1);
             loop {
                 if stopped() {
                     return;
                 }
                 match client.subscribe() {
                     Ok((state, events)) => {
+                        retry = Duration::from_secs(1);
                         if tx.send_blocking(Msg::Conn(state)).is_err() {
                             return;
                         }
@@ -333,15 +335,25 @@ impl Koudmen {
                             tried_bundled = true;
                             client::spawn_bundled_daemon(client.addr());
                         }
+                        let refused = e.kind() == std::io::ErrorKind::PermissionDenied;
                         let down = Msg::Conn(ConnState::Unreachable {
                             error: e.to_string(),
                         });
                         if tx.send_blocking(down).is_err() {
                             return;
                         }
+                        // Clé refusée : on ne réessaie pas seul (le serveur bannirait l'adresse) ;
+                        // choisir à nouveau la machine dans la palette relance la connexion.
+                        if refused {
+                            return;
+                        }
+                        if client.remote().is_some() {
+                            // Machine distante : chaque essai est une connexion SSH, on espace.
+                            retry = (retry * 2).min(Duration::from_secs(30));
+                        }
                     }
                 }
-                std::thread::sleep(Duration::from_secs(1));
+                std::thread::sleep(retry);
             }
         });
         let stop = self.events_stop.clone();
@@ -3496,16 +3508,14 @@ impl Koudmen {
                     .text_size(px(12.5))
                     .child(daemon_hint(self.client.remote())),
             )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(rgb(MUTED))
-                    .child(if self.client.remote().is_some() {
-                        "Koudmen réessaie chaque seconde. Palette › « Machine : celle-ci » pour revenir."
-                    } else {
-                        "Koudmen réessaie chaque seconde."
-                    }),
-            )
+            .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(
+                if self.client.remote().is_some() {
+                    "Koudmen réessaie de plus en plus espacé (jamais après une clé refusée). \
+                         Palette › « Machine : … » pour réessayer tout de suite ou revenir."
+                } else {
+                    "Koudmen réessaie chaque seconde."
+                },
+            ))
     }
 
     fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {

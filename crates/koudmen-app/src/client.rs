@@ -121,21 +121,32 @@ fn ssh_command(dest: &str, extra: &[&str]) -> std::process::Command {
     cmd
 }
 
-/// Explique l'échec d'une connexion SSH à partir de la dernière ligne d'erreur de `ssh`.
-fn ssh_failure(dest: &str, why: &str) -> String {
-    let hint = if why.contains("Permission denied") {
-        " : clé SSH refusée (ajoute ta clé publique au serveur, ou charge-la dans ton agent SSH)"
+/// Explique l'échec d'une connexion SSH à partir de la dernière ligne d'erreur de `ssh`. Un refus
+/// d'authentification est de genre `PermissionDenied` : le réessayer en boucle ferait bannir
+/// l'utilisateur par le serveur (pénalités de sshd, fail2ban).
+fn ssh_failure(dest: &str, why: &str) -> io::Error {
+    let (kind, hint) = if why.contains("Permission denied") {
+        (
+            io::ErrorKind::PermissionDenied,
+            " : clé SSH refusée (ajoute ta clé publique au serveur, ou charge-la dans ton agent SSH)",
+        )
     } else if why.contains("Host key verification failed") {
-        " : clé d'hôte inconnue (connecte-toi une première fois à la main : ssh <machine>)"
+        (
+            io::ErrorKind::PermissionDenied,
+            " : clé d'hôte inconnue (connecte-toi une première fois à la main : ssh <machine>)",
+        )
     } else {
-        ""
+        (io::ErrorKind::Other, "")
     };
     let why = if why.is_empty() {
         "ssh s'est arrêté"
     } else {
         why
     };
-    format!("connexion SSH à {dest} impossible{hint} — {why}")
+    io::Error::new(
+        kind,
+        format!("connexion SSH à {dest} impossible{hint} — {why}"),
+    )
 }
 
 /// Machine distante : destination SSH et tunnel vers son daemon.
@@ -270,7 +281,7 @@ impl Client {
                     let _ = reader.join();
                 }
                 let why = last_error.lock().map(|l| l.clone()).unwrap_or_default();
-                return Err(io::Error::other(ssh_failure(&ssh.dest, &why)));
+                return Err(ssh_failure(&ssh.dest, &why));
             }
             if std::time::Instant::now() > deadline {
                 return Err(io::Error::other(format!(
@@ -505,16 +516,23 @@ mod tests {
     #[test]
     fn ssh_failures_are_explained() {
         let refused = ssh_failure("moi@serveur", "moi@serveur: Permission denied (publickey).");
+        assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+        let refused = refused.to_string();
         assert!(refused.contains("clé SSH refusée") && refused.contains("Permission denied"));
+        let host_key = ssh_failure("serveur", "Host key verification failed.");
+        assert_eq!(host_key.kind(), io::ErrorKind::PermissionDenied);
+        assert!(host_key.to_string().contains("clé d'hôte inconnue"));
         assert!(
-            ssh_failure("serveur", "Host key verification failed.").contains("clé d'hôte inconnue")
+            ssh_failure("serveur", "")
+                .to_string()
+                .ends_with("ssh s'est arrêté")
         );
-        assert!(ssh_failure("serveur", "").ends_with("ssh s'est arrêté"));
         let timeout = ssh_failure(
             "serveur",
             "ssh: connect to host 10.0.0.1 port 22: Connection timed out",
         );
-        assert!(timeout.ends_with("Connection timed out"), "{timeout}");
+        assert_eq!(timeout.kind(), io::ErrorKind::Other, "réessayé plus tard");
+        assert!(timeout.to_string().ends_with("Connection timed out"));
     }
 
     #[test]
