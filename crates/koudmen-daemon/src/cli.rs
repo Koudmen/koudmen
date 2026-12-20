@@ -396,10 +396,27 @@ fn wait_session(addr: &str, id: &str, timeout: Option<Duration>) -> Result<Sessi
     let deadline = timeout.map(|t| Instant::now() + t);
     let mut events = Conn::open(addr)?.subscribe()?;
     loop {
-        if deadline.is_some_and(|d| Instant::now() > d) {
-            return Err("délai dépassé".into());
+        // Le délai compte aussi quand rien ne bouge : la lecture s'arrête à l'échéance.
+        if let Some(d) = deadline {
+            let left = d.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err("délai dépassé".into());
+            }
+            events
+                .c
+                .r
+                .get_ref()
+                .set_read_timeout(Some(left))
+                .map_err(err)?;
         }
-        let session = match events.next()? {
+        let event = match events.next() {
+            Ok(event) => event,
+            Err(_) if deadline.is_some_and(|d| Instant::now() >= d) => {
+                return Err("délai dépassé".into());
+            }
+            Err(e) => return Err(e),
+        };
+        let session = match event {
             Event::Snapshot { sessions, .. } => sessions.into_iter().find(|s| s.id == id),
             Event::Session { session } if session.id == id => Some(*session),
             Event::SessionRemoved { id: gone } if gone == id => {

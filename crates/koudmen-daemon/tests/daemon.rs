@@ -1319,3 +1319,35 @@ fn command_line_client() {
     let (ok, _, err) = cli(&["session", "frobnique"]);
     assert!(!ok && err.contains("commande inconnue"), "{err}");
 }
+
+/// `session wait --timeout` rend la main à l'échéance, même si la session ne bouge pas.
+#[test]
+fn command_line_wait_times_out() {
+    let d = Daemon::start("cli-delai", &["sleep", "30"]);
+    let repo = temp_repo("cli-delai");
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_koudmend"))
+            .args(args)
+            .args(["--addr", &d.addr])
+            .env("KOUDMEN_DATA_DIR", &d.data)
+            .current_dir(&repo)
+            .output()
+            .expect("koudmend")
+    };
+    assert!(cli(&["project", "add", "."]).status.success());
+    let out = cli(&["session", "new", ".", "Longue", "--json"]);
+    assert!(out.status.success());
+    let s: SessionSummary = serde_json::from_slice(&out.stdout).expect("json");
+    let start = Instant::now();
+    let out = cli(&["session", "wait", &s.id, "--timeout", "1"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && err.contains("délai dépassé"),
+        "{err}"
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        start.elapsed()
+    );
+}

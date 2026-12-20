@@ -109,6 +109,9 @@ Protocole v8, sur une seule adresse TCP locale. Chaque connexion commence par
   `session wait` suivent les événements jusqu'à un état où l'agent n'avance plus seul ;
   `task start --wait` découpe, lance et attend la fin de l'objectif. Vit dans `koudmend` parce que
   les agents tournent là où il tourne (WSL2 sous Windows).
+  `session wait --timeout S` rend la main à l'échéance. `SendMessage` (donc `send`) est refusé
+  tant que l'agent attend un choix dans son terminal (`koudmen_agents::is_dialog_notice`) : Entrée
+  y validerait l'option par défaut.
 - **Mises à jour** : l'interface lit `releases/latest` au lancement ; un clic télécharge
   l'installeur (empreinte vérifiée), remplace `Koudmen.app` (macOS) ou l'AppImage, ou lance le
   `setup.exe` après `koudmend update` dans WSL2 ; sinon, ouvre la page de la release.
@@ -128,7 +131,7 @@ Protocole v8, sur une seule adresse TCP locale. Chaque connexion commence par
 Session : `git worktree add -b koudmen/<slug> <repo>/../.koudmen-worktrees/<slug> <base>`, agent
 dans un PTY (`portable-pty`), conversation Claude identifiée par `--session-id` et reprise par
 `--resume`. Done (code 0), Failed (sinon), Stopped (à la demande ou au redémarrage du daemon,
-reprenable). `RemoveSession` retire le worktree sans `--force` (refus si modifications non
+reprenable ; reprise d'un agent à hooks : WaitingForUser, il attend une consigne). `RemoveSession` retire le worktree sans `--force` (refus si modifications non
 commitées) et garde la branche. Au plus `--max-sessions` (4) sessions actives.
 
 L'agent est celui du projet (`claude` par défaut). `koudmend [--addr ADDR] [--max-sessions N]
