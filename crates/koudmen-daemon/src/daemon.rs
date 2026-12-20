@@ -451,41 +451,11 @@ impl Daemon {
             "pas de navigateur pour la capture : installe chromium (ou Google Chrome) là où \
              tourne koudmend",
         )?;
-        let file =
-            std::env::temp_dir().join(format!("koudmen-capture-{}.png", uuid::Uuid::new_v4()));
-        let (shot, url) = (file.clone(), url.to_owned());
-        tokio::task::spawn_blocking(move || -> Result<()> {
-            let mut child = std::process::Command::new(browser)
-                .args([
-                    "--headless=new",
-                    "--disable-gpu",
-                    "--hide-scrollbars",
-                    "--no-first-run",
-                    "--window-size=1280,800",
-                ])
-                .arg(format!("--screenshot={}", shot.display()))
-                .arg(&url)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .map_err(err)?;
-            let deadline = std::time::Instant::now() + Duration::from_secs(30);
-            while child.try_wait().map_err(err)?.is_none() {
-                if std::time::Instant::now() > deadline {
-                    let _ = child.kill();
-                    return Err("capture trop longue".into());
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            Ok(())
-        })
-        .await
-        .map_err(err)??;
-        let png = tokio::fs::read(&file)
+        let url = url.to_owned();
+        let png = tokio::task::spawn_blocking(move || koudmen_capture::capture(&browser, &url))
             .await
-            .map_err(|_| "capture ratée".to_owned())?;
-        let _ = tokio::fs::remove_file(&file).await;
+            .map_err(err)?
+            .map_err(err)?;
         Ok(base64::engine::general_purpose::STANDARD.encode(png))
     }
 

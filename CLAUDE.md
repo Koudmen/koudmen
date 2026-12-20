@@ -34,6 +34,7 @@ visuelle : [`docs/maquette/`](docs/maquette/) (HTML statique ; `session.html` po
 | `koudmen-box` | Conteneurs rootless : `koudmen.toml`, images OCI (`oci-client`), bundles, lanceur `libcontainer` (Linux) |
 | `koudmen-daemon` | binaire `koudmend` (tokio) : projets, sessions, worktrees, PTY, hooks, événements |
 | `koudmen-app` | binaire `koudmen` : interface GPUI (Kanban, palette, terminal `alacritty_terminal`) |
+| `koudmen-capture` | Capture PNG d'une page locale par un navigateur sans fenêtre, profil jetable |
 | `koudmen-update` | Dernière release GitHub, téléchargement par `curl`, empreintes `SHA256SUMS.txt` |
 
 Protocole v9, sur une seule adresse TCP locale. Chaque connexion commence par
@@ -115,7 +116,9 @@ Protocole v9, sur une seule adresse TCP locale. Chaque connexion commence par
 - **Aperçu et conversation** : la sortie de l'agent et des shells est examinée
   (`koudmen_agents::local_urls`) ; les adresses locales (localhost, 127.0.0.1, 0.0.0.0) vont dans
   `SessionSummary.previews` (5 dernières). `Screenshot` : capture PNG (base64) par Chromium ou
-  Chrome sans fenêtre, côté daemon, adresses locales seulement. `GetConversation` : messages
+  Chrome sans fenêtre, côté daemon, adresses locales seulement. Sous Windows, pour le daemon de
+  WSL2, l'interface capture elle-même avec Edge ou Chrome (`koudmen_capture::windows_browser`) :
+  WSL2 relaie `localhost`, et n'a en général pas de navigateur. `GetConversation` : messages
   `user`/`assistant`/outils lus dans le transcript de Claude Code (`transcript_messages`), sans
   changer de mode : `claude` reste interactif dans son PTY (pas de `stream-json`).
 - **Hôtes distants** : l'interface joint le daemon d'une autre machine Linux par SSH
