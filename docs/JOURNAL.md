@@ -512,3 +512,11 @@
   lancé ; le bouton le redémarre et l'interface se connecte.
 - Avast a de nouveau mis la nouvelle version dans son bac à sable : « koudmend injoignable » pendant
   une à deux minutes, puis relance normale. Seule une signature du binaire l'éviterait.
+
+## 2026-12-20 — wiki
+
+- Wiki utilisateur en français dans `docs/wiki/` (installation, premiers pas, agents, objectifs,
+  services, PR/CI, machines distantes, CLI, mises à jour, dépannage, FAQ), recopié dans le wiki
+  GitHub par le workflow `Wiki` à chaque merge sur `main` (choix de Jessie : sources relues par PR).
+- Le wiki GitHub n'existe qu'après la création manuelle de sa première page ; le workflow échoue
+  avec un message explicite tant que ce n'est pas fait.
