@@ -6,6 +6,7 @@ use koudmen_proto::{Goal, Project, SessionSummary};
 pub enum Action {
     NewSession,
     AddProject,
+    NewProject,
     ShowBoard,
     /// `None` : tous les projets.
     FilterProject(Option<String>),
@@ -57,6 +58,11 @@ pub fn items(
     let mut items = vec![
         item("Nouvelle session".into(), "Cmd/Ctrl+N", Action::NewSession),
         item("Ajouter un projet".into(), "dépôt Git", Action::AddProject),
+        item(
+            "Nouveau projet depuis un dossier".into(),
+            "mode projet",
+            Action::NewProject,
+        ),
         item("Afficher le Kanban".into(), "vue", Action::ShowBoard),
         item("Nouvel objectif".into(), "orchestrateur", Action::NewGoal),
         item("Afficher les objectifs".into(), "vue", Action::ShowGoals),

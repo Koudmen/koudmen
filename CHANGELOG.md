@@ -20,6 +20,13 @@ Mode projet, 1.6 « Bureau » (en cours).
   `[projet].modele_bureau`) pour lire les sources du projet, poser ses questions et écrire le plan
   et les fiches, sans coder ; merger sa PR « Plan » valide le plan, relu aussitôt.
 - `koudmend fiche list [--refresh]` et `koudmend fiche show <id>`.
+- **Nouveau projet depuis un dossier** (palette, ou `koudmend project new <nom> --depuis
+  <dossier> [--dans D] [--github]`) : dépôt Git neuf où besoins et maquettes sont copiés sous
+  `docs/besoins` et `docs/maquette`, `koudmen.toml` avec `[projet]`, premier commit ; avec
+  `--github`, dépôt privé créé et poussé par `gh` ; la session bureau démarre aussitôt. Le dossier
+  d'origine n'est pas modifié.
+- **Projet d'exemple** `exemples/mode-projet/` (« Courses » : besoins et une maquette) pour
+  refaire le parcours.
 - **Vue Plan** (colonne latérale, palette « Afficher le plan ») : les fiches du projet en cartes,
   une colonne par jalon (les jalons terminés repliés à la fin, « Montrer les faites » pour tout
   voir), avec leur état, leurs dépendances manquantes et leurs points d'arrêt. « Lancer » démarre
@@ -28,7 +35,8 @@ Mode projet, 1.6 « Bureau » (en cours).
 
 ### Modifié
 
-- Protocole v10 (`ListFiches`, `GetFiche`, `StartFiche`, `StartPlanning`, événement `Plan`) :
+- Protocole v10 (`ListFiches`, `GetFiche`, `StartFiche`, `StartPlanning`, `NewProject`,
+  événement `Plan`) :
   l'interface et le daemon se mettent à jour ensemble.
 
 ## [1.5.0] — 2026-12-20

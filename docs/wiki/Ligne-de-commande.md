@@ -14,6 +14,8 @@ koudmend session wait <id> [--timeout S]     attend que l'agent ait besoin de to
 koudmend send <id> <texte>                   tape un message dans le terminal de l'agent
 koudmend pr open|merge <id>
 koudmend task start <projet> <objectif> [--parallel N] [--wait]
+koudmend project new <nom> --depuis <dossier> [--dans D] [--github]
+                                             nouveau projet depuis tes besoins et maquettes
 koudmend fiche list [--refresh]              fiches du projet et leur état (mode projet)
 koudmend fiche show <id>                     texte d'une fiche
 koudmend fiche start <id> [--wait]           lance une session sur une fiche prête

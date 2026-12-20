@@ -41,6 +41,8 @@ impl Field {
 pub enum FormKind {
     NewSession,
     AddProject,
+    /// Nouveau projet depuis un dossier de besoins et de maquettes (mode projet).
+    NewProject,
     /// Message libre au worker.
     Message,
     /// Commentaire sur une ligne du diff, renvoyé au worker.

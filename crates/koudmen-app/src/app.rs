@@ -840,6 +840,7 @@ impl Koudmen {
         match action {
             Action::NewSession => self.open_new_session(window, cx),
             Action::AddProject => self.open_add_project(window, cx),
+            Action::NewProject => self.open_new_project(window, cx),
             Action::ShowBoard => self.show_board(cx),
             Action::FilterProject(p) => {
                 self.project_filter = p;
@@ -1185,6 +1186,39 @@ impl Koudmen {
         cx.notify();
     }
 
+    fn open_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let source = if cfg!(windows) {
+            "chemin dans WSL2, ex. /home/moi/idees/courses"
+        } else {
+            "ex. ~/idees/courses : besoins, maquettes, docs"
+        };
+        self.form = Some(Form::new(
+            FormKind::NewProject,
+            vec![
+                Field::new(
+                    "Nom du projet",
+                    "ex. courses (lettres, chiffres, - _ .)",
+                    true,
+                ),
+                Field::new("Dossier de besoins et maquettes", source, true),
+                Field::new(
+                    "Dossier où créer le dépôt",
+                    "vide : à côté du dossier de besoins",
+                    false,
+                ),
+                Field::new(
+                    "Créer le dépôt privé sur GitHub",
+                    "« oui » pour le créer par gh ; vide sinon",
+                    false,
+                ),
+            ],
+            0,
+            0,
+        ));
+        window.focus(&self.form_focus, cx);
+        cx.notify();
+    }
+
     fn open_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.comment_target = None;
         self.form = Some(Form::new(
@@ -1258,14 +1292,21 @@ impl Koudmen {
         }
         form.busy = true;
         let request = match form.kind {
-            FormKind::AddProject => {
-                let raw = form.value(0);
-                // `~` n'est pas développé par le daemon : on le fait ici (hors Windows/WSL2).
-                let path = match (raw.strip_prefix("~/"), std::env::var_os("HOME")) {
-                    (Some(rest), Some(home)) if !cfg!(windows) => PathBuf::from(home).join(rest),
-                    _ => PathBuf::from(raw),
-                };
-                Request::AddProject { path }
+            FormKind::AddProject => Request::AddProject {
+                path: expand_home(form.value(0)),
+            },
+            FormKind::NewProject => {
+                let parent = form.value(2).trim();
+                Request::NewProject {
+                    name: form.value(0).trim().to_owned(),
+                    source: expand_home(form.value(1).trim()),
+                    parent: (!parent.is_empty()).then(|| expand_home(parent)),
+                    github: matches!(
+                        form.value(3).trim().to_lowercase().as_str(),
+                        "oui" | "o" | "yes" | "y"
+                    ),
+                    plan: true,
+                }
             }
             FormKind::Goal => Request::CreateGoal {
                 project_id: self.projects[form.choice.min(self.projects.len() - 1)]
@@ -1355,11 +1396,13 @@ impl Koudmen {
                 }
             }
         };
-        self.send(request, cx, |this, result, cx| match result {
+        let new_project = form.kind == FormKind::NewProject;
+        self.send(request, cx, move |this, result, cx| match result {
             Ok(Response::ProjectAdded { project }) => {
                 this.form = None;
                 this.project_filter = Some(project.id);
-                this.view = View::Board;
+                // Nouveau projet : sa session bureau démarre, la vue Plan l'ouvre.
+                this.view = if new_project { View::Plan } else { View::Board };
             }
             Ok(Response::SessionCreated { session }) => {
                 this.form = None;
@@ -4236,6 +4279,7 @@ impl Koudmen {
         let title = match form.kind {
             FormKind::NewSession => "Nouvelle session",
             FormKind::AddProject => "Ajouter un projet",
+            FormKind::NewProject => "Nouveau projet depuis un dossier",
             FormKind::Message => "Message au worker",
             FormKind::Comment => "Commentaire de revue",
             FormKind::Goal => "Nouvel objectif",
@@ -4369,6 +4413,7 @@ impl Koudmen {
             match form.kind {
                 FormKind::NewSession => "Création du worktree et lancement de l'agent…",
                 FormKind::AddProject => "Vérification du dépôt…",
+                FormKind::NewProject => "Création du dépôt et lancement du bureau…",
                 FormKind::Message | FormKind::Comment => "Envoi…",
                 FormKind::Goal => "Création…",
                 FormKind::Task => "Enregistrement…",
@@ -4585,6 +4630,15 @@ impl Render for Koudmen {
             .when_some(self.palette.as_ref(), |d, p| {
                 d.child(self.render_palette(p, cx))
             })
+    }
+}
+
+/// `~` n'est pas développé par le daemon : on le fait ici (hors Windows, où le chemin est celui
+/// de WSL2).
+fn expand_home(raw: &str) -> PathBuf {
+    match (raw.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) if !cfg!(windows) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(raw),
     }
 }
 
