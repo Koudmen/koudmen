@@ -8,6 +8,8 @@ use std::process::Command;
 use koudmen_update::Release;
 
 /// Ce qu'il reste à faire une fois le fichier en place.
+// Valeur unique, construite une fois : la taille de `Command` (grosse sous Windows) n'importe pas.
+#[allow(clippy::large_enum_variant)]
 pub enum Next {
     /// Lancer ce programme (nouvelle version, ou installeur), puis quitter.
     Launch(Command),
