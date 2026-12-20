@@ -283,3 +283,13 @@
 - Session hors projet : le diff montrait l'erreur brute de Git et la tête de session une pastille
   de branche vide. Corrigé (diff vide, refus clair pour la PR, pastille et ligne masquées).
 
+## 2026-12-20 — touches mortes sous Windows
+
+- Saisie réelle (`SendInput`, clavier français) : « ^ e ¨ i » donnait « ^e¨i » dans le terminal et
+  les champs, « êï » dans le Bloc-notes. Cause : sous Windows, GPUI n'appelle `TranslateMessage`
+  que si l'écouteur de touches laisse passer la touche ; le terminal traitait tout.
+- Correctif : une touche qui tape du texte (sans Ctrl ni Alt, ou que GPUI marque
+  `prefer_character_input` : touche morte, AltGr) est laissée à la plateforme ; le caractère
+  composé revient par `replace_text_in_range`, routé vers la palette, le formulaire ou le
+  terminal. Sous Windows seulement : macOS et Linux ne changent pas.
+

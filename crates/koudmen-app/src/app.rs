@@ -23,7 +23,7 @@ use crate::board::{self, Column};
 use crate::client::{self, Client, ConnState, TerminalWriter};
 use crate::form::{Edit, Field, Form, FormKind};
 use crate::palette::{self, Action};
-use crate::terminal::{Mods, TerminalModel, key_to_bytes, paste_bytes};
+use crate::terminal::{Mods, TerminalModel, is_typed_text, key_to_bytes, paste_bytes};
 use crate::theme::*;
 
 // Géométrie fixe : la taille du terminal s'en déduit.
@@ -1031,6 +1031,15 @@ impl Koudmen {
     fn on_form_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
         let m = &ks.modifiers;
+        if cfg!(windows)
+            && is_typed_text(
+                ks.key_char.as_deref(),
+                mods_of(m),
+                event.prefer_character_input,
+            )
+        {
+            return;
+        }
         let cmd = if cfg!(target_os = "macos") {
             m.platform
         } else {
@@ -1090,6 +1099,15 @@ impl Koudmen {
         cx: &mut Context<Self>,
     ) {
         let ks = &event.keystroke;
+        if cfg!(windows)
+            && is_typed_text(
+                ks.key_char.as_deref(),
+                mods_of(&ks.modifiers),
+                event.prefer_character_input,
+            )
+        {
+            return;
+        }
         let items = self.palette_items();
         let Some(p) = self.palette.as_mut() else {
             return;
@@ -1244,19 +1262,22 @@ impl Koudmen {
                 let bytes = paste_bytes(&text, t.model.mode());
                 self.send_input(&bytes);
             }
+        } else if cfg!(windows)
+            && is_typed_text(
+                ks.key_char.as_deref(),
+                mods_of(m),
+                event.prefer_character_input,
+            )
+        {
+            // Le caractère (touche morte comprise) revient par `replace_text_in_range`.
+            return;
         } else {
             let app_cursor = self.terminal.as_ref().is_some_and(|t| {
                 t.model
                     .mode()
                     .contains(alacritty_terminal::term::TermMode::APP_CURSOR)
             });
-            let mods = Mods {
-                ctrl: m.control,
-                alt: m.alt,
-                shift: m.shift,
-                platform: m.platform,
-            };
-            let Some(bytes) = key_to_bytes(&ks.key, ks.key_char.as_deref(), mods, app_cursor)
+            let Some(bytes) = key_to_bytes(&ks.key, ks.key_char.as_deref(), mods_of(m), app_cursor)
             else {
                 return;
             };
@@ -3531,6 +3552,9 @@ impl Koudmen {
                 div()
                     .track_focus(&self.form_focus)
                     .on_key_down(cx.listener(Self::on_form_key))
+                    .when(cfg!(windows), |d| {
+                        d.child(text_input(self.form_focus.clone(), cx.entity()))
+                    })
                     .w(px(560.))
                     .p_5()
                     .flex()
@@ -3625,6 +3649,9 @@ impl Koudmen {
                 div()
                     .track_focus(&self.palette_focus)
                     .on_key_down(cx.listener(Self::on_palette_key))
+                    .when(cfg!(windows), |d| {
+                        d.child(text_input(self.palette_focus.clone(), cx.entity()))
+                    })
                     .w(px(560.))
                     .flex()
                     .flex_col()
@@ -3835,10 +3862,21 @@ impl EntityInputHandler for Koudmen {
         cx: &mut Context<Self>,
     ) {
         self.marked = None;
-        if self.view == View::Session && !text.is_empty() {
-            self.send_input(text.as_bytes());
-            cx.notify();
+        if text.is_empty() {
+            return;
         }
+        // Palette, puis formulaire (au premier plan), puis terminal.
+        if let Some(p) = self.palette.as_mut() {
+            p.query.push_str(text);
+            p.selected = 0;
+        } else if let Some(form) = self.form.as_mut() {
+            form.edit(Edit::Insert(text.to_owned()));
+        } else if self.view == View::Session {
+            self.send_input(text.as_bytes());
+        } else {
+            return;
+        }
+        cx.notify();
     }
 
     fn replace_and_mark_text_in_range(
@@ -3872,6 +3910,32 @@ impl EntityInputHandler for Koudmen {
     }
 
     fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
-        self.view == View::Session && self.terminal.as_ref().is_some_and(|t| !t.ended)
+        self.palette.is_some()
+            || self.form.is_some()
+            || (self.view == View::Session && self.terminal.as_ref().is_some_and(|t| !t.ended))
     }
+}
+
+/// Modificateurs GPUI → ceux du terminal.
+fn mods_of(m: &gpui::Modifiers) -> Mods {
+    Mods {
+        ctrl: m.control,
+        alt: m.alt,
+        shift: m.shift,
+        platform: m.platform,
+    }
+}
+
+/// Zone invisible qui reçoit le texte composé (touches mortes) quand `focus` a le focus.
+fn text_input(focus: FocusHandle, entity: gpui::Entity<Koudmen>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx)
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
