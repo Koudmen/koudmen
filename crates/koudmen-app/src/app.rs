@@ -2439,7 +2439,12 @@ impl Koudmen {
             );
         }
         let mut grid = div().flex().gap_3();
-        for col in plan::columns(plan, self.plan_show_done) {
+        // Jalons entièrement faits : une seule colonne compacte en fin de vue, pour que ceux qui
+        // ont du travail tiennent dans la fenêtre.
+        let (cols, finished): (Vec<_>, Vec<_>) = plan::columns(plan, self.plan_show_done)
+            .into_iter()
+            .partition(|c| self.plan_show_done || !c.fiches.is_empty());
+        for col in cols {
             let mut column = div()
                 .w(px(260.))
                 .flex_none()
@@ -2471,6 +2476,31 @@ impl Koudmen {
                         if col.hidden_done > 1 { "s" } else { "" }
                     ),
                 ));
+            }
+            grid = grid.child(column);
+        }
+        if !finished.is_empty() {
+            let mut column = div()
+                .w(px(200.))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .mb_1()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(PILL_TEXT))
+                        .child("Jalons terminés"),
+                );
+            for col in &finished {
+                column = column.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(MUTED))
+                        .child(format!("✓ {} · {} faites", col.title, col.hidden_done)),
+                );
             }
             grid = grid.child(column);
         }
@@ -4250,11 +4280,13 @@ impl Koudmen {
                 )))
             })
             .when_some(self.notice.clone(), |d, n| {
+                // « … » final : une action en cours, pas une erreur.
+                let color = if n.ends_with('…') { MUTED } else { RED };
                 d.child(
                     div()
                         .overflow_hidden()
                         .whitespace_nowrap()
-                        .text_color(rgb(RED))
+                        .text_color(rgb(color))
                         .child(n),
                 )
             })

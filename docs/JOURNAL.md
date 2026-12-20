@@ -572,3 +572,15 @@
 - Restent : version affichée 1.5.0 (sera relevée à la publication) ; colonne « Terminé » coupée à
   la taille de fenêtre par défaut (à revoir) ; la vue Plan n'a pas encore été vue avec les vraies
   fiches.
+
+## 2026-12-20 — 1.6 Bureau : fin de l'essai (fiche lancée)
+
+- PR « Plan » #119 d'app-erp mergée par Jessie (superviseur en pause par `/pause`) : Koudmen l'a
+  vue en 2 min, session `plan` Done, fiches relues, M00-L02-26a « prête ». Vue Plan regardée à
+  l'écran avec les 341 fiches réelles ; « Relire » fonctionne.
+- M00-L02-26a lancée (Sonnet, ~9 min, sans question) : commit de 16 fichiers, fiche passée à
+  `faite` dans le même commit, rien poussé.
+- Corrigé ensuite : état de PR masqué après une reprise (`RESUME_NOTICE` traité comme une
+  inactivité), fiche commitée annoncée (`FICHE_DONE_NOTICE`), branche distante supprimée au
+  nettoyage, journal « next=Failed » trompeur, titres de session de fiche raccourcis, jalons
+  terminés compactés dans la vue Plan, notices en cours en gris.

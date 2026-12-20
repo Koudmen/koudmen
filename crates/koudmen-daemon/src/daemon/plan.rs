@@ -32,6 +32,17 @@ fn visible(c: &PlanCache) -> bool {
     c.declared || !c.plan.fiches.is_empty() || c.plan.planning_session.is_some()
 }
 
+/// Titre de carte : les titres de fiche d'app-erp font souvent plusieurs lignes. Coupé au
+/// dernier mot qui tient dans `max` caractères.
+fn short_title(title: &str, max: usize) -> String {
+    if title.chars().count() <= max {
+        return title.to_owned();
+    }
+    let cut: String = title.chars().take(max).collect();
+    let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head);
+    format!("{}…", cut.trim_end_matches([' ', ',', ';', '-', '(']))
+}
+
 fn state_name(s: FicheState) -> &'static str {
     match s {
         FicheState::Draft => "brouillon",
@@ -196,6 +207,38 @@ impl Daemon {
         self.read_plan(project_id, false).await
     }
 
+    /// La session porte une fiche que l'agent a passée à « faite » (ou plus) dans un commit de
+    /// sa branche : le travail est prêt pour une PR.
+    pub(super) async fn fiche_committed(&self, session_id: &str) -> bool {
+        let Ok(s) = self.record(session_id).map(|r| r.summary) else {
+            return false;
+        };
+        let (Some(id), None) = (s.fiche.as_deref(), s.pr.as_ref()) else {
+            return false;
+        };
+        let found = lock(&self.plans).get(&s.project_id).and_then(|c| {
+            let path = c.plan.fiche(id)?.path.clone();
+            Some((path, c.projet.fiches.clone(), c.projet.format.clone()))
+        });
+        let Some((path, dir, format)) = found else {
+            return false;
+        };
+        let wt = s.worktree.clone();
+        let text = tokio::task::spawn_blocking(move || {
+            tree::read_file(&wt, "HEAD", &path).map(|t| (path, t))
+        })
+        .await;
+        let Ok(Ok((path, text))) = text else {
+            return false;
+        };
+        fiches::parse(&path, &dir, &text, &format).is_some_and(|p| {
+            matches!(
+                p.status,
+                fiches::Status::Done | fiches::Status::Reviewed | fiches::Status::Validated
+            )
+        })
+    }
+
     /// Texte d'une fiche, tel que lu dans la branche de base.
     pub async fn fiche_text(&self, project_id: &str, id: &str) -> Result<String> {
         self.plan_cached(project_id).await?;
@@ -245,7 +288,7 @@ impl Daemon {
             fiche: Some(fiche.id.clone()),
             planning: false,
         };
-        let title = format!("{} {}", fiche.id, fiche.title);
+        let title = format!("{} {}", fiche.id, short_title(&fiche.title, 60));
         let choice = AgentChoice {
             agent: fiche.agent.clone(),
             model: fiche.model.clone(),
@@ -394,5 +437,22 @@ impl Daemon {
             .await?;
         self.rebuild_plan(project_id);
         Ok(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_title;
+
+    #[test]
+    fn titles_are_cut_on_a_word() {
+        assert_eq!(short_title("Court", 60), "Court");
+        assert_eq!(
+            short_title(
+                "Contrat et API - fenêtre de ré-authentification publiée",
+                30
+            ),
+            "Contrat et API - fenêtre de…"
+        );
     }
 }

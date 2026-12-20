@@ -135,8 +135,9 @@ point d'arrêt est **à valider** : ses dépendantes attendent que tu passes son
 La vue **Plan** (colonne latérale, ou palette › « Afficher le plan ») montre les fiches du projet
 filtré : une colonne par jalon, une carte par fiche avec son état (prête, attend ses dépendances,
 en cours, bloquée, à valider, faite), ses dépendances manquantes et son point d'arrêt (⏸). Les
-fiches faites sont cachées, et les jalons terminés repliés à la fin : « Montrer les faites » les
-affiche. « Lancer » démarre une session sur une fiche prête, avec la fiche pour consigne ;
+fiches faites sont cachées, et les jalons terminés regroupés dans une colonne « Jalons terminés »
+à la fin : « Montrer les faites » les affiche. Quand l'agent a passé sa fiche à « faite » et
+commité, la session l'annonce : ouvre alors sa PR. « Lancer » démarre une session sur une fiche prête, avec la fiche pour consigne ;
 « Session » ouvre celle qui la porte. « Relire » rapatrie la branche de base et relit les fiches
 (Koudmen le fait aussi après chaque merge), « Session bureau » lance ou rouvre le bureau. La suite est
 la boucle habituelle ([PR, CI et relecteur](PR-CI-et-relecteur)) ; la PR passe la fiche à `faite`.

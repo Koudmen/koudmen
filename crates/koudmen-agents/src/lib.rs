@@ -171,6 +171,10 @@ pub fn hook_transition(
 
 /// Annonce d'une fin de tour (hook `Stop`).
 pub const TURN_NOTICE: &str = "A terminé son tour : à toi de répondre";
+/// Annonce d'une conversation reprise, qui attend une consigne sans rien faire.
+pub const RESUME_NOTICE: &str = "Reprise : l'agent attend ta consigne";
+/// Annonce d'une fiche passée à « faite » et commitée par l'agent, sans PR.
+pub const FICHE_DONE_NOTICE: &str = "Fiche faite et commitée : ouvre la PR";
 /// Annonce d'une question posée par Claude Code (outil `AskUserQuestion`).
 pub const QUESTION_NOTICE: &str = "L'agent te pose une question dans son terminal";
 
@@ -187,7 +191,9 @@ fn notification_notice(message: Option<&str>) -> String {
 /// Notification d'inactivité de Claude Code (« Claude is waiting for your input ») : l'agent a
 /// fini son tour depuis un moment, rien ne l'attend en particulier.
 pub fn is_idle_notice(attention: &str) -> bool {
-    attention == TURN_NOTICE || attention.contains("waiting for your input")
+    attention == TURN_NOTICE
+        || attention == RESUME_NOTICE
+        || attention.contains("waiting for your input")
 }
 
 /// Met une chaîne entre apostrophes pour `sh` (les hooks sont lancés par un shell POSIX).
@@ -618,6 +624,7 @@ pas du json"#;
         assert!(!is_dialog_notice(QUESTION_NOTICE));
         assert!(is_idle_notice("Claude is waiting for your input"));
         assert!(is_idle_notice(TURN_NOTICE));
+        assert!(is_idle_notice(RESUME_NOTICE));
         assert!(!is_idle_notice("Claude needs your permission to use Bash"));
         // Claude Code 2.1.353, tel que relevé dans le PTY (espaces perdues).
         assert!(trust_prompt("Trustthisrepository?\n/home/u/repo").is_some());

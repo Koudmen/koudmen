@@ -49,6 +49,15 @@ Défauts relevés pendant l'essai sur app-erp :
   existantes (décompte par jalon, fiches ouvertes, dernières faites) au lieu des 60 premières.
 - `koudmend fiche list` signale les fiches abandonnées qu'il ne liste pas ; `koudmend … | head`
   ne panique plus ; `--help` et `-h` affichent l'aide de toutes les commandes.
+- Une session reprise qui a une PR retrouve son état de PR (prête à merger, à corriger…) au
+  lieu de rester « Reprise : l'agent attend ta consigne ».
+- Une fiche que l'agent a passée à « faite » et commitée s'annonce « Fiche faite et commitée :
+  ouvre la PR ».
+- Après le merge d'une PR sur GitHub, la branche distante est supprimée avec la branche locale ;
+  le journal du daemon ne parle plus d'échec pendant ce nettoyage.
+- Vue Plan : les jalons terminés tiennent dans une colonne compacte « Jalons terminés » ; le
+  titre d'une session de fiche est raccourci ; « Relecture des fiches… » et les autres actions en
+  cours ne s'affichent plus en rouge.
 
 ### Modifié
 
