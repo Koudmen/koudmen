@@ -55,6 +55,10 @@ Défauts relevés pendant l'essai sur app-erp :
   ouvre la PR ».
 - Après le merge d'une PR sur GitHub, la branche distante est supprimée avec la branche locale ;
   le journal du daemon ne parle plus d'échec pendant ce nettoyage.
+- Les commentaires de robots (résumé automatique de Codex, `[bot]`, applications sans lien avec
+  le dépôt) ne relancent plus l'agent comme une revue à traiter.
+- La description d'une PR ne reprend plus des commits déjà mergés quand la branche de base locale
+  est en retard : Koudmen compare à `origin/<base>`.
 - Vue Plan : les jalons terminés tiennent dans une colonne compacte « Jalons terminés » ; le
   titre d'une session de fiche est raccourci, celui d'une carte de fiche tient sur 3 lignes ; le
   résumé compte aussi les fiches en attente, en brouillon et abandonnées ; les noms coupés de la

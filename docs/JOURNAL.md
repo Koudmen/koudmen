@@ -584,3 +584,7 @@
   inactivité), fiche commitée annoncée (`FICHE_DONE_NOTICE`), branche distante supprimée au
   nettoyage, journal « next=Failed » trompeur, titres de session de fiche raccourcis, jalons
   terminés compactés dans la vue Plan, notices en cours en gris.
+- PR de la 26a ouverte depuis Koudmen (app-erp #120) : « CI en cours » dès l'ouverture, puis CI
+  verte et « Prêt à merger ». Défauts corrigés ensuite : le résumé du connecteur Codex comptait
+  comme un commentaire de revue (agent relancé pour rien), et la description reprenait les
+  commits de la PR « Plan » (comparaison à `main` local en retard au lieu d'`origin/main`).
