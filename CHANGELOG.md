@@ -3,7 +3,7 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
-## [Non publié] — 1.2 : fenêtre de session
+## [1.2.0] — 2026-12-20
 
 ### Ajouté
 
@@ -32,6 +32,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 - Les terminaux ajoutés tournent sur l'hôte, même quand l'agent est dans un bac à sable.
 - La sélection s'efface quand la fenêtre change de taille.
+- Saisie vérifiée au vrai clavier sous Windows seulement (clavier français : touches mortes,
+  sélection, Ctrl+Maj+C et Ctrl+Maj+V) ; pas sous macOS ni Linux, ni avec un IME.
 
 ## [1.1.0] — 2026-12-19
 
@@ -244,6 +246,7 @@ Première préversion : l'étape 0, une session Claude Code pilotée dans un ter
 - La liste des sessions est interrogée chaque seconde ; elle n'est pas conservée au redémarrage
   du daemon.
 
+[1.2.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.2.0
 [1.1.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.1.0
 [1.0.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.0.0
 [0.1.0-alpha.1]: https://github.com/Koudmen/koudmen/releases/tag/v0.1.0-alpha.1
