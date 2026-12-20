@@ -147,6 +147,9 @@ pub struct Koudmen {
     hosts: Vec<String>,
     /// Arrête le fil d'événements de la machine précédente.
     events_stop: Arc<std::sync::atomic::AtomicBool>,
+    /// Mise à jour et redémarrage du daemon demandés, puis leur échec éventuel.
+    upgrading: bool,
+    upgrade_error: Option<String>,
     /// Onglet « Conversation » (transcript de l'agent) à la place du terminal.
     show_chat: bool,
     conversation: Option<Result<Vec<ChatMessage>, String>>,
@@ -220,6 +223,8 @@ impl Koudmen {
             local_addr: String::new(),
             hosts: Vec::new(),
             events_stop: Default::default(),
+            upgrading: false,
+            upgrade_error: None,
             show_chat: false,
             conversation: None,
             preview: None,
@@ -276,6 +281,30 @@ impl Koudmen {
         .detach();
     }
 
+    /// Daemon resté à une version antérieure : le met à jour et le redémarre. La boucle
+    /// d'abonnement se reconnecte ensuite d'elle-même.
+    fn upgrade_daemon(&mut self, cx: &mut Context<Self>) {
+        if self.upgrading {
+            return;
+        }
+        self.upgrading = true;
+        self.upgrade_error = None;
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { client.upgrade_daemon() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.upgrading = false;
+                this.upgrade_error = result.err().map(|e| e.to_string());
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Change de machine : `None` pour celle-ci, sinon une destination SSH.
     fn switch_host(&mut self, dest: Option<String>, cx: &mut Context<Self>) {
         let client = match &dest {
@@ -298,6 +327,7 @@ impl Koudmen {
         self.client.close();
         self.client = Arc::new(client);
         self.conn = ConnState::Connecting;
+        self.upgrade_error = None;
         self.projects.clear();
         self.sessions.clear();
         self.goals.clear();
@@ -3687,6 +3717,65 @@ impl Koudmen {
         list
     }
 
+    /// Daemon joint, mais d'une autre version que l'interface (souvent juste après une mise à jour).
+    fn render_outdated(&self, daemon_older: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let place = match self.client.remote() {
+            Some(dest) => format!(" sur {dest}"),
+            None if cfg!(windows) => " dans WSL2".to_owned(),
+            None => String::new(),
+        };
+        let (title, text) = if daemon_older {
+            (
+                format!("koudmend{place} doit redémarrer"),
+                "Il tourne encore dans une version antérieure à celle de Koudmen. Les sessions en \
+                 cours passeront « Interrompues » et se reprennent d'un clic.",
+            )
+        } else {
+            (
+                format!("koudmend{place} est plus récent que Koudmen"),
+                "Mets Koudmen à jour pour t'y connecter.",
+            )
+        };
+        let column = div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(px(18.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .max_w(px(560.))
+                    .text_color(rgb(MUTED))
+                    .text_center()
+                    .child(text),
+            );
+        if !daemon_older {
+            return column;
+        }
+        let label = if self.upgrading {
+            "Redémarrage…"
+        } else {
+            "Mettre à jour et redémarrer koudmend"
+        };
+        column
+            .child(
+                div().mt_2().child(
+                    button("upgrade-daemon", label, true)
+                        .on_click(cx.listener(|this, _, _, cx| this.upgrade_daemon(cx))),
+                ),
+            )
+            .when_some(self.upgrade_error.clone(), |d, e| {
+                d.child(div().text_color(rgb(RED)).child(e))
+            })
+    }
+
     fn render_unreachable(&self, error: &str) -> impl IntoElement {
         div()
             .flex_1()
@@ -3738,6 +3827,9 @@ impl Koudmen {
             ConnState::Connecting => (MUTED, "● connexion à koudmend…".to_owned()),
             ConnState::Connected { version, .. } => {
                 (GREEN, format!("● koudmend {version} connecté"))
+            }
+            ConnState::Unreachable { error } if client::protocol_gap(error).is_some() => {
+                (RED, "● koudmend : autre version".to_owned())
             }
             ConnState::Unreachable { .. } => (RED, "● koudmend injoignable".to_owned()),
         };
@@ -4114,7 +4206,10 @@ impl Render for Koudmen {
         let mut main = div().flex_1().flex().flex_col().overflow_hidden();
         main = match (&self.conn, self.view, self.selected_session().cloned()) {
             (ConnState::Unreachable { error }, _, _) => {
-                main.child(self.render_unreachable(&error.clone()).into_any_element())
+                main.child(match client::protocol_gap(error) {
+                    Some(gap) => self.render_outdated(gap.is_lt(), cx).into_any_element(),
+                    None => self.render_unreachable(error).into_any_element(),
+                })
             }
             (_, View::Session, Some(s)) => {
                 main = main.child(self.render_session_head(&s, cx).into_any_element());

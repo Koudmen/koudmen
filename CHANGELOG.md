@@ -11,6 +11,9 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
   apparaît dans l'onglet « Aperçu » ; « Ouvrir ↗ » l'ouvre dans ton navigateur, « Capture » en
   montre une image (Chromium ou Chrome sans fenêtre, là où tourne koudmend ; sous Windows, Edge ou
   Chrome, sans rien installer dans WSL2).
+- **Redémarrage du daemon** : quand une mise à jour change le protocole, Koudmen le dit et un bouton
+  met à jour et redémarre koudmend (WSL2, machine distante, ou celui de l'application) ; en ligne
+  de commande, `koudmend restart`.
 - **Conversation** : onglet à côté du terminal de l'agent, qui montre tes messages, ses réponses
   et ses appels d'outils, lus dans le transcript de Claude Code ; Claude Code reste en mode
   interactif (abonnement), tu lui réponds par le champ de message ou dans le terminal.

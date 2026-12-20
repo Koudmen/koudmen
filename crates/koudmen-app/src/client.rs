@@ -405,17 +405,75 @@ impl Iterator for Events {
     }
 }
 
+/// Compare le protocole attendu par le daemon au nôtre, d'après son refus du salut (message de
+/// `koudmend`, inchangé depuis la 1.0) : `Less`, le daemon est plus ancien que l'interface.
+pub fn protocol_gap(error: &str) -> Option<std::cmp::Ordering> {
+    let expected = error
+        .strip_prefix("protocole ")?
+        .split_once("(attendu ")?
+        .1
+        .split_once(')')?
+        .0;
+    let gap = expected.parse::<u32>().ok()?.cmp(&PROTOCOL_VERSION);
+    gap.is_ne().then_some(gap)
+}
+
+/// Met à jour puis redémarre `koudmend`, là où il tourne (PATH d'un shell de connexion, sinon
+/// l'emplacement de l'installation).
+const UPGRADE: &str =
+    r#"k=$(command -v koudmend || echo "$HOME/.local/bin/koudmend"); "$k" update; "$k" restart"#;
+
+impl Client {
+    /// Remplace un daemon d'une version antérieure par celui de la dernière release.
+    pub fn upgrade_daemon(&self) -> io::Result<()> {
+        let mut cmd = match &self.ssh {
+            Some(ssh) => {
+                let mut cmd = ssh_command(&ssh.dest, &[]);
+                cmd.arg(UPGRADE);
+                cmd
+            }
+            None if cfg!(windows) => {
+                let mut cmd = quiet("wsl.exe");
+                cmd.args(["-e", "sh", "-lc", UPGRADE]);
+                cmd
+            }
+            None => {
+                // Le daemon livré avec l'application est déjà à sa version.
+                let bundled = bundled_daemon()
+                    .ok_or_else(|| io::Error::other("koudmend introuvable à côté de Koudmen"))?;
+                let mut cmd = std::process::Command::new(bundled);
+                cmd.args(["restart", "--addr", &self.addr]);
+                cmd
+            }
+        };
+        let out = cmd.stdin(std::process::Stdio::null()).output()?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let err = String::from_utf8_lossy(&out.stderr);
+        // La première ligne dit pourquoi ; `koudmend` affiche ensuite son mode d'emploi.
+        let why = err.lines().find(|l| !l.trim().is_empty());
+        Err(io::Error::other(
+            why.unwrap_or("koudmend n'a pas redémarré").to_owned(),
+        ))
+    }
+}
+
+/// Le `koudmend` livré à côté de l'interface (macOS, Linux).
+fn bundled_daemon() -> Option<std::path::PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .map(|exe| exe.with_file_name("koudmend"))
+        .filter(|d| d.is_file())
+}
+
 /// Lance le `koudmend` livré à côté de l'interface (macOS, Linux). Sous Windows, le daemon
 /// tourne dans WSL2 et se lance à la main. Le daemon survit à la fermeture de l'interface.
 pub fn spawn_bundled_daemon(addr: &str) -> bool {
     if cfg!(windows) {
         return false;
     }
-    let Some(daemon) = std::env::current_exe()
-        .ok()
-        .map(|exe| exe.with_file_name("koudmend"))
-        .filter(|d| d.is_file())
-    else {
+    let Some(daemon) = bundled_daemon() else {
         return false;
     };
     std::process::Command::new(daemon)
@@ -464,6 +522,23 @@ mod tests {
         let c = Client::new(addr);
         *c.token.lock().expect("verrou") = Some("jeton".into());
         c
+    }
+
+    #[test]
+    fn daemon_of_another_version_recognized() {
+        use std::cmp::Ordering;
+        let refused = |n: u32| {
+            format!(
+                "protocole {PROTOCOL_VERSION} non pris en charge (attendu {n}) : mets à jour \
+                 Koudmen et koudmend"
+            )
+        };
+        assert_eq!(protocol_gap(&refused(8)), Some(Ordering::Less));
+        assert_eq!(
+            protocol_gap(&refused(PROTOCOL_VERSION + 1)),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(protocol_gap("connexion refusée"), None);
     }
 
     /// Daemon distant par SSH : `KOUDMEN_TEST_SSH=<destination> cargo test -p koudmen-app ssh --

@@ -16,7 +16,8 @@ use koudmen_proto::{
 
 /// Premiers mots qui font de `koudmend` un client.
 pub const COMMANDS: &[&str] = &[
-    "status", "agents", "project", "session", "send", "pr", "task", "update", "service", "help",
+    "status", "agents", "project", "session", "send", "pr", "task", "update", "restart", "service",
+    "help",
 ];
 
 pub const USAGE: &str = "\
@@ -33,6 +34,8 @@ koudmend pr open|merge <id>
 koudmend task start <projet> <objectif> [--parallel N] [--wait]
                                              découpe l'objectif, lance ses tâches
 koudmend update [--check]                    installe la dernière version du daemon (Linux, WSL2)
+koudmend restart                             redémarre le daemon (après une mise à jour) : les
+                                             sessions en cours se reprennent ensuite
 koudmend service install|uninstall           démarre koudmend avec ta session (systemd --user)
 Options communes : --addr ADDR (sinon KOUDMEN_ADDR, puis 127.0.0.1:47321), --json.";
 
@@ -317,6 +320,7 @@ fn run_inner(args: Vec<String>) -> Result<(), String> {
             run_goal(&addr, &goal.id, a.opt("parallel"), a.flag("--wait"), json)
         }
         ["update", ..] => update(a.flag("--check")),
+        ["restart"] => restart(&addr),
         ["service", verb @ ("install" | "uninstall")] => service(*verb == "install"),
         _ => Err(format!("commande inconnue\n\n{USAGE}")),
     }
@@ -590,6 +594,108 @@ fn service(install: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Adresse d'un `koudmend` daemon d'après ses arguments (sans le programme) ; `None` pour un
+/// client, un hook ou un conteneur.
+#[cfg(unix)]
+fn daemon_addr(args: &[String]) -> Option<&str> {
+    if args.first().is_some_and(|a| !a.starts_with("--")) {
+        return None;
+    }
+    // Après `--` vient la commande de l'agent.
+    let own = args.split(|a| a == "--").next().unwrap_or_default();
+    let addr = own.iter().position(|a| a == "--addr");
+    Some(match addr.and_then(|i| own.get(i + 1)) {
+        Some(a) => a,
+        None => DEFAULT_ADDR,
+    })
+}
+
+/// Daemon lancé hors du service qui écoute sur `addr` : pid et arguments.
+#[cfg(unix)]
+fn running_daemon(addr: &str) -> Result<Option<(i32, Vec<String>)>, String> {
+    // ponytail: `ps` (Linux et macOS) perd les guillemets ; seule une commande d'agent de
+    // remplacement (`-- sh -c "…"`, pour les tests) en souffrirait.
+    let out = std::process::Command::new("ps")
+        .args(["-x", "-ww", "-o", "pid=,args="])
+        .output()
+        .map_err(|e| format!("ps : {e}"))?;
+    Ok(String::from_utf8_lossy(&out.stdout).lines().find_map(|l| {
+        let mut words = l.split_whitespace().map(str::to_owned);
+        let pid = words.next()?.parse().ok()?;
+        let program = words.next()?;
+        let args: Vec<String> = words.collect();
+        let is_daemon = Path::new(&program).file_name()? == "koudmend";
+        (is_daemon && daemon_addr(&args) == Some(addr)).then_some((pid, args))
+    }))
+}
+
+#[cfg(unix)]
+fn listening(addr: &str) -> Result<bool, String> {
+    let addr = addr.parse().map_err(err)?;
+    Ok(TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_ok())
+}
+
+/// Attend que `addr` réponde (ou ne réponde plus).
+#[cfg(unix)]
+fn wait_listening(addr: &str, up: bool) -> Result<bool, String> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while listening(addr)? != up {
+        if Instant::now() > deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Ok(true)
+}
+
+/// Redémarre le daemon avec ce binaire : après une mise à jour, l'ancien tourne encore. Ne passe
+/// pas par le protocole, que l'ancien daemon peut ne plus partager.
+#[cfg(unix)]
+fn restart(addr: &str) -> Result<(), String> {
+    use nix::sys::signal::{Signal, kill};
+    use std::os::unix::process::CommandExt;
+    if addr == DEFAULT_ADDR && service_active() {
+        let ok = std::process::Command::new("systemctl")
+            .args(["--user", "restart", "koudmend.service"])
+            .status()
+            .map_err(|e| format!("systemctl : {e}"))?
+            .success();
+        if !ok {
+            return Err("systemctl --user restart koudmend a échoué".into());
+        }
+    } else {
+        let mut args = vec!["--addr".to_owned(), addr.to_owned()];
+        if let Some((pid, old)) = running_daemon(addr)? {
+            args = old;
+            kill(nix::unistd::Pid::from_raw(pid), Signal::SIGTERM).map_err(err)?;
+            if !wait_listening(addr, false)? {
+                return Err(format!("l'ancien koudmend (pid {pid}) ne s'arrête pas"));
+            }
+        } else if listening(addr)? {
+            return Err(format!("{addr} est pris par un autre programme"));
+        }
+        std::process::Command::new(std::env::current_exe().map_err(err)?)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            // Son propre groupe : fermer ce terminal ne l'arrête pas.
+            .process_group(0)
+            .spawn()
+            .map_err(err)?;
+    }
+    if !wait_listening(addr, true)? {
+        return Err("le nouveau koudmend ne répond pas".into());
+    }
+    println!("koudmend {} redémarré.", env!("CARGO_PKG_VERSION"));
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn restart(_addr: &str) -> Result<(), String> {
+    Err("koudmend tourne dans WSL2 : lance cette commande là-bas".into())
+}
+
 /// Remplace ce binaire par celui de la dernière release (archive Linux, empreinte vérifiée).
 fn update(check: bool) -> Result<(), String> {
     let current = env!("CARGO_PKG_VERSION");
@@ -632,14 +738,8 @@ fn update(check: bool) -> Result<(), String> {
         .map_err(err)?;
     std::fs::rename(&staged, &exe).map_err(err)?;
     let _ = std::fs::remove_dir_all(&dir);
-    // Sous le service systemd, un koudmend relancé à la main buterait sur le port du service.
-    let restart = if service_active() {
-        "systemctl --user restart koudmend"
-    } else {
-        "arrête l'ancien (pkill -x koudmend) et relance koudmend"
-    };
     println!(
-        "koudmend {} installé dans {}. Redémarre-le ({restart}) : les sessions en cours \
+        "koudmend {} installé dans {}. Redémarre-le (koudmend restart) : les sessions en cours \
          passeront « Interrompues » et se reprennent.",
         release.version,
         exe.display()
@@ -650,6 +750,22 @@ fn update(check: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn daemon_recognized_by_its_arguments() {
+        let addr = |s: &str| {
+            let args: Vec<String> = s.split_whitespace().map(str::to_owned).collect();
+            daemon_addr(&args).map(str::to_owned)
+        };
+        assert_eq!(addr("").as_deref(), Some(DEFAULT_ADDR));
+        assert_eq!(addr("--max-sessions 2").as_deref(), Some(DEFAULT_ADDR));
+        assert_eq!(addr("--addr 127.0.0.1:5").as_deref(), Some("127.0.0.1:5"));
+        assert_eq!(addr("-- agent --addr x").as_deref(), Some(DEFAULT_ADDR));
+        assert_eq!(addr("box-run a b c"), None);
+        assert_eq!(addr("hook --addr 127.0.0.1:5 s"), None);
+        assert_eq!(addr("status"), None);
+    }
 
     #[test]
     fn options_flags_and_words() {
