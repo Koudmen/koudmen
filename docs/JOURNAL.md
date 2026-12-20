@@ -454,3 +454,9 @@
   désinstaller. La 1.4.0 finit installée et relancée, mais après sept écrans.
 - Correctif : installeur lancé avec `/P /R /NS`. Vérifié avec l'installeur publié : 1.3.0 ouverte
   remplacée par la 1.4.0 et relancée sans question, raccourcis inchangés.
+
+## 2026-12-20 — icône sous Windows
+
+- Windows affichait l'icône système par défaut (fenêtre, barre des tâches, raccourci) : l'icône ne
+  servait qu'à l'installeur, `koudmen.exe` n'en contenait pas. `build.rs` embarque
+  `assets/icon.ico` (`winresource`) sous le n° 1, celui que GPUI charge pour la fenêtre.
