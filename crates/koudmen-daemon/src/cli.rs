@@ -501,11 +501,30 @@ fn finish_goal(goal: &Goal, json: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// `systemctl --user`. Une connexion SSH sans PAM n'a pas `XDG_RUNTIME_DIR` : sans lui, systemctl
+/// ne trouve pas le systemd de l'utilisateur, et le service passerait pour arrêté.
+fn user_systemctl() -> std::process::Command {
+    let mut cmd = std::process::Command::new("systemctl");
+    cmd.arg("--user");
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
+        use std::os::unix::fs::MetadataExt;
+        // `/proc/self` appartient à l'utilisateur du processus.
+        if let Ok(me) = std::fs::metadata("/proc/self") {
+            let dir = format!("/run/user/{}", me.uid());
+            if Path::new(&dir).is_dir() {
+                cmd.env("XDG_RUNTIME_DIR", dir);
+            }
+        }
+    }
+    cmd
+}
+
 /// Le service systemd utilisateur de koudmend tourne-t-il ?
 fn service_active() -> bool {
     cfg!(target_os = "linux")
-        && std::process::Command::new("systemctl")
-            .args(["--user", "is-active", "--quiet", "koudmend.service"])
+        && user_systemctl()
+            .args(["is-active", "--quiet", "koudmend.service"])
             .stderr(std::process::Stdio::null())
             .status()
             .is_ok_and(|s| s.success())
@@ -524,8 +543,7 @@ fn service(install: bool) -> Result<(), String> {
         .join("systemd/user");
     let unit = dir.join("koudmend.service");
     let systemctl = |args: &[&str]| -> Result<(), String> {
-        let ok = std::process::Command::new("systemctl")
-            .arg("--user")
+        let ok = user_systemctl()
             .args(args)
             .status()
             .map_err(|e| format!("systemctl : {e}"))?
@@ -655,8 +673,8 @@ fn restart(addr: &str) -> Result<(), String> {
     use nix::sys::signal::{Signal, kill};
     use std::os::unix::process::CommandExt;
     if addr == DEFAULT_ADDR && service_active() {
-        let ok = std::process::Command::new("systemctl")
-            .args(["--user", "restart", "koudmend.service"])
+        let ok = user_systemctl()
+            .args(["restart", "koudmend.service"])
             .status()
             .map_err(|e| format!("systemctl : {e}"))?
             .success();
