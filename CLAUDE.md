@@ -135,8 +135,11 @@ Protocole v9, sur une seule adresse TCP locale. Chaque connexion commence par
 - **Mises à jour** : l'interface lit `releases/latest` au lancement ; un clic télécharge
   l'installeur (empreinte vérifiée), remplace `Koudmen.app` (macOS) ou l'AppImage, ou lance le
   `setup.exe /P /R /NS` (sans question, relance) après `koudmend update` dans WSL2 ; sinon, ouvre la page de la release.
-  `koudmend update` remplace le binaire du daemon (Linux x86_64), à redémarrer
-  (`systemctl --user restart koudmend` sous le service, que la sortie indique alors).
+  `koudmend update` remplace le binaire du daemon (Linux x86_64), à redémarrer par
+  `koudmend restart` (service systemd, sinon SIGTERM au daemon trouvé par `ps` puis relance avec
+  les mêmes arguments ; ne passe pas par le protocole). Quand le protocole change, l'interface
+  reconnaît l'ancien daemon à son refus du salut (`client::protocol_gap`, ne pas changer ce
+  message) et propose un bouton qui lance `koudmend update` puis `koudmend restart`.
 - **Paquets** : `.rpm` par `cargo generate-rpm` (métadonnées dans `crates/koudmen-app/Cargo.toml`) ;
   `packaging/manifests.sh <version>` remplit le cask Homebrew et les manifestes winget depuis
   `SHA256SUMS.txt` d'une release (à publier dans `Koudmen/homebrew-tap` et `microsoft/winget-pkgs`).

@@ -1432,3 +1432,29 @@ fn local_urls_become_previews() {
     );
     assert!(matches!(r, Response::Error { .. }), "{r:?}");
 }
+
+/// `koudmend restart` remplace un daemon lancé à la main par un neuf, sur la même adresse.
+#[cfg(unix)]
+#[test]
+fn restart_replaces_a_running_daemon() {
+    let mut d = Daemon::start("redemarrage", &["sleep", "30"]);
+    let out = Command::new(env!("CARGO_BIN_EXE_koudmend"))
+        .args(["restart", "--addr", &d.addr])
+        .env("KOUDMEN_DATA_DIR", &d.data)
+        .output()
+        .expect("koudmend restart");
+    // Le nouveau daemon n'est pas notre enfant : arrêté par son adresse, avant toute vérification.
+    let old = d.child.try_wait().expect("état");
+    let answers = TcpStream::connect(&d.addr).is_ok();
+    let killed = Command::new("pkill")
+        .args(["-f", &format!("koudmend --addr {}", d.addr)])
+        .status()
+        .expect("pkill");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(old.is_some_and(|s| s.success()), "{old:?}");
+    assert!(answers && killed.success());
+}
