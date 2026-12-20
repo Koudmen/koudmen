@@ -17,6 +17,11 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - **Paquet .rpm** (Fedora, RHEL) dans les releases ; cask Homebrew et manifestes winget prêts à
   publier (`packaging/`).
 
+### Corrigé
+
+- `koudmend session wait --timeout S` attendait indéfiniment quand la session ne changeait pas
+  d'état : l'échéance n'était vérifiée qu'à l'arrivée d'un événement.
+
 ### Limites
 
 - Installeurs toujours non signés : l'empreinte protège d'un fichier abîmé, pas d'une release
