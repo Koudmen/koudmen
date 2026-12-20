@@ -3,7 +3,7 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
-## [Non publié] — 1.3 : CLI, mises à jour, paquets
+## [1.3.0] — 2026-12-20
 
 ### Ajouté
 
@@ -39,6 +39,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - Installeurs toujours non signés : l'empreinte protège d'un fichier abîmé, pas d'une release
   compromise.
 - Après `koudmend update`, le daemon est à redémarrer (les sessions en cours se reprennent).
+- `koudmend task start … --wait` attend que toutes les tâches soient mergées : sans PR (dépôt
+  sans GitHub), il ne rend pas la main.
+- Une session Claude Code qui n'a jamais reçu de consigne ne se reprend pas après un redémarrage
+  du daemon (pas de conversation à reprendre) : elle passe en erreur.
 
 ## [1.2.0] — 2026-12-20
 
@@ -283,6 +287,7 @@ Première préversion : l'étape 0, une session Claude Code pilotée dans un ter
 - La liste des sessions est interrogée chaque seconde ; elle n'est pas conservée au redémarrage
   du daemon.
 
+[1.3.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.3.0
 [1.2.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.2.0
 [1.1.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.1.0
 [1.0.0]: https://github.com/Koudmen/koudmen/releases/tag/v1.0.0

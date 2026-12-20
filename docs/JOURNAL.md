@@ -372,3 +372,19 @@
   pour toujours. Le refus ne vaut plus que si rien n'a été tapé dans le terminal depuis
   l'annonce (`last_input` < `updated_at`, la règle de la veille d'inactivité).
 
+## 2026-12-20 — 1.3.0 : bilan du test sous Windows + WSL2
+
+- Vérifié avec le vrai daemon (paquets du run Release, puis daemon compilé avec les correctifs) :
+  CLI complète (`help`, `status`, `agents`, `project add .`, `session new --prompt --wait`,
+  `show`, `wait --timeout`, `stop`, `resume`, `remove`, `send`, `task start --wait` jusqu'au
+  lancement, `--json`) ; sessions de la CLI dans l'interface et inversement ; `update --check`
+  « à jour ».
+- Correctifs #34 à #39 : délai de `wait`, reprise au repos (et sa transition), message refusé
+  devant une question à choix (sauf réponse déjà tapée), « en cours » dès l'envoi d'un message.
+- Pas vérifié : le remplacement réel du daemon par `koudmend update` et la mise à jour de
+  l'application, faute de release plus récente (à tester avec la 1.3.1, sans fausse release) ;
+  `pr open|merge` par la CLI (dépôt de test sans GitHub) ; `task start --wait` jusqu'à la fin
+  (il attend les merges).
+- Vu en passant : une session sans consigne ne se reprend pas après un redémarrage du daemon
+  (`claude --resume` sans conversation) ; noté dans les limites.
+
