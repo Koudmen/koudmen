@@ -272,3 +272,14 @@
 - Vérifié par le protocole avec le vrai daemon : shell dans le worktree, fichiers, lecture hors
   worktree refusée, session hors projet. Pas vérifié : la saisie réelle au clavier (pas d'accès
   à l'écran du Mac).
+
+## 2026-12-20 — test de la 1.2 sous Windows + WSL2
+
+- Paquets du run Release sur main installés (interface Windows, `koudmend` dans WSL2).
+- Tests automatiques et vrais conteneurs : verts.
+- Protocole v8 avec le vrai daemon : shell dans le worktree (ouvert, attaché, fermé), fichiers,
+  lecture refusée hors du worktree (`..`, chemin absolu, liens symboliques vers l'extérieur),
+  épinglage, session hors projet (dossier sous `libre/`, projet réservé caché).
+- Session hors projet : le diff montrait l'erreur brute de Git et la tête de session une pastille
+  de branche vide. Corrigé (diff vide, refus clair pour la PR, pastille et ligne masquées).
+

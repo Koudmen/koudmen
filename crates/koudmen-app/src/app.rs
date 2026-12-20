@@ -2493,7 +2493,9 @@ impl Koudmen {
             .items_center()
             .gap(px(6.))
             .child(state_pill(s.state))
-            .child(pill(s.branch.clone()).font_family(MONO))
+            .when(!s.branch.is_empty(), |d| {
+                d.child(pill(s.branch.clone()).font_family(MONO))
+            })
             .child(pill(match &s.model {
                 Some(m) => format!("{} · {m}", self.agent_name(&s.agent)),
                 None => self.agent_name(&s.agent),
@@ -3066,7 +3068,9 @@ impl Koudmen {
             state.push_str(&format!(" — {a}"));
         }
         list = list.child(row("État", state));
-        list = list.child(row("Branche", format!("{} ← {}", s.branch, s.base_branch)));
+        if !s.branch.is_empty() {
+            list = list.child(row("Branche", format!("{} ← {}", s.branch, s.base_branch)));
+        }
         if let Some(pr) = &s.pr {
             let mut text = format!("#{} · {}", pr.number, pr.url);
             if !pr.failed.is_empty() {

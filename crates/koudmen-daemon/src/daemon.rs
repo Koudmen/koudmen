@@ -1734,6 +1734,10 @@ impl Daemon {
 
     pub async fn diff(&self, id: &str) -> Result<Vec<DiffFile>> {
         let s = self.record(id)?.summary;
+        if s.project_id == FREE_PROJECT {
+            // Dossier sans Git : rien à comparer.
+            return Ok(Vec::new());
+        }
         let base = self.base_of(&s);
         tokio::task::spawn_blocking(move || diff::worktree_diff(&s.worktree, &base))
             .await
@@ -1783,6 +1787,9 @@ impl Daemon {
     pub async fn open_pr(self: &Arc<Self>, id: &str) -> Result<SessionSummary> {
         let record = self.record(id)?;
         let s = record.summary.clone();
+        if s.project_id == FREE_PROJECT {
+            return Err("Une session hors projet n'a ni Git ni PR.".into());
+        }
         if s.pr.is_some() {
             return Err("La session a déjà une PR.".into());
         }
@@ -2351,6 +2358,10 @@ mod tests {
         assert_eq!(d.projects().len(), 1, "le projet réservé reste caché");
         std::fs::write(s.worktree.join("notes.md"), "x").expect("écriture");
         assert_eq!(d.list_files(&s.id).await.expect("fichiers"), ["notes.md"]);
+        // Ni Git ni PR : un diff vide, et un refus clair pour la PR.
+        assert!(d.diff(&s.id).await.expect("diff").is_empty());
+        let refus = d.open_pr(&s.id).await.expect_err("pas de PR");
+        assert!(refus.contains("hors projet"), "{refus}");
 
         d.pin_session(&s.id, true).await.expect("épingle");
         assert!(d.sessions()[0].pinned);
