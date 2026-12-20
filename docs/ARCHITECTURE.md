@@ -290,8 +290,32 @@ privé.
   maquettes sous `docs/`, `koudmen.toml` minimal, premier commit, puis session bureau.
 - **Objectifs** : un objectif reste le chemin court pour un travail ponctuel ; ses tâches peuvent
   être enregistrées comme fiches (« Garder comme fiches ») pour entrer dans le plan.
-- Protocole v10 : `ListFiches`, `StartFiche`, `StartPlanning` ; événement `Plan`. Table `fiche`
-  (chemin, empreinte du contenu, session liée), migration 7.
+- Protocole v10 : `ListFiches`, `GetFiche`, `StartFiche`, `StartPlanning` ; événement `Plan`.
+  Migration 7 : colonnes `fiche` et `planning` de `session` (le contenu des fiches vit dans le
+  dépôt, la base ne garde que le lien entre une session et sa fiche ; pas de table `fiche`).
+
+##### Format relevé sur app-erp (20 décembre 2026)
+
+- **Rangement** : `docs/taches/<LOT>/NN-slug.md` (lots `LOT0`, `M00-L01`… `PROD-01`), 339 fiches.
+  Chaque lot a aussi `00-plan.md` (en-tête `lot`, `titre`, `statut: publie`, `publication`), parfois
+  `bilans.md`, et des dossiers `preuves/` et `captures/`. Une fiche est un `.md` dont l'en-tête a
+  un `id` ; `README.md` donne le gabarit.
+- **En-tête** : lignes `clé: valeur` sans commentaire (les scripts du pilote lisent `^statut:
+  <valeur>$`) : `id` (`M00-L01-06`), `lot`, `titre`, `couche`, `modele` (`sonnet`), `statut`,
+  `depend_de: [A, B]`, `point_arret: oui|non`, `sensible: oui|non`, `auteur` (`opus`|`fable`).
+- **Statuts** : `a_faire`, `en_cours`, `bloquee` (question écrite dans la fiche), `en_attente`
+  (décision du porteur), `faite`, `relue`, `validee`, `abandonnee`.
+- **Dépendances** : citées par `id` ; le pilote accepte aussi le nom du fichier, `lot/fichier`,
+  `lot/NN` et `lot-NN`. En mode PR, une dépendance est satisfaite si elle est `relue` ou `validee`,
+  ou `faite` sans `point_arret: oui` ; `abandonnee` ne l'est jamais.
+- **Exécutant** : `.claude/agents/developpeur.md` (Sonnet) ne travaille que sur la branche
+  `atelier` ; il commite la prise (`en_cours`), puis code et fiche `faite` en un commit, sans jamais
+  pousser (le superviseur pousse et ouvre les PR).
+- **Conséquences pour Koudmen** : ce format est lu tel quel (`lot` tient lieu de `jalon`,
+  `point_arret` d'`arret`, les deux vocabulaires de statut sont reconnus), sans `[projet.format]`
+  ni changement d'app-erp. Une fiche `faite` à point d'arrêt est « à valider ». Les sessions
+  Koudmen reçoivent une consigne directe plutôt que l'agent `developpeur`, qui refuserait leur
+  branche.
 
 #### 1.7 — Pilote : enchaîner sans clic
 

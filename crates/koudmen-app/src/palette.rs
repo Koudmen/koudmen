@@ -277,6 +277,8 @@ mod tests {
             shells: Vec::new(),
             pinned: false,
             previews: Vec::new(),
+            fiche: None,
+            planning: false,
         }
     }
 

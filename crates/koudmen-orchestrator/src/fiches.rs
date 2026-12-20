@@ -1,0 +1,681 @@
+//! Fiches de tâche du mode projet (`docs/ARCHITECTURE.md`, « 1.6 — Bureau ») : des fichiers
+//! Markdown du dépôt, chacun avec un en-tête YAML plat (`clé: valeur`). Le dépôt est la source
+//! de vérité du plan ; Koudmen en tire l'état de chaque fiche.
+//!
+//! Deux vocabulaires sont lus sans réglage : celui de la feuille de route de Koudmen (`statut:
+//! prete`, `jalon`, `arret: true`) et celui d'app-erp (`statut: a_faire`, `lot`, `point_arret:
+//! oui`, fiches rangées par lot dans des sous-dossiers). `[projet.format]` de `koudmen.toml`
+//! renomme les champs ou associe d'autres valeurs de statut.
+
+use std::collections::{BTreeMap, HashMap};
+
+use koudmen_proto::{Fiche, FicheState, SessionState};
+use serde::Deserialize;
+
+/// Champs et valeurs de l'en-tête, quand ils diffèrent des noms connus.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Format {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub titre: Option<String>,
+    #[serde(default)]
+    pub statut: Option<String>,
+    #[serde(default)]
+    pub depend_de: Option<String>,
+    #[serde(default)]
+    pub jalon: Option<String>,
+    #[serde(default)]
+    pub arret: Option<String>,
+    /// Valeur de statut du dépôt → statut de Koudmen (`brouillon`, `a_faire`, `en_cours`,
+    /// `bloquee`, `en_attente`, `faite`, `relue`, `validee`, `abandonnee`).
+    #[serde(default)]
+    pub statuts: BTreeMap<String, String>,
+}
+
+/// Statut d'une fiche, une fois la valeur du dépôt reconnue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Draft,
+    Todo,
+    InProgress,
+    Blocked,
+    AwaitingDecision,
+    Done,
+    Reviewed,
+    Validated,
+    Abandoned,
+    Unknown,
+}
+
+impl Status {
+    fn from_name(v: &str) -> Status {
+        match v.trim().to_lowercase().replace('-', "_").as_str() {
+            "brouillon" | "draft" => Status::Draft,
+            "a_faire" | "prete" | "todo" | "ready" => Status::Todo,
+            "en_cours" | "in_progress" => Status::InProgress,
+            "bloquee" | "blocked" => Status::Blocked,
+            "en_attente" => Status::AwaitingDecision,
+            "faite" | "done" => Status::Done,
+            "relue" => Status::Reviewed,
+            "validee" | "valide" => Status::Validated,
+            "abandonnee" => Status::Abandoned,
+            _ => Status::Unknown,
+        }
+    }
+
+    /// Une dépendance dans ce statut est satisfaite (règle du mode PR d'app-erp : une fiche
+    /// faite à point d'arrêt attend ta validation).
+    fn satisfies(self, stop: bool) -> bool {
+        match self {
+            Status::Reviewed | Status::Validated => true,
+            Status::Done => !stop,
+            _ => false,
+        }
+    }
+}
+
+impl Format {
+    fn names<'a>(custom: &'a Option<String>, defaults: &[&'a str]) -> Vec<&'a str> {
+        match custom {
+            Some(c) => vec![c.as_str()],
+            None => defaults.to_vec(),
+        }
+    }
+
+    pub fn status(&self, value: &str) -> Status {
+        let mapped = self
+            .statuts
+            .get(value.trim())
+            .map(String::as_str)
+            .unwrap_or(value);
+        Status::from_name(mapped)
+    }
+}
+
+/// En-tête d'une fiche : clés et valeurs (une liste devient plusieurs valeurs).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct FrontMatter {
+    fields: Vec<(String, Vec<String>)>,
+}
+
+impl FrontMatter {
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.fields
+            .iter()
+            .find(|(k, _)| k == key)
+            .and_then(|(_, v)| v.first())
+            .map(String::as_str)
+    }
+
+    fn list(&self, key: &str) -> Option<&[String]> {
+        self.fields
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_slice())
+    }
+
+    fn first<'a>(&'a self, keys: &[&str]) -> Option<&'a str> {
+        keys.iter()
+            .find_map(|k| self.get(k))
+            .filter(|v| !v.is_empty())
+    }
+}
+
+fn unquote(v: &str) -> String {
+    let v = v.trim();
+    for q in ['"', '\''] {
+        if v.len() >= 2 && v.starts_with(q) && v.ends_with(q) {
+            return v[1..v.len() - 1].to_owned();
+        }
+    }
+    v.to_owned()
+}
+
+/// Retire un commentaire ` # …` d'une valeur qui n'est pas entre guillemets.
+fn strip_comment(v: &str) -> &str {
+    let t = v.trim_start();
+    if t.starts_with('"') || t.starts_with('\'') {
+        return v;
+    }
+    match v.find(" #") {
+        Some(i) => &v[..i],
+        None if t.starts_with('#') => "",
+        None => v,
+    }
+}
+
+fn inline_list(v: &str) -> Vec<String> {
+    v.trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .split(',')
+        .map(unquote)
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// Lit l'en-tête YAML plat d'un fichier Markdown (entre deux lignes `---`). `None` si le
+/// fichier n'en a pas.
+pub fn front_matter(text: &str) -> Option<FrontMatter> {
+    let mut lines = text.lines();
+    if lines.next()?.trim_end() != "---" {
+        return None;
+    }
+    let mut fm = FrontMatter::default();
+    for line in lines {
+        let raw = line.trim_end();
+        if raw == "---" || raw == "..." {
+            return Some(fm);
+        }
+        if let Some(item) = raw.trim_start().strip_prefix("- ") {
+            // Élément d'une liste sous la clé précédente.
+            if raw.starts_with(' ') || raw.starts_with('-') {
+                if let Some((_, values)) = fm.fields.last_mut() {
+                    let item = unquote(strip_comment(item));
+                    if !item.is_empty() {
+                        values.push(item);
+                    }
+                }
+                continue;
+            }
+        }
+        if raw.starts_with(' ') || raw.trim_start().starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = raw.split_once(':') else {
+            continue;
+        };
+        let value = strip_comment(value).trim();
+        let values = if value.starts_with('[') {
+            inline_list(value)
+        } else if value.is_empty() {
+            Vec::new()
+        } else {
+            vec![unquote(value)]
+        };
+        fm.fields.push((key.trim().to_owned(), values));
+    }
+    None
+}
+
+fn yes(v: Option<&str>) -> bool {
+    matches!(
+        v.map(|v| v.trim().to_lowercase()).as_deref(),
+        Some("oui" | "true" | "yes" | "vrai" | "1")
+    )
+}
+
+/// Fiche lue dans le dépôt, avant le calcul des états.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Parsed {
+    pub fiche: Fiche,
+    pub status: Status,
+}
+
+/// Lit une fiche. `path` est relatif à la racine du dépôt, `dir` est le dossier des fiches.
+/// `None` si le fichier n'est pas une fiche (pas d'en-tête, ou pas d'identifiant : plan d'un
+/// lot, bilan, mode d'emploi).
+pub fn parse(path: &str, dir: &str, text: &str, format: &Format) -> Option<Parsed> {
+    let fm = front_matter(text)?;
+    let id = fm.first(&Format::names(&format.id, &["id"]))?.to_owned();
+    let status_value = fm
+        .first(&Format::names(&format.statut, &["statut", "status"]))
+        .unwrap_or("")
+        .to_owned();
+    let title = fm
+        .first(&Format::names(&format.titre, &["titre", "title"]))
+        .unwrap_or(&id)
+        .to_owned();
+    let deps_keys = Format::names(&format.depend_de, &["depend_de", "depends_on"]);
+    let depends_on = deps_keys
+        .iter()
+        .find_map(|k| fm.list(k))
+        .map(|v| v.to_vec())
+        .unwrap_or_default();
+    // Jalon : champ de l'en-tête, sinon le sous-dossier (le lot d'app-erp).
+    let milestone = fm
+        .first(&Format::names(&format.jalon, &["jalon", "lot"]))
+        .map(str::to_owned)
+        .or_else(|| {
+            let rel = path
+                .strip_prefix(dir.trim_end_matches('/'))?
+                .trim_start_matches('/');
+            rel.rsplit_once('/').map(|(d, _)| d.to_owned())
+        });
+    let stop = yes(fm.first(&Format::names(&format.arret, &["arret", "point_arret"])));
+    let opt = |k: &[&str]| fm.first(k).map(str::to_owned);
+    Some(Parsed {
+        status: format.status(&status_value),
+        fiche: Fiche {
+            id,
+            title,
+            path: path.to_owned(),
+            milestone,
+            status: status_value,
+            state: FicheState::Waiting,
+            depends_on,
+            missing: Vec::new(),
+            stop,
+            agent: opt(&["agent"]),
+            model: opt(&["modele", "model"]),
+            effort: opt(&["effort"]),
+            session_id: None,
+        },
+    })
+}
+
+/// Clés par lesquelles une fiche peut être citée dans `depend_de` : son identifiant, et comme
+/// le pilote d'app-erp, son nom de fichier, `lot/fichier`, `lot/NN` et `lot-NN`.
+fn keys(f: &Fiche) -> Vec<String> {
+    let mut keys = vec![f.id.clone(), f.path.clone()];
+    let file = f.path.rsplit('/').next().unwrap_or(&f.path);
+    let base = file.strip_suffix(".md").unwrap_or(file);
+    keys.push(base.to_owned());
+    if let Some(lot) = f.path.rsplit('/').nth(1) {
+        let nn = base.split('-').next().unwrap_or(base);
+        keys.push(format!("{lot}/{base}"));
+        keys.push(format!("{lot}/{nn}"));
+        keys.push(format!("{lot}-{nn}"));
+    }
+    keys
+}
+
+/// Session Koudmen liée à une fiche.
+#[derive(Debug, Clone)]
+pub struct Link {
+    pub fiche: String,
+    pub session: String,
+    pub state: SessionState,
+}
+
+/// Résultat de la lecture : fiches dans l'ordre du dépôt, jalons, fichiers écartés.
+#[derive(Debug, Default)]
+pub struct Built {
+    pub fiches: Vec<Fiche>,
+    pub milestones: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Lit les fichiers (chemin, texte) du dossier des fiches et calcule l'état de chacune, avec les
+/// sessions qui les portent (la dernière l'emporte).
+pub fn build(files: &[(String, String)], dir: &str, format: &Format, links: &[Link]) -> Built {
+    let mut out = Built::default();
+    let mut sorted: Vec<&(String, String)> = files.iter().collect();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut parsed: Vec<Parsed> = Vec::new();
+    for (path, text) in sorted {
+        if !path.ends_with(".md") {
+            continue;
+        }
+        let Some(p) = parse(path, dir, text, format) else {
+            continue;
+        };
+        if parsed.iter().any(|q| q.fiche.id == p.fiche.id) {
+            out.warnings
+                .push(format!("{path} : identifiant {} en double", p.fiche.id));
+            continue;
+        }
+        if p.status == Status::Unknown {
+            out.warnings.push(format!(
+                "{path} : statut « {} » inconnu (voir [projet.format.statuts])",
+                p.fiche.status
+            ));
+        }
+        parsed.push(p);
+    }
+    let mut index: HashMap<String, usize> = HashMap::new();
+    for (i, p) in parsed.iter().enumerate() {
+        for k in keys(&p.fiche) {
+            index.entry(k).or_insert(i);
+        }
+    }
+    let reason = |p: &Parsed| -> String {
+        match p.status {
+            Status::Done if p.fiche.stop => "à valider : point d'arrêt".into(),
+            Status::Abandoned => "abandonnée : dépendance à retirer".into(),
+            _ if p.fiche.status.is_empty() => "sans statut".into(),
+            _ => p.fiche.status.clone(),
+        }
+    };
+    let mut fiches = Vec::with_capacity(parsed.len());
+    for p in &parsed {
+        let mut f = p.fiche.clone();
+        f.missing = f
+            .depends_on
+            .iter()
+            .filter_map(|d| match index.get(d.as_str()) {
+                None => Some(format!("{d} (introuvable)")),
+                Some(&j) if parsed[j].status.satisfies(parsed[j].fiche.stop) => None,
+                Some(&j) => Some(format!("{d} ({})", reason(&parsed[j]))),
+            })
+            .collect();
+        f.state = match p.status {
+            Status::Draft => FicheState::Draft,
+            Status::Todo | Status::Unknown if f.missing.is_empty() => FicheState::Ready,
+            Status::Todo | Status::Unknown => FicheState::Waiting,
+            Status::InProgress => FicheState::Running,
+            Status::Blocked | Status::AwaitingDecision => FicheState::Blocked,
+            Status::Done if f.stop => FicheState::ToValidate,
+            Status::Done | Status::Reviewed | Status::Validated => FicheState::Done,
+            Status::Abandoned => FicheState::Abandoned,
+        };
+        if let Some(link) = links.iter().rev().find(|l| l.fiche == f.id) {
+            f.session_id = Some(link.session.clone());
+            // Une session vivante (ou mergée, avant relecture du dépôt) porte la fiche ; après un
+            // échec, la fiche peut repartir.
+            let open = !matches!(link.state, SessionState::Failed);
+            if open && matches!(f.state, FicheState::Ready | FicheState::Waiting) {
+                f.state = FicheState::Running;
+            }
+        }
+        if let Some(m) = &f.milestone
+            && !out.milestones.contains(m)
+        {
+            out.milestones.push(m.clone());
+        }
+        fiches.push(f);
+    }
+    out.fiches = fiches;
+    out
+}
+
+/// Consigne d'une session qui réalise une fiche.
+pub fn fiche_prompt(f: &Fiche) -> String {
+    format!(
+        "Réalise la fiche de tâche `{path}` (identifiant {id} : {title}).\n\n\
+         1. Lis les consignes du dépôt (CLAUDE.md, AGENTS.md), puis la fiche en entier, puis \
+         seulement les documents qu'elle cite. Suis ses étapes à la lettre et ne touche qu'aux \
+         fichiers qu'elle autorise ; ne prends aucune décision de conception qui n'y figure pas.\n\
+         2. Si la fiche est ambiguë ou qu'une information manque, arrête-toi : écris ta question \
+         dans la fiche (section « Questions »), passe son statut à `bloquee`, commite la fiche \
+         seule et attends ma réponse.\n\
+         3. Lance ses vérifications, coche ses critères d'acceptation, remplis son compte rendu, \
+         puis passe la ligne `statut:` de son en-tête à la valeur « faite » du dépôt, dans le \
+         même commit que le code. Merger la PR terminera la fiche.\n\
+         4. Commite, mais ne pousse pas et n'ouvre pas de PR : Koudmen s'en charge. Jamais de \
+         `commit --amend`, de `rebase` ni de `push --force`.",
+        path = f.path,
+        id = f.id,
+        title = f.title,
+    )
+}
+
+/// Ce que la session bureau doit savoir du projet.
+#[derive(Debug, Clone, Default)]
+pub struct BureauContext<'a> {
+    pub sources: &'a [String],
+    pub plan: &'a str,
+    pub dir: &'a str,
+    /// Fiches déjà présentes (identifiant, statut, titre), pour replanifier.
+    pub existing: &'a [Fiche],
+    pub note: Option<&'a str>,
+}
+
+/// Consigne de la session « bureau » : de la documentation au plan et aux fiches, sans coder.
+pub fn bureau_prompt(c: &BureauContext) -> String {
+    let sources = if c.sources.is_empty() {
+        "la documentation du dépôt (README, docs/)".to_owned()
+    } else {
+        c.sources
+            .iter()
+            .map(|s| format!("`{s}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let existing = if c.existing.is_empty() {
+        String::new()
+    } else {
+        let list = c
+            .existing
+            .iter()
+            .take(60)
+            .map(|f| format!("- {} [{}] {}", f.id, f.status, f.title))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let more = c.existing.len().saturating_sub(60);
+        let more = if more > 0 {
+            format!("\n… et {more} autres.")
+        } else {
+            String::new()
+        };
+        format!(
+            "\n\nFiches déjà présentes (ne réécris pas une fiche faite ou en cours : ajoute une \
+             fiche complémentaire) :\n{list}{more}"
+        )
+    };
+    let note = c
+        .note
+        .filter(|n| !n.trim().is_empty())
+        .map(|n| format!("\n\nDemande du porteur : {}", n.trim()))
+        .unwrap_or_default();
+    format!(
+        "Tu es le bureau d'études de Koudmen pour ce projet : tu conçois et tu planifies, tu ne \
+         codes pas.\n\n\
+         1. Lis les consignes du dépôt (CLAUDE.md, AGENTS.md), puis les sources du projet : \
+         {sources}. Explore le code existant si besoin, sans le modifier.\n\
+         2. Pose-moi tes questions avant d'écrire, une à la fois s'il le faut, et attends mes \
+         réponses : je valide les choix qui engagent le produit.\n\
+         3. Écris le plan dans `{plan}` : objectif, jalons (étapes visibles du produit), ordre et \
+         dépendances, décisions de conception déjà prises.\n\
+         4. Écris une fiche par tâche dans `{dir}/`, nommée `<id>-<slug>.md`. Une fiche fait au \
+         plus une demi-journée d'agent. Suis le format des fiches déjà présentes s'il y en a ; \
+         sinon cet en-tête :\n\
+         ---\n\
+         id: \"001\"\n\
+         titre: \"…\"\n\
+         statut: prete\n\
+         depend_de: []\n\
+         jalon: M1\n\
+         arret: false\n\
+         ---\n\
+         puis les sections Objectif, À lire, Décisions déjà prises, Fichiers à créer ou \
+         modifier, Étapes, Vérifications (commandes exactes), Critères d'acceptation, Hors \
+         périmètre. `arret: true` marque une fiche dont je dois valider le résultat avant la \
+         suite. Mets `statut: brouillon` à une fiche qui n'est pas prête.\n\
+         5. Ne touche qu'à `{plan}` et `{dir}/`. Commite, sans pousser : je relis le plan dans \
+         la PR « Plan » que Koudmen ouvre, et la merger vaudra validation.{existing}{note}",
+        plan = c.plan,
+        dir = c.dir.trim_end_matches('/'),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fiche au format d'app-erp (`docs/taches/<lot>/NN-slug.md`).
+    fn erp(id: &str, statut: &str, deps: &str, arret: &str) -> String {
+        format!(
+            "---\nid: {id}\nlot: M00-L01\ntitre: Fiche {id}\ncouche: backend\nmodele: sonnet\n\
+             statut: {statut}\ndepend_de: [{deps}]\npoint_arret: {arret}\nsensible: non\n\
+             auteur: opus\n---\n\n## Objectif\nTexte.\n"
+        )
+    }
+
+    fn files(list: &[(&str, String)]) -> Vec<(String, String)> {
+        list.iter()
+            .map(|(p, t)| (p.to_string(), t.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn reads_app_erp_fiches() {
+        let f = files(&[
+            ("docs/taches/README.md", "# Mode d'emploi\n".into()),
+            (
+                "docs/taches/M00-L01/00-plan.md",
+                "---\nlot: M00-L01\ntitre: Socle\nstatut: publie\n---\n".into(),
+            ),
+            (
+                "docs/taches/M00-L01/01-releve.md",
+                erp("M00-L01-01", "validee", "", "non"),
+            ),
+            (
+                "docs/taches/M00-L01/02-contrat.md",
+                erp("M00-L01-02", "faite", "M00-L01-01", "oui"),
+            ),
+            (
+                "docs/taches/M00-L01/03-regles.md",
+                erp("M00-L01-03", "a_faire", "M00-L01-02", "non"),
+            ),
+            (
+                "docs/taches/M00-L01/04-comparaison.md",
+                erp("M00-L01-04", "a_faire", "M00-L01-01, M00-L01/01", "non"),
+            ),
+            (
+                "docs/taches/M00-L01/05-codes.md",
+                erp("M00-L01-05", "bloquee", "", "non"),
+            ),
+            (
+                "docs/taches/M00-L01/06-ids.md",
+                erp("M00-L01-06", "a_faire", "M00-L01-99", "non"),
+            ),
+            (
+                "docs/taches/M00-L01/preuves/sortie.md",
+                "pas d'en-tête".into(),
+            ),
+        ]);
+        let b = build(&f, "docs/taches", &Format::default(), &[]);
+        let ids: Vec<&str> = b.fiches.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "M00-L01-01",
+                "M00-L01-02",
+                "M00-L01-03",
+                "M00-L01-04",
+                "M00-L01-05",
+                "M00-L01-06"
+            ],
+            "plan, mode d'emploi et preuves écartés"
+        );
+        let state = |id: &str| b.fiches.iter().find(|f| f.id == id).map(|f| f.state);
+        assert_eq!(state("M00-L01-01"), Some(FicheState::Done));
+        assert_eq!(state("M00-L01-02"), Some(FicheState::ToValidate));
+        assert_eq!(state("M00-L01-03"), Some(FicheState::Waiting));
+        assert_eq!(
+            state("M00-L01-04"),
+            Some(FicheState::Ready),
+            "dépendance citée par lot/NN"
+        );
+        assert_eq!(state("M00-L01-05"), Some(FicheState::Blocked));
+        let f3 = &b.fiches[2];
+        assert_eq!(f3.missing, ["M00-L01-02 (à valider : point d'arrêt)"]);
+        assert_eq!(b.fiches[5].missing, ["M00-L01-99 (introuvable)"]);
+        assert_eq!(f3.milestone.as_deref(), Some("M00-L01"));
+        assert_eq!(f3.model.as_deref(), Some("sonnet"));
+        assert!(b.fiches[1].stop);
+        assert_eq!(b.milestones, ["M00-L01"]);
+        assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+    }
+
+    #[test]
+    fn reads_the_roadmap_format_with_comments_and_lists() {
+        let text = "---\nid: 012\ntitre: \"feat(devis): export CSV # filtré\"\n\
+                    statut: prete            # brouillon | prete\n\
+                    depend_de:\n  - 010\n  - '011'\njalon: M2\narret: false\nagent: claude\n\
+                    modele: sonnet\neffort: high\n---\nCorps\n";
+        let p = parse(
+            "docs/taches/012-export.md",
+            "docs/taches",
+            text,
+            &Format::default(),
+        )
+        .expect("fiche");
+        assert_eq!(p.fiche.title, "feat(devis): export CSV # filtré");
+        assert_eq!(p.status, Status::Todo);
+        assert_eq!(p.fiche.status, "prete");
+        assert_eq!(p.fiche.depends_on, ["010", "011"]);
+        assert_eq!(p.fiche.milestone.as_deref(), Some("M2"));
+        assert!(!p.fiche.stop);
+        assert_eq!(p.fiche.effort.as_deref(), Some("high"));
+        assert!(parse("a.md", "", "pas d'en-tête", &Format::default()).is_none());
+        assert!(parse("a.md", "", "---\nid: 1\n", &Format::default()).is_none());
+    }
+
+    #[test]
+    fn custom_format_and_warnings() {
+        let format = Format {
+            statut: Some("etat".into()),
+            jalon: Some("etape".into()),
+            statuts: [("ok".to_owned(), "faite".to_owned())].into(),
+            ..Default::default()
+        };
+        let f = files(&[
+            ("t/1.md", "---\nid: A\netat: ok\netape: E1\n---\n".into()),
+            (
+                "t/2.md",
+                "---\nid: B\netat: todo\ndepend_de: [A]\n---\n".into(),
+            ),
+            ("t/3.md", "---\nid: B\netat: todo\n---\n".into()),
+            ("t/4.md", "---\nid: C\netat: bizarre\n---\n".into()),
+        ]);
+        let b = build(&f, "t", &format, &[]);
+        assert_eq!(b.fiches.len(), 3);
+        assert_eq!(b.fiches[0].state, FicheState::Done);
+        assert_eq!(b.fiches[1].state, FicheState::Ready);
+        assert_eq!(b.fiches[0].milestone.as_deref(), Some("E1"));
+        assert_eq!(b.warnings.len(), 2, "{:?}", b.warnings);
+        assert!(b.warnings[0].contains("double"));
+        assert!(b.warnings[1].contains("bizarre"));
+    }
+
+    #[test]
+    fn sessions_carry_fiches() {
+        let f = files(&[
+            ("t/1.md", "---\nid: A\nstatut: prete\n---\n".into()),
+            ("t/2.md", "---\nid: B\nstatut: prete\n---\n".into()),
+            ("t/3.md", "---\nid: C\nstatut: faite\n---\n".into()),
+        ]);
+        let link = |fiche: &str, session: &str, state| Link {
+            fiche: fiche.into(),
+            session: session.into(),
+            state,
+        };
+        let links = [
+            link("A", "a-1", SessionState::Failed),
+            link("A", "a-2", SessionState::PrOpen),
+            link("B", "b", SessionState::Failed),
+            link("C", "c", SessionState::Done),
+        ];
+        let b = build(&f, "t", &Format::default(), &links);
+        assert_eq!(b.fiches[0].state, FicheState::Running);
+        assert_eq!(b.fiches[0].session_id.as_deref(), Some("a-2"));
+        assert_eq!(
+            b.fiches[1].state,
+            FicheState::Ready,
+            "relançable après échec"
+        );
+        assert_eq!(b.fiches[2].state, FicheState::Done);
+    }
+
+    #[test]
+    fn prompts_name_the_fiche_and_the_rules() {
+        let f = Fiche {
+            id: "M00-L01-03".into(),
+            title: "Règles".into(),
+            path: "docs/taches/M00-L01/03-regles.md".into(),
+            ..Default::default()
+        };
+        let p = fiche_prompt(&f);
+        assert!(p.contains("docs/taches/M00-L01/03-regles.md"));
+        assert!(p.contains("ne pousse pas"));
+        let sources = vec!["docs/besoins".to_owned()];
+        let existing = [Fiche {
+            status: "faite".into(),
+            ..f
+        }];
+        let b = bureau_prompt(&BureauContext {
+            sources: &sources,
+            plan: "docs/PLAN.md",
+            dir: "docs/taches/",
+            existing: &existing,
+            note: Some("ajoute l'export PDF"),
+        });
+        assert!(b.contains("`docs/besoins`"));
+        assert!(b.contains("`docs/taches/`"));
+        assert!(b.contains("M00-L01-03 [faite] Règles"));
+        assert!(b.contains("ajoute l'export PDF"));
+    }
+}

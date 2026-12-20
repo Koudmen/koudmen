@@ -660,6 +660,7 @@ mod tests {
                     projects: vec![],
                     sessions: vec![],
                     goals: vec![],
+                    plans: vec![],
                 };
                 send_line(conn.get_mut(), &snapshot).expect("snapshot");
             }

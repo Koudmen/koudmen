@@ -1,4 +1,4 @@
-//! `koudmen.toml`, versionné à la racine du dépôt : bac à sable, services de dev, relecteur.
+//! `koudmen.toml`, versionné à la racine du dépôt : bac à sable, services de dev, relecteur, mode projet.
 //!
 //! ```toml
 //! [services.postgres]
@@ -25,6 +25,61 @@ pub struct BoxConfig {
     /// Agent relecteur des PR (`[review]`) : sa présence l'active.
     #[serde(default)]
     pub review: Option<Review>,
+    /// Mode projet (`[projet]`) : sources du bureau, plan, fiches.
+    #[serde(default)]
+    pub projet: Option<Projet>,
+}
+
+/// `[projet]` : ce que le bureau lit et écrit, et où sont les fiches.
+///
+/// ```toml
+/// [projet]
+/// sources = ["docs/besoins", "docs/maquette"]
+/// plan = "docs/PLAN.md"
+/// fiches = "docs/taches"
+/// modele_bureau = "opus"
+///
+/// [projet.format]          # facultatif : en-têtes qui diffèrent des noms connus
+/// statut = "etat"
+/// statuts = { ok = "faite" }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Projet {
+    #[serde(default = "Projet::default_sources")]
+    pub sources: Vec<String>,
+    #[serde(default = "Projet::default_plan")]
+    pub plan: String,
+    #[serde(default = "Projet::default_fiches")]
+    pub fiches: String,
+    /// Modèle de la session bureau (le plus fort par défaut).
+    #[serde(default)]
+    pub modele_bureau: Option<String>,
+    #[serde(default)]
+    pub format: koudmen_orchestrator::fiches::Format,
+}
+
+impl Projet {
+    fn default_sources() -> Vec<String> {
+        vec!["docs/besoins".into(), "docs/maquette".into()]
+    }
+    fn default_plan() -> String {
+        "docs/PLAN.md".into()
+    }
+    fn default_fiches() -> String {
+        "docs/taches".into()
+    }
+}
+
+impl Default for Projet {
+    fn default() -> Self {
+        Self {
+            sources: Self::default_sources(),
+            plan: Self::default_plan(),
+            fiches: Self::default_fiches(),
+            modele_bureau: None,
+            format: Default::default(),
+        }
+    }
 }
 
 /// `[review]` : chaque nouveau commit d'une PR est relu par un agent headless.
@@ -149,6 +204,18 @@ scope = "projet"
         );
         assert!(parse("[services.pg]\nimage = \"x\"\nscope = \"partout\"").is_err());
         assert_eq!(parse("").expect("vide"), BoxConfig::default());
+    }
+
+    #[test]
+    fn parses_the_projet_section() {
+        let c =
+            parse("[projet]\nfiches = \"tasks\"\n[projet.format]\nstatuts = { ok = \"faite\" }\n")
+                .expect("configuration");
+        let p = c.projet.expect("[projet]");
+        assert_eq!(p.fiches, "tasks");
+        assert_eq!(p.plan, "docs/PLAN.md", "valeur par défaut");
+        assert_eq!(p.format.statuts["ok"], "faite");
+        assert_eq!(parse("").expect("vide").projet, None);
     }
 
     #[test]

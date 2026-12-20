@@ -28,16 +28,16 @@ visuelle : [`docs/maquette/`](docs/maquette/) (HTML statique ; `session.html` po
 | `koudmen-proto` | Messages typés interface ↔ daemon (JSON, une ligne par message), dossier de données, jeton |
 | `koudmen-store` | SQLite (`sqlx`, sans macros) : projets, sessions, événements ; migrations par `PRAGMA user_version` |
 | `koudmen-agents` | Trait `AgentAdapter` : Claude Code (hooks via `--settings`), catalogue déclaratif `agents.toml` (Codex, Gemini CLI, Aider…), commande générique |
-| `koudmen-git` | Worktrees, diff (CLI `git` ; `gix` plus tard) |
+| `koudmen-git` | Worktrees, diff, lecture de fichiers à une révision (CLI `git` ; `gix` plus tard) |
 | `koudmen-scm` | PR et CI par le CLI `gh` (aucun jeton manipulé), décision d'état testée |
-| `koudmen-orchestrator` | Découpage d'un objectif (consigne, lecture du plan), graphe `petgraph`, ordonnancement |
+| `koudmen-orchestrator` | Découpage d'un objectif (consigne, lecture du plan), graphe `petgraph`, ordonnancement ; fiches du mode projet (`fiches`) |
 | `koudmen-box` | Conteneurs rootless : `koudmen.toml`, images OCI (`oci-client`), bundles, lanceur `libcontainer` (Linux) |
 | `koudmen-daemon` | binaire `koudmend` (tokio) : projets, sessions, worktrees, PTY, hooks, événements |
 | `koudmen-app` | binaire `koudmen` : interface GPUI (Kanban, palette, terminal `alacritty_terminal`) |
 | `koudmen-capture` | Capture PNG d'une page locale par un navigateur sans fenêtre, profil jetable |
 | `koudmen-update` | Dernière release GitHub, téléchargement par `curl`, empreintes `SHA256SUMS.txt` |
 
-Protocole v9, sur une seule adresse TCP locale. Chaque connexion commence par
+Protocole v10, sur une seule adresse TCP locale. Chaque connexion commence par
 `Hello { protocol, token }` : le jeton est dans `<data_dir>/token` (0600), créé par le daemon.
 `data_dir` : `KOUDMEN_DATA_DIR`, sinon `~/Library/Application Support/Koudmen` (macOS),
 `~/.local/share/koudmen` (Linux, WSL2). Sous Windows, l'interface lit le jeton par `wsl.exe`.
@@ -59,6 +59,19 @@ Protocole v9, sur une seule adresse TCP locale. Chaque connexion commence par
   Une fois lancé, l'ordonnanceur (veille d'une seconde) démarre les tâches dont les dépendances
   sont mergées (session Done), dans la limite du parallélisme de l'objectif et de
   `--max-sessions`. Tables `goal` et `task` (migration 4).
+- **Mode projet, 1.6 Bureau** (`ListFiches`, `GetFiche`, `StartFiche`, `StartPlanning`,
+  événement `Plan`, `src/daemon/plan.rs`) : fiches = fichiers `.md` de `[projet].fiches`
+  (`docs/taches` par défaut) dont l'en-tête YAML plat a un `id`, lues dans `origin/<base>` (sinon
+  `<base>`) par `koudmen_git::tree`, au démarrage, à l'ajout du projet, sur `refresh` (après
+  `git fetch`) et après chaque merge. Format d'app-erp lu tel quel (lot = jalon, `point_arret`,
+  statuts `a_faire`…`validee`, dépendances citées par id, `lot/NN`…) ; `[projet.format]` pour
+  d'autres noms. Dépendance satisfaite : `relue`, `validee`, ou `faite` sans point d'arrêt. La base
+  ne garde que le lien session → fiche (colonnes `fiche`, `planning` de `session`, migration 7).
+  `StartFiche` refuse une fiche qui n'est pas prête ; worktree tiré de la référence lue, consigne
+  `fiches::fiche_prompt` (l'agent commite sans pousser, passe la fiche à `faite` dans le même
+  commit). `StartPlanning` : une session bureau à la fois, titre « Plan », consigne
+  `fiches::bureau_prompt` (sources, plan, fiches existantes, sans coder), modèle
+  `[projet].modele_bureau` ou `opus` pour Claude Code. CLI `koudmend fiche list|show|start|plan`.
 - **Services de dev** (koudmen-box, Linux et WSL2) : `koudmen.toml` du worktree déclare
   `[services.<nom>]` (image, port, env, `scope = "worktree" | "projet"`). La session naît en
   Preparing : images tirées (`oci-client`, plateforme Linux, couches aplaties en cache sous
@@ -167,7 +180,7 @@ Paquets (cargo-packager, config dans `crates/koudmen-app/Cargo.toml`) : `koudmen
 tourne dans WSL2 (archive `koudmend-x86_64-unknown-linux-gnu.tar.gz`).
 
 À venir, d'après `docs/ARCHITECTURE.md` (ne pas implémenter avant l'étape concernée) :
-mode projet (1.6 bureau : documentation → plan et fiches ; 1.7 pilote : enchaînement sans clic ;
+mode projet (1.6 bureau : vue Plan et nouveau projet depuis un dossier restent à faire ; 1.7 pilote : enchaînement sans clic ;
 1.8 tableau de bord à distance et publication validée), essayé sur app-erp à chaque version ;
 réseau isolé par `pasta` (sortie restreinte du bac à sable), `koudmen-scm` (`octocrab`,
 Azure DevOps), agent relecteur avant PR. Le document nomme la crate
