@@ -1,9 +1,12 @@
 # Mode projet de bout en bout
 
-> **Disponible en partie.** Cette page décrit le parcours complet, avec la version qui apporte
-> chaque étape. La 1.6 (publiée) couvre les étapes 1 à 4. Les étapes 5 et 6 (enchaînement sans
-> clic) arrivent avec la **1.7**, à paraître ; le tableau de bord à distance et la publication,
-> avec la **1.8**.
+> **Nouveau, à essayer avec prudence.** Le parcours complet est disponible : étapes 1 à 4 depuis la
+> 1.6, étapes 5 et 6 (enchaînement sans clic) depuis la 1.7, étapes 7 et 8 (tableau de bord sur
+> GitHub, publication) depuis la **1.8**.
+>
+> Le pilote, le tableau de bord et la publication ont été testés avec un faux agent et un faux
+> GitHub, pas encore avec le vrai Claude Code sur un projet réel : commence avec des plafonds bas et
+> `validation = "chaque-fiche"`.
 
 Le mode projet confie un **projet entier** à Koudmen. Tu fournis tes besoins, tes documents et tes
 maquettes ; Koudmen en tire un plan et des **fiches** de tâches, des agents les développent un par
@@ -63,7 +66,7 @@ fiches = "docs/taches"
 ```
 
 Réglages facultatifs : `modele_bureau = "fable"` (modèle de la session bureau, Opus par défaut),
-`[projet.format]` (voir plus bas). À partir de la 1.7 : `validation` et `fusion`
+`[projet.format]` (voir plus bas). Depuis la 1.7 : `validation` et `fusion`
 (étape 5).
 
 Pour essayer avec le projet d'exemple :

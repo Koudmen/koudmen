@@ -53,8 +53,6 @@ mergée, la session passe en Terminé et le worktree est nettoyé.
 
 ## Laisser Koudmen en arrière-plan
 
-_À paraître dans la version qui suit la 1.6.0._
-
 Ferme la fenêtre : les agents continuent et Koudmen reste dans la zone de notification (Windows,
 Linux) ou la barre des menus (macOS). Son icône :
 

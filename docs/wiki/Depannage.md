@@ -14,8 +14,6 @@ L'interface réessaie chaque seconde. Vérifie que le daemon tourne :
 
 ## Linux : pas d'icône système, et fermer la fenêtre quitte Koudmen
 
-_Icône système : à paraître dans la version qui suit la 1.6.0._
-
 GNOME n'a pas de zone de notification d'origine : installe l'extension « AppIndicator and
 KStatusNotifierItem Support » (déjà là sous Ubuntu). Sans elle, Koudmen quitte à la fermeture de la
 fenêtre, pour ne pas tourner sans que tu le voies ; les agents continuent dans le daemon.

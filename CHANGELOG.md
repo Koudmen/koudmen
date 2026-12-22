@@ -3,7 +3,15 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
-## [Non publié] — 1.8 « À distance »
+## [1.8.0] — 2026-12-22
+
+Mode projet, 1.8 « À distance » : suivre et commander le pilote depuis GitHub, puis publier une
+version après ta validation.
+
+**À savoir** : le tableau de bord et la publication ont été testés de bout en bout avec un faux agent
+et un faux GitHub, pas encore avec de vraies issues ni une vraie release. Le pilote n'a pas non plus
+encore tourné avec le vrai Claude Code sur un projet réel. GitHub ne te notifie pas des commentaires
+que Koudmen écrit avec ton propre compte, sauf si tu actives l'option par courriel.
 
 ### Ajouté
 
@@ -14,7 +22,16 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - **Publication d'une version** : une fiche `publication: oui` (ou un numéro) prépare la PR de
   version et le CHANGELOG ; une fois validée par toi, Koudmen merge, crée le tag et la release.
 
-## [Non publié] — 1.7 « Pilote »
+## [1.7.0] — 2026-12-22
+
+Mode projet, 1.7 « Pilote » : Koudmen enchaîne les fiches sans clic, et vit en arrière-plan avec son
+icône système.
+
+**À savoir** : le pilote a été testé de bout en bout avec un faux agent et un faux GitHub, pas encore
+avec le vrai Claude Code sur un projet réel. Pour un premier essai, garde des plafonds bas
+(`[pilote]`) et `validation = "chaque-fiche"`. L'icône système a été essayée sous Linux (X11, zone de
+notification simulée) ; sous Windows et macOS elle est compilée, mais n'a pas encore été vue à
+l'écran.
 
 ### Ajouté
 

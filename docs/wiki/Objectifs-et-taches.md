@@ -33,5 +33,4 @@ interactif et utilisent ton abonnement.
 
 ## Et pour un projet entier ?
 
-Le [mode projet](Mode-projet), prévu pour les versions 1.6 à 1.8, part de tes besoins et
-maquettes, écrit un plan et des fiches, et enchaîne les tâches seul jusqu'à la publication.
+Le [mode projet](Mode-projet) part de tes besoins et maquettes, écrit un plan et des fiches, et enchaîne les tâches seul jusqu'à la publication.
