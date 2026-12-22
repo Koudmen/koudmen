@@ -6,6 +6,7 @@
 //! les tâches à la main.
 
 pub mod fiches;
+pub mod pilote;
 
 use std::collections::HashMap;
 

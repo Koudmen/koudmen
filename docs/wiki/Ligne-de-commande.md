@@ -20,6 +20,10 @@ koudmend fiche list [--refresh]              fiches du projet et leur état (mod
 koudmend fiche show <id>                     texte d'une fiche
 koudmend fiche start <id> [--wait]           lance une session sur une fiche prête
 koudmend fiche plan [--note N] [--wait]      lance la session bureau (plan et fiches)
+koudmend pilot on|pause|off [projet]         enchaîne les fiches prêtes, sans clic (1.7)
+koudmend pilot status [projet] [--wait]      où il en est ; --wait : jusqu'à ce qu'il t'attende
+koudmend pilot valider [<jalon|fiche|plan>]  valide ce qui attend (la PR est mergée)
+koudmend pilot corriger <texte>              demande de nouvelles fiches au bureau
 koudmend update [--check]                    installe la dernière version du daemon (Linux, WSL2)
 koudmend restart                             redémarre le daemon
 koudmend service install|uninstall           démarre koudmend avec ta session (systemd --user)

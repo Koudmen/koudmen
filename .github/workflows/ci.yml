@@ -15,7 +15,9 @@ env:
 jobs:
   check:
     name: Vérifications (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    # GitHub manque souvent de machines macOS arm64 et annule le job après 15 minutes : la CI
+    # tourne sur Intel. Le nom du job ne change pas, la protection de `main` l'exige.
+    runs-on: ${{ matrix.os == 'macos-latest' && 'macos-15-intel' || matrix.os }}
     strategy:
       fail-fast: false
       matrix:

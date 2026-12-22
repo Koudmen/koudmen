@@ -349,6 +349,19 @@ privé.
 - **Bureau en boucle** : une question bloquante ou une fiche `bloquee` peut relancer la session
   bureau pour replanifier ; sa PR « Plan » est toujours validée par toi.
 
+Réalisé dans la 1.7, avec ces précisions :
+
+- Les réglages sont lus dans la branche de base, jamais dans le worktree : un agent ne peut pas
+  élargir ses permissions. Une PR qui touche `koudmen.toml`, `.github/`, `.claude/` ou `CODEOWNERS`
+  attend ta validation.
+- Les validations (fiches, jalons) sont gardées dans la base du daemon, pas écrites dans les fiches.
+- Un dialogue de permission est refusé d'office (`denyInsteadOfPrompting`) : l'agent continue sans
+  la commande ou pose sa question dans la fiche.
+- Merge avec `--match-head-commit` : ce qui a été vérifié est ce qui est mergé.
+- Pas fait : plafond de sessions par jour (redondant avec les fiches), réglages dans l'interface,
+  replanification automatique sur une fiche bloquée (« Corriger… » lance le bureau à la demande),
+  captures automatiques en fin de jalon.
+
 #### 1.8 — À distance et publication
 
 - **Tableau de bord GitHub** : une issue épinglée par projet (créée par `gh`), tenue à jour par le

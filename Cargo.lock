@@ -3245,6 +3245,7 @@ version = "1.6.0"
 dependencies = [
  "flate2",
  "koudmen-orchestrator",
+ "koudmen-proto",
  "libcontainer",
  "nix 0.30.1",
  "oci-client",
@@ -3266,6 +3267,7 @@ name = "koudmen-daemon"
 version = "1.6.0"
 dependencies = [
  "base64 0.22.1",
+ "chrono",
  "koudmen-agents",
  "koudmen-box",
  "koudmen-capture",

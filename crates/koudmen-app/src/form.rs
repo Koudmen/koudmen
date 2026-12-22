@@ -53,6 +53,8 @@ pub enum FormKind {
     Task,
     /// Agent, modèle et effort d'une session en cours.
     SwitchAgent,
+    /// Corrections demandées au bureau sur un jalon (mode pilote).
+    Correct,
     /// Machine distante (destination SSH).
     AddHost,
 }

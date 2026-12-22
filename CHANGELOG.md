@@ -3,6 +3,33 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié] — 1.7 « Pilote »
+
+### Ajouté
+
+- **Pilote** (« Piloter » dans la vue Plan, `koudmend pilot on|pause|off|status|valider|corriger`) :
+  Koudmen enchaîne les fiches prêtes sans clic. Il lance l'agent, le relance s'il s'arrête avant la
+  fin, ouvre la PR, renvoie les échecs de CI et les remarques du relecteur, merge, puis passe à la
+  fiche suivante. Il t'attend à la fin de chaque jalon, sur les points d'arrêt et sur les questions
+  des agents, avec une notification.
+- **Réglages du pilote** dans `koudmen.toml`, lus dans la branche de base : `[projet].validation`
+  (`jalons`, `chaque-fiche`, `publication`), `[projet].fusion` (`squash`, `merge`, `rebase`),
+  `[agent]` (mode de permission et commandes permises), `[pilote]` (parallélisme, plafonds de
+  fiches et de tokens par jour, essais par fiche, commande de test).
+- **Limite d'usage** : le pilote attend l'heure de reprise annoncée par Claude Code et relance
+  l'agent seul.
+- Une PR qui exige une approbation (`CODEOWNERS`, règle du dépôt) attend ton action au lieu d'être
+  annoncée « prête à merger ».
+
+### Modifié
+
+- **L'agent ne pousse plus** : Koudmen pousse ses commits à la fin de chaque tour (jamais de force),
+  y compris pour les corrections. Un conflit se résout en mergeant la base, plus par un rebase.
+- Une vérification de CI **annulée** (aucune machine libre, arrêt à la main) n'est plus traitée
+  comme un échec : l'agent n'est pas relancé, la session te demande de la relancer sur GitHub.
+- « Merger » suit `[projet].fusion` (toujours squash par défaut).
+- `[review]` est lu dans la branche de base du projet, sinon dans le worktree.
+
 ## [1.6.0] — 2026-12-20
 
 Mode projet, 1.6 « Bureau » : des besoins au plan et aux fiches, puis chaque fiche lancée depuis

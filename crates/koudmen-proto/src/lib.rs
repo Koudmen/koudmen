@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 /// Version du protocole, vérifiée à la connexion.
-pub const PROTOCOL_VERSION: u32 = 10;
+pub const PROTOCOL_VERSION: u32 = 11;
 
 /// Projet réservé des sessions hors projet : chacune dans son propre dossier, sans Git.
 pub const FREE_PROJECT: &str = "_libre";
@@ -161,6 +161,11 @@ pub enum Request {
         note: Option<String>,
         cols: u16,
         rows: u16,
+    },
+    /// Mode pilote d'un projet : Koudmen enchaîne ses fiches sans clic. Réponse : [`Response::Plan`].
+    Pilot {
+        project_id: String,
+        action: PilotAction,
     },
     /// Contenu de `koudmen.toml` du projet (vide s'il n'y en a pas).
     GetBoxConfig {
@@ -464,7 +469,119 @@ pub struct Plan {
     /// Dernière session bureau du projet (qui écrit plan et fiches).
     #[serde(default)]
     pub planning_session: Option<String>,
+    /// Mode pilote (1.7) : où en est l'enchaînement des fiches.
+    #[serde(default)]
+    pub pilot: Pilot,
     pub read_at: u64,
+}
+
+/// Ce que tu valides toi-même (`[projet].validation`). La publication l'est toujours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Validation {
+    /// Chaque PR de fiche, avant son merge.
+    ChaqueFiche,
+    /// Chaque jalon, et les fiches à point d'arrêt.
+    #[default]
+    Jalons,
+    /// Seulement les fiches à point d'arrêt et la publication.
+    Publication,
+}
+
+/// Façon de merger une PR (`[projet].fusion`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MergeMethod {
+    #[default]
+    Squash,
+    Merge,
+    Rebase,
+}
+
+/// Ordre donné au pilote d'un projet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum PilotAction {
+    /// Enchaîne les fiches (ou reprend après une pause).
+    On,
+    /// Rend la main : plus rien n'est lancé, ouvert ni mergé sans toi.
+    Off,
+    /// Laisse finir les tours en cours, n'en démarre plus.
+    Pause,
+    /// Valide le jalon en attente ou, avec `id`, une fiche (sa PR est mergée) ; `plan` : la PR
+    /// de la session bureau.
+    Validate {
+        #[serde(default)]
+        id: Option<String>,
+    },
+    /// Demande des corrections : la session bureau en fait de nouvelles fiches.
+    Correct { text: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PilotStatus {
+    #[default]
+    Off,
+    Running,
+    Paused,
+    /// Un jalon ou une fiche attend ta validation, et rien d'autre n'avance.
+    Validation,
+    /// Une question attend ta réponse, et rien d'autre n'avance.
+    Question,
+    /// Plafond du jour atteint.
+    Capped,
+    /// Limite d'usage de l'abonnement : reprise à `resume_at`.
+    Quota,
+    /// Plus de fiche prête.
+    Idle,
+}
+
+/// Ce que le pilote attend de toi.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PilotQuestion {
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// Fiche concernée ; `plan` pour la session bureau.
+    pub fiche: String,
+    pub text: String,
+    /// `PilotAction::Validate` y répond (la PR est alors mergée) ; sinon, réponds à l'agent.
+    #[serde(default)]
+    pub can_validate: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Pilot {
+    pub status: PilotStatus,
+    /// Précision à afficher (motif d'arrêt, plafond, erreur).
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// Jalon en cours.
+    #[serde(default)]
+    pub milestone: Option<String>,
+    /// Jalon terminé (ou à court de fiches) qui attend ta validation.
+    #[serde(default)]
+    pub awaiting: Option<String>,
+    #[serde(default)]
+    pub questions: Vec<PilotQuestion>,
+    /// Fiches lancées et tokens consommés aujourd'hui (hors lectures du cache), et plafonds.
+    #[serde(default)]
+    pub fiches_today: u32,
+    #[serde(default)]
+    pub fiches_max: Option<u32>,
+    #[serde(default)]
+    pub tokens_today: u64,
+    #[serde(default)]
+    pub tokens_max: Option<u64>,
+    /// Reprise prévue après une limite d'usage (secondes Unix).
+    #[serde(default)]
+    pub resume_at: Option<u64>,
+}
+
+impl Pilot {
+    pub fn is_on(&self) -> bool {
+        self.status != PilotStatus::Off
+    }
 }
 
 impl Plan {
@@ -552,6 +669,9 @@ pub struct SessionSummary {
     /// Session « bureau » : écrit plan et fiches, sans coder.
     #[serde(default)]
     pub planning: bool,
+    /// Corrections demandées à l'agent par le pilote (voir `[pilote].essais_par_fiche`).
+    #[serde(default)]
+    pub fixes: u32,
 }
 
 /// Un message de la conversation de l'agent : `user`, `assistant` ou `tool`.
@@ -639,6 +759,12 @@ impl Usage {
     pub fn total(&self) -> u64 {
         self.input + self.output + self.cache_read + self.cache_write
     }
+
+    /// Tokens comptés dans les plafonds : les lectures du cache, relues à chaque tour, les
+    /// noieraient.
+    pub fn counted(&self) -> u64 {
+        self.input + self.output + self.cache_write
+    }
 }
 
 /// État de la CI d'une PR.
@@ -667,6 +793,9 @@ pub struct PullRequest {
     /// Vérifications en échec.
     #[serde(default)]
     pub failed: Vec<String>,
+    /// Vérifications annulées ou jamais lancées, quand plus rien ne tourne.
+    #[serde(default)]
+    pub cancelled: Vec<String>,
     #[serde(default)]
     pub approved: bool,
     #[serde(default)]
@@ -676,6 +805,12 @@ pub struct PullRequest {
     pub comments: u32,
     #[serde(default)]
     pub conflicts: bool,
+    /// Une approbation humaine est exigée par le dépôt et manque encore.
+    #[serde(default)]
+    pub review_required: bool,
+    /// Le dépôt exige une branche à jour, et celle-ci est en retard sur sa base.
+    #[serde(default)]
+    pub behind: bool,
     /// Commit de tête de la branche.
     #[serde(default)]
     pub head: String,
@@ -865,6 +1000,7 @@ mod tests {
             previews: Vec::new(),
             fiche: None,
             planning: false,
+            fixes: 0,
         }
     }
 
@@ -961,6 +1097,22 @@ mod tests {
             Request::RemoveGoal { id: "g".into() },
             Request::GetBoxConfig {
                 project_id: "api".into(),
+            },
+            Request::Pilot {
+                project_id: "api".into(),
+                action: PilotAction::On,
+            },
+            Request::Pilot {
+                project_id: "api".into(),
+                action: PilotAction::Validate {
+                    id: Some("012".into()),
+                },
+            },
+            Request::Pilot {
+                project_id: "api".into(),
+                action: PilotAction::Correct {
+                    text: "Le total est faux".into(),
+                },
             },
             Request::Hook {
                 session_id: "a".into(),

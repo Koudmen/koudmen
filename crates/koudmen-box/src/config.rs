@@ -28,6 +28,71 @@ pub struct BoxConfig {
     /// Mode projet (`[projet]`) : sources du bureau, plan, fiches.
     #[serde(default)]
     pub projet: Option<Projet>,
+    /// Permissions de l'agent dans les sessions de fiche (`[agent]`).
+    #[serde(default)]
+    pub agent: Agent,
+    /// Mode pilote (`[pilote]`) : parallélisme et plafonds.
+    #[serde(default)]
+    pub pilote: Pilote,
+}
+
+/// `[agent]` : ce que l'agent d'une fiche peut faire sans demander.
+///
+/// ```toml
+/// [agent]
+/// permission_mode = "acceptEdits"   # ou dontAsk, auto, bypassPermissions (avec [sandbox])
+/// commandes = ["npm test", "npm run lint"]
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Agent {
+    #[serde(default)]
+    pub permission_mode: Option<String>,
+    /// Commandes autorisées, avec tous leurs arguments.
+    #[serde(default)]
+    pub commandes: Vec<String>,
+}
+
+/// Modes de permission acceptés dans `[agent]`.
+pub const PERMISSION_MODES: &[&str] = &["acceptEdits", "dontAsk", "auto", "bypassPermissions"];
+
+/// `[pilote]` : enchaînement des fiches sans clic.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Pilote {
+    /// Fiches en cours en même temps, au plus.
+    #[serde(default = "Pilote::default_parallelisme")]
+    pub parallelisme: usize,
+    #[serde(default)]
+    pub fiches_par_jour: Option<u32>,
+    /// Tokens par jour, hors lectures du cache.
+    #[serde(default)]
+    pub tokens_par_jour: Option<u64>,
+    /// Corrections demandées à l'agent, au plus, avant de te poser la question.
+    #[serde(default = "Pilote::default_essais")]
+    pub essais_par_fiche: u32,
+    /// Commande lancée dans le worktree avant d'ouvrir la PR (elle doit réussir).
+    #[serde(default)]
+    pub test: Option<String>,
+}
+
+impl Pilote {
+    fn default_parallelisme() -> usize {
+        1
+    }
+    fn default_essais() -> u32 {
+        3
+    }
+}
+
+impl Default for Pilote {
+    fn default() -> Self {
+        Self {
+            parallelisme: Self::default_parallelisme(),
+            fiches_par_jour: None,
+            tokens_par_jour: None,
+            essais_par_fiche: Self::default_essais(),
+            test: None,
+        }
+    }
 }
 
 /// `[projet]` : ce que le bureau lit et écrit, et où sont les fiches.
@@ -54,6 +119,12 @@ pub struct Projet {
     /// Modèle de la session bureau (le plus fort par défaut).
     #[serde(default)]
     pub modele_bureau: Option<String>,
+    /// Ce que tu valides toi-même en mode pilote.
+    #[serde(default)]
+    pub validation: koudmen_proto::Validation,
+    /// Façon de merger les PR.
+    #[serde(default)]
+    pub fusion: koudmen_proto::MergeMethod,
     #[serde(default)]
     pub format: koudmen_orchestrator::fiches::Format,
 }
@@ -77,6 +148,8 @@ impl Default for Projet {
             plan: Self::default_plan(),
             fiches: Self::default_fiches(),
             modele_bureau: None,
+            validation: Default::default(),
+            fusion: Default::default(),
             format: Default::default(),
         }
     }
@@ -158,6 +231,17 @@ pub fn parse(text: &str) -> Result<BoxConfig, String> {
             return Err(format!("koudmen.toml : [services.{name}] sans image"));
         }
     }
+    if let Some(mode) = &config.agent.permission_mode
+        && !PERMISSION_MODES.contains(&mode.as_str())
+    {
+        return Err(format!(
+            "koudmen.toml : [agent].permission_mode « {mode} » inconnu ({})",
+            PERMISSION_MODES.join(", ")
+        ));
+    }
+    if config.pilote.parallelisme == 0 {
+        return Err("koudmen.toml : [pilote].parallelisme vaut au moins 1".into());
+    }
     Ok(config)
 }
 
@@ -216,6 +300,44 @@ scope = "projet"
         assert_eq!(p.plan, "docs/PLAN.md", "valeur par défaut");
         assert_eq!(p.format.statuts["ok"], "faite");
         assert_eq!(parse("").expect("vide").projet, None);
+    }
+
+    #[test]
+    fn parses_the_pilot_sections() {
+        use koudmen_proto::{MergeMethod, Validation};
+        let c = parse(
+            r#"
+[projet]
+validation = "chaque-fiche"
+fusion = "merge"
+
+[agent]
+permission_mode = "acceptEdits"
+commandes = ["npm test"]
+
+[pilote]
+parallelisme = 2
+fiches_par_jour = 10
+tokens_par_jour = 5_000_000
+"#,
+        )
+        .expect("configuration");
+        let p = c.projet.expect("[projet]");
+        assert_eq!(
+            (p.validation, p.fusion),
+            (Validation::ChaqueFiche, MergeMethod::Merge)
+        );
+        assert_eq!(c.agent.commandes, ["npm test"]);
+        assert_eq!(
+            (c.pilote.parallelisme, c.pilote.essais_par_fiche),
+            (2, 3),
+            "essais par défaut"
+        );
+        assert_eq!(c.pilote.tokens_par_jour, Some(5_000_000));
+        assert_eq!(Pilote::default(), parse("").expect("vide").pilote);
+        assert!(parse("[agent]\npermission_mode = \"yolo\"").is_err());
+        assert!(parse("[pilote]\nparallelisme = 0").is_err());
+        assert!(parse("[projet]\nvalidation = \"jamais\"").is_err());
     }
 
     #[test]
