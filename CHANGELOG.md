@@ -20,6 +20,12 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
   l'agent seul.
 - Une PR qui exige une approbation (`CODEOWNERS`, règle du dépôt) attend ton action au lieu d'être
   annoncée « prête à merger ».
+- **Koudmen en arrière-plan** : une icône dans la zone de notification (Windows, Linux) ou la barre
+  des menus (macOS). Fermer la fenêtre ne quitte plus : Koudmen reste abonné au daemon et continue
+  d'annoncer les agents qui attendent. L'icône porte un point rouge quand l'un d'eux attend, résume
+  les sessions, rouvre la fenêtre là où elle en était, ou quitte. Sur un bureau Linux sans zone de
+  notification, fermer la fenêtre quitte, comme avant.
+- **Une seule application à la fois** : relancer Koudmen rouvre la fenêtre de celui qui tourne.
 
 ### Modifié
 
@@ -29,6 +35,13 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
   comme un échec : l'agent n'est pas relancé, la session te demande de la relancer sur GitHub.
 - « Merger » suit `[projet].fusion` (toujours squash par défaut).
 - `[review]` est lu dans la branche de base du projet, sinon dans le worktree.
+
+### Corrigé
+
+- **Linux** : l'application ne montrait aucune fenêtre (affichages X11 et Wayland absents de la
+  compilation, dans les paquets de la 1.6.0 aussi).
+- Une session affichée au moment de fermer la fenêtre est annoncée comme les autres quand elle
+  attend.
 
 ## [1.6.0] — 2026-12-20
 

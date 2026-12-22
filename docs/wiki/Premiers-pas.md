@@ -51,6 +51,23 @@ Quand le travail te convient : « Ouvrir la PR ». Koudmen pousse la branche et 
 puis suit la CI et les commentaires : voir [PR, CI et relecteur](PR-CI-et-relecteur). Une fois
 mergée, la session passe en Terminé et le worktree est nettoyé.
 
+## Laisser Koudmen en arrière-plan
+
+_À paraître dans la version qui suit la 1.6.0._
+
+Ferme la fenêtre : les agents continuent et Koudmen reste dans la zone de notification (Windows,
+Linux) ou la barre des menus (macOS). Son icône :
+
+- porte un **point rouge** quand un agent attend ta réponse, en plus de la notification ;
+- résume les sessions (« 1 en attente de toi, 2 en cours ») dans son infobulle et son menu ;
+- **rouvre la fenêtre** : clic gauche sous Windows et Linux, « Ouvrir Koudmen » dans le menu partout.
+  Relancer Koudmen fait de même ;
+- **quitte** l'application par « Quitter Koudmen ». Les agents, eux, continuent dans le daemon.
+
+Sous Windows, l'icône peut être rangée derrière la flèche ^ de la barre des tâches : fais-la glisser
+à côté de l'heure pour la garder visible. Bureau Linux sans zone de notification : voir
+[Dépannage](Depannage).
+
 ## Arrêter, reprendre, retirer
 
 - **Arrêter** : l'agent s'arrête, la session est reprenable (la conversation Claude Code reprend

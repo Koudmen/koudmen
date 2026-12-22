@@ -3,20 +3,20 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod background;
 mod board;
 mod client;
 mod form;
 mod hosts;
+mod instance;
 mod palette;
 mod plan;
 mod terminal;
 mod theme;
+mod tray;
 mod update;
 
-use gpui::{
-    App, Bounds, KeyBinding, TitlebarOptions, WindowBounds, WindowOptions, actions, prelude::*, px,
-    size,
-};
+use gpui::{App, KeyBinding, actions};
 use koudmen_proto::DEFAULT_ADDR;
 
 actions!(koudmen, [Quit]);
@@ -27,31 +27,19 @@ fn main() {
         return;
     }
     let addr = std::env::var("KOUDMEN_ADDR").unwrap_or_else(|_| DEFAULT_ADDR.to_owned());
-    gpui_platform::application().run(move |cx: &mut App| {
+    let (commands, received) = async_channel::unbounded();
+    // Koudmen tourne déjà, peut-être sans fenêtre : on lui demande de se montrer.
+    if !instance::acquire(&addr, commands.clone()) {
+        eprintln!("koudmen : déjà ouvert, sa fenêtre est affichée");
+        return;
+    }
+    let app = gpui_platform::application();
+    // macOS : clic sur l'icône du Dock, ou nouveau lancement depuis le Finder.
+    app.on_reopen(background::show);
+    app.run(move |cx: &mut App| {
         cx.set_app_identity("io.github.koudmen", "Koudmen");
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
         cx.on_action(|_: &Quit, cx| cx.quit());
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
-        let bounds = Bounds::centered(None, size(px(1200.), px(780.)), cx);
-        let opened = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Koudmen".into()),
-                    ..Default::default()
-                }),
-                app_id: Some("io.github.koudmen".into()),
-                ..Default::default()
-            },
-            |window, cx| cx.new(|cx| app::Koudmen::new(addr, window, cx)),
-        );
-        cx.spawn(async move |cx| {
-            if let Err(err) = opened.await {
-                eprintln!("koudmen : ouverture de la fenêtre impossible : {err:#}");
-                cx.update(|cx| cx.quit());
-            }
-        })
-        .detach();
-        cx.activate(true);
+        background::start(addr, commands, received, cx);
     });
 }

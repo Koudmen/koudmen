@@ -158,6 +158,14 @@ Protocole v11, sur une seule adresse TCP locale. Chaque connexion commence par
   WSL2 relaie `localhost`, et n'a en général pas de navigateur. `GetConversation` : messages
   `user`/`assistant`/outils lus dans le transcript de Claude Code (`transcript_messages`), sans
   changer de mode : `claude` reste interactif dans son PTY (pas de `stream-json`).
+- **Arrière-plan** (`src/background.rs`, `tray.rs`, `instance.rs` de l'interface) : la vue
+  `Koudmen` survit à sa fenêtre (`QuitMode::Explicit`) ; `background::show` la remet dans une
+  nouvelle. Icône système : `tray-icon` (Windows, macOS, sur le fil de l'interface), `ksni` (Linux,
+  D-Bus, sans GTK). Sans icône visible, fermer la fenêtre quitte. Instance unique par adresse de
+  daemon : verrou `interface*.lock` et port local `interface*.port` du dossier de données ; une
+  interface de développement lancée pendant que l'installée tourne montre donc l'installée (la
+  quitter, ou changer `KOUDMEN_ADDR` ou `KOUDMEN_DATA_DIR`). La mise à jour rend le verrou avant de
+  relancer.
 - **Hôtes distants** : l'interface joint le daemon d'une autre machine Linux par SSH
   (`Client::ssh`) : tunnel `ssh -T -L <port libre>:127.0.0.1:47321 … 'cat > /dev/null'` (entrée
   standard en tube : ssh s'arrête avec l'interface, même plantée ; `Client::close` au changement
@@ -245,7 +253,8 @@ cargo run -p koudmen-app                        # interface
 - **Captures de l'interface** (sans écran, sans daemon, état de démonstration) :
   `cargo test -p koudmen-app snapshots -- --ignored` écrit des PNG dans `target/snapshots/`
   (macOS : rendu Metal hors écran). À regarder après toute modification visuelle.
-- **Linux** : GPUI demande les paquets listés dans `.github/workflows/ci.yml`.
+- **Linux** : GPUI demande les paquets listés dans `.github/workflows/ci.yml`, et ses fonctionnalités
+  `x11` et `wayland` : sans elles, l'application compile et tourne, mais sans fenêtre.
 - **macOS** : Xcode suffit. `gpui_platform` a la fonctionnalité `runtime_shaders` : les shaders
   Metal sont compilés au lancement, pas besoin du Metal Toolchain au build (ni en CI).
 
