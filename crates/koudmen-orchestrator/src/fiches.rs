@@ -244,6 +244,12 @@ pub fn parse(path: &str, dir: &str, text: &str, format: &Format) -> Option<Parse
             rel.rsplit_once('/').map(|(d, _)| d.to_owned())
         });
     let stop = yes(fm.first(&Format::names(&format.arret, &["arret", "point_arret"])));
+    let publication = fm.first(&["publication"]).and_then(|v| {
+        if yes(Some(v)) {
+            return Some(String::new());
+        }
+        crate::publication::parse(v).map(|_| v.to_owned())
+    });
     let opt = |k: &[&str]| fm.first(k).map(str::to_owned);
     Some(Parsed {
         status: format.status(&status_value),
@@ -256,7 +262,9 @@ pub fn parse(path: &str, dir: &str, text: &str, format: &Format) -> Option<Parse
             state: FicheState::Waiting,
             depends_on,
             missing: Vec::new(),
-            stop,
+            // Rien n'est publié sans ta validation.
+            stop: stop || publication.is_some(),
+            publication,
             agent: opt(&["agent"]),
             model: opt(&["modele", "model"]),
             effort: opt(&["effort"]),
@@ -530,7 +538,10 @@ pub fn bureau_prompt(c: &BureauContext) -> String {
          puis les sections Objectif, À lire, Décisions déjà prises, Fichiers à créer ou \
          modifier, Étapes, Vérifications (commandes exactes), Critères d'acceptation, Hors \
          périmètre. `arret: true` marque une fiche dont je dois valider le résultat avant la \
-         suite. Mets `statut: brouillon` à une fiche qui n'est pas prête.\n\
+         suite. `publication: oui` (ou un numéro de version) marque celle qui prépare une \
+         version : une seule tâche, numéro et CHANGELOG, dépendant de tout ce que la version \
+         contient ; mets-en une à la fin du dernier jalon si le projet se publie. Mets \
+         `statut: brouillon` à une fiche qui n'est pas prête.\n\
          5. Ne touche qu'à `{plan}` et `{dir}/`. Commite, sans pousser : je relis le plan dans \
          la PR « Plan » que Koudmen ouvre, et la merger vaudra validation.{existing}{note}",
         plan = c.plan,
@@ -555,6 +566,20 @@ mod tests {
         list.iter()
             .map(|(p, t)| (p.to_string(), t.clone()))
             .collect()
+    }
+
+    #[test]
+    fn publication_always_stops() {
+        let read = |v: &str| {
+            let text = format!("---\nid: 9\nstatut: prete\npublication: {v}\n---\n");
+            let p = parse("docs/taches/9.md", "docs/taches", &text, &Format::default());
+            p.map(|p| (p.fiche.publication, p.fiche.stop))
+                .expect("fiche")
+        };
+        assert_eq!(read("oui"), (Some(String::new()), true));
+        assert_eq!(read("1.2.0"), (Some("1.2.0".into()), true));
+        assert_eq!(read("non"), (None, false));
+        assert_eq!(read("2026-12-20"), (None, false));
     }
 
     #[test]

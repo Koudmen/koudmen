@@ -620,3 +620,11 @@
 - PR 72 : le job macOS a été annulé trois fois par GitHub, faute de machine libre. Koudmen aurait pris
   cela pour une CI rouge et relancé l'agent pour rien : corrigé (`PullRequest.cancelled`).
   La CI macOS passe sur `macos-15-intel`, le nom du job reste ; la release compile toujours arm64.
+
+## 2026-12-22 — 1.8 « À distance » : tableau de bord et publication
+
+- Issue GitHub par projet piloté, ordres par commentaires, fiche de publication (PR de version, tag
+  et release après validation). Le test `pilot_chains_the_fiches` répond à une question et valide un
+  jalon par commentaire, ignore celui d'un autre compte, et vérifie la release.
+- Limite de GitHub : pas de notification pour ses propres commentaires (option par courriel
+  seulement). À revoir si l'essai montre que c'est gênant.

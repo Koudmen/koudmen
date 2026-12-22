@@ -3317,6 +3317,7 @@ name = "koudmen-scm"
 version = "1.6.0"
 dependencies = [
  "koudmen-proto",
+ "serde",
  "serde_json",
 ]
 

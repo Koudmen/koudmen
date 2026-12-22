@@ -586,6 +586,9 @@ fn output_pilot(plan: &Plan, json: bool) -> Result<(), String> {
             max(p.tokens_max)
         );
     }
+    if let Some(url) = &p.dashboard {
+        println!("tableau de bord : {url}");
+    }
     for q in &p.questions {
         let session = q
             .session_id

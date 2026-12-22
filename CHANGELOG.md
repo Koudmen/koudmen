@@ -3,6 +3,17 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié] — 1.8 « À distance »
+
+### Ajouté
+
+- **Tableau de bord GitHub** (`[pilote] tableau = true`) : une issue épinglée montre où en est le
+  pilote ; tes commentaires le commandent depuis le téléphone (`/pause`, `/reprise`, `/stop`,
+  `/valider`, `/corriger`, `/repondre`, ou un texte libre pour répondre à un agent). Seuls comptent
+  les commentaires du compte connecté à `gh`.
+- **Publication d'une version** : une fiche `publication: oui` (ou un numéro) prépare la PR de
+  version et le CHANGELOG ; une fois validée par toi, Koudmen merge, crée le tag et la release.
+
 ## [Non publié] — 1.7 « Pilote »
 
 ### Ajouté

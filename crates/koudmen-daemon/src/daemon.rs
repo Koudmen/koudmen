@@ -23,6 +23,7 @@ use koudmen_proto::{ServiceInfo, ServiceState};
 
 mod pilot;
 mod plan;
+mod tableau;
 
 pub type Result<T> = std::result::Result<T, String>;
 

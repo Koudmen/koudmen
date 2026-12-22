@@ -1469,7 +1469,8 @@ fn script(path: &Path, text: &str) {
 
 /// Mode pilote, de bout en bout : quatre fiches s'enchaînent sans clic. A passe seule ; l'agent
 /// de B s'arrête avant la fin et est relancé ; C pose une question ; D casse la CI et la corrige.
-/// Koudmen pousse, ouvre les PR et merge ; chaque jalon attend la validation.
+/// Koudmen pousse, ouvre les PR et merge ; chaque jalon attend la validation. La question et le
+/// premier jalon se règlent par le tableau de bord (issue GitHub) ; D publie la version.
 #[test]
 fn pilot_chains_the_fiches() {
     use koudmen_proto::{PilotAction, PilotStatus, Plan};
@@ -1486,12 +1487,24 @@ fn pilot_chains_the_fiches() {
 root='@R@'; o="$root/origin.git"
 echo "$*" | head -1 >> "$root/gh.log"
 case "$1 $2" in
+  "api user") echo moi ;;
+  "api repos/"*reactions) echo "$2" >> "$root/pouces.log" ;;
+  "api repos/"*) cat "$root/comments.json" 2>/dev/null || echo '[]' ;;
+  "issue create") echo "https://github.com/o/r/issues/9" ;;
+  "issue pin") ;;
+  "issue edit") echo "$5" > "$root/tableau.md" ;;
+  "issue comment") echo "$5" >> "$root/annonces.log" ;;
+  "release view") exit 1 ;;
+  "release create")
+    [ "$5" = "$(git -C "$o" rev-parse main)" ] || { echo "cible $5" >&2; exit 1; }
+    echo "$*" >> "$root/release.log"; echo "https://github.com/o/r/releases/tag/$3" ;;
   "pr create")
     while [ $# -gt 0 ]; do [ "$1" = --head ] && b=$2; shift; done
     n=$(( $(ls "$root"/pr.* 2>/dev/null | wc -l) + 1 ))
     echo "$b" > "$root/pr.$n"
     echo "https://github.com/o/r/pull/$n" ;;
   "pr view")
+    if [ "$5" = mergeCommit ]; then git -C "$o" rev-parse main; exit; fi
     state=OPEN; ci=SUCCESS
     if [ -f "$root/merged.$3" ]; then state=MERGED; head=$(cat "$root/merged.$3")
     else
@@ -1531,7 +1544,8 @@ case $id in
   A) finish ;;
   B) ;;
   C) status bloquee; printf '\n## Questions\n\nQuel format de date ?\n' >> "$f"; commit "Question" ;;
-  D) echo x > casse.txt; finish; fini= ;;
+  D) printf '# Changelog\n\n## [0.1.0]\n\n- Tout\n' > CHANGELOG.md
+     echo x > casse.txt; finish; fini= ;;
 esac
 hook Stop
 while read -r l; do
@@ -1563,7 +1577,7 @@ done
     };
     std::fs::write(
         repo.join("koudmen.toml"),
-        "[projet]\nfusion = \"merge\"\n\n[agent]\ncommandes = [\"make *\"]\n",
+        "[projet]\nfusion = \"merge\"\n\n[agent]\ncommandes = [\"make *\"]\n\n[pilote]\ntableau = true\n",
     )
     .expect("toml");
     for (id, lot, dep) in [
@@ -1572,11 +1586,12 @@ done
         ("C", "M1", "B"),
         ("D", "M2", "C"),
     ] {
+        let publication = if id == "D" { "publication: oui\n" } else { "" };
         let dir = repo.join("docs/taches").join(lot);
         std::fs::create_dir_all(&dir).expect("dossier");
         std::fs::write(
             dir.join(format!("{id}.md")),
-            format!("---\nid: {id}\nlot: {lot}\ntitre: Fiche {id}\nstatut: a_faire\ndepend_de: [{dep}]\n---\n\nFaire {id}.\n"),
+            format!("---\nid: {id}\nlot: {lot}\ntitre: Fiche {id}\nstatut: a_faire\ndepend_de: [{dep}]\n{publication}---\n\nFaire {id}.\n"),
         )
         .expect("fiche");
     }
@@ -1605,6 +1620,7 @@ done
         .args(["--addr", &addr])
         .env("KOUDMEN_DATA_DIR", &data)
         .env("PATH", &path)
+        .env("KOUDMEN_TABLEAU_SECS", "1")
         .stderr(log_file(&data))
         .spawn()
         .expect("koudmend");
@@ -1666,21 +1682,32 @@ done
         pilot(PilotAction::Validate { id: None }),
         Response::Error { .. }
     ));
-    let mut conn = d.connect();
-    let answer = Request::SendMessage {
-        id: q.session_id.clone().expect("session"),
-        text: "ISO 8601".into(),
+    // Réponse depuis GitHub : le commentaire d'un autre compte ne compte pas.
+    let comment = |list: &[(u64, &str, &str)]| {
+        let json: Vec<_> = list
+            .iter()
+            .map(|(id, login, body)| {
+                let at = format!("2026-12-22T10:00:{id:02}Z");
+                serde_json::json!({ "id": id, "body": body, "user": { "login": login },
+                    "created_at": at, "updated_at": at })
+            })
+            .collect();
+        // Remplacé d'un coup : le faux `gh` ne lit jamais un fichier à moitié écrit.
+        let tmp = root.join("comments.tmp");
+        std::fs::write(&tmp, serde_json::Value::from(json).to_string()).expect("json");
+        std::fs::rename(&tmp, root.join("comments.json")).expect("json");
     };
-    assert_eq!(call(&mut conn, &answer), Response::Ok);
+    comment(&[(1, "intrus", "/stop"), (2, "moi", "ISO 8601")]);
 
     // Dernière fiche du jalon : la PR est prête mais attend la validation, et D ne part pas.
     let plan = wait("jalon M1", &|p| p.pilot.awaiting.as_deref() == Some("M1"));
     assert_eq!(plan.pilot.status, PilotStatus::Validation);
     assert!(plan.fiche("D").expect("D").session_id.is_none());
-    assert!(matches!(
-        pilot(PilotAction::Validate { id: None }),
-        Response::Plan { .. }
-    ));
+    comment(&[
+        (1, "intrus", "/stop"),
+        (2, "moi", "ISO 8601"),
+        (3, "moi", "/valider"),
+    ]);
 
     // D : CI rouge, corrigée par l'agent, puis jalon M2.
     let plan = wait("jalon M2", &|p| p.pilot.awaiting.as_deref() == Some("M2"));
@@ -1693,10 +1720,27 @@ done
         }),
         Response::Plan { .. }
     ));
-    let plan = wait("fin du plan", &|p| p.pilot.status == PilotStatus::Idle);
+    let plan = wait("fin du plan", &|p| {
+        p.pilot.status == PilotStatus::Idle && p.pilot.detail.is_some()
+    });
+    assert_eq!(plan.pilot.detail.as_deref(), Some("version v0.1.0 publiée"));
+    assert!(plan.pilot.dashboard.is_some());
     assert!(plan.pilot.questions.is_empty(), "{:?}", plan.pilot);
 
     let log = |f: &str| std::fs::read_to_string(root.join(f)).unwrap_or_default();
+    let release = log("release.log");
+    assert_eq!(release.matches("release create v0.1.0").count(), 1);
+    assert!(release.contains("- Tout"), "{release}");
+    assert_eq!(log("pouces.log").lines().count(), 2, "deux ordres suivis");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !log("annonces.log").contains("Version **v0.1.0** publiée")
+        || !log("tableau.md").contains("| M2 | 1 | 1 |")
+    {
+        assert!(Instant::now() < deadline, "{}", log("tableau.md"));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let announced = log("annonces.log");
+    assert_eq!(announced.matches("Quel format de date ?").count(), 1);
     let merges = log("gh.log")
         .lines()
         .filter(|l| l.starts_with("pr merge") && l.contains("--merge --match-head-commit"))

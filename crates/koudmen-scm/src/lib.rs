@@ -5,6 +5,8 @@
 //! de forge. ponytail: GitHub seulement ; Azure DevOps (`az repos pr`) quand un projet en aura
 //! besoin.
 
+pub mod issues;
+
 use std::ffi::OsStr;
 use std::io;
 use std::path::Path;

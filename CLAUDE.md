@@ -89,6 +89,13 @@ Protocole v11, sur une seule adresse TCP locale. Chaque connexion commence par
   (`pilote::hold`) ; valider une fiche lève les retenues. `bypassPermissions` seulement avec un
   bac à sable ; `test` ignoré avec un bac à sable (il tournerait sur l'hôte). `act` garde une seule
   action à la fois par session et ne répète pas une situation déjà traitée (10 min).
+- **Tableau de bord et publication, 1.8** (`src/daemon/tableau.rs`, `koudmen_scm::issues`, règles
+  pures dans `koudmen_orchestrator::{tableau, publication}`) : `[pilote].tableau` crée une issue par
+  projet, relevée toutes les 60 s (`KOUDMEN_TABLEAU_SECS` pour les tests). Tout message de Koudmen
+  porte `tableau::MARK` ; un commentaire est enregistré comme lu avant d'être exécuté ; ceux d'un
+  autre compte ou modifiés sont ignorés. Fiche `publication:` : point d'arrêt d'office, tag calculé
+  au lancement (`PilotState.versions`), release créée seulement si la fiche est dans les fiches
+  **validées** de l'état du pilote.
 - **Push par le daemon** (`koudmen_git::sync`) : au début de `refresh_pr`, si l'agent est au repos et
   que sa tête locale n'est pas celle de la PR, fetch, merge des commits distants, push sans force.
   Les consignes aux agents disent de commiter sans pousser.

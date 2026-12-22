@@ -304,7 +304,8 @@ impl Daemon {
             model: fiche.model.clone(),
             effort: fiche.effort.clone(),
         };
-        let prompt = fiches::fiche_prompt(&fiche);
+        let mut prompt = fiches::fiche_prompt(&fiche);
+        prompt.push_str(&self.version_prompt(project_id, &fiche).await?);
         let s = self
             .create_session_with(
                 project_id,

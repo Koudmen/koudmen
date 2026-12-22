@@ -235,6 +235,7 @@ async fn serve(config: Config) -> Result<(), String> {
     daemon.watch_prs(std::time::Duration::from_secs(60));
     daemon.load_plans();
     daemon.watch_pilots();
+    daemon.watch_tableaux();
     tracing::info!(
         "koudmend {} à l'écoute sur {addr}, données dans {} ({agent}, {} sessions actives au plus)",
         env!("CARGO_PKG_VERSION"),
