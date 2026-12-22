@@ -1511,16 +1511,17 @@ esac
 "##
         .replace("@R@", &r),
     );
-    // Faux Claude Code : hooks lus dans `--settings`, comme le vrai.
+    // Faux Claude Code : hooks lus dans `--settings`, comme le vrai. Écrit pour le bash 3.2 et le
+    // sed de macOS (pas de `case` dans `$(…)`, pas de `\|`).
     script(
         &bin.join("claude"),
         &r##"#!/bin/bash
 root='@R@'; prev=
 for a in "$@"; do [ "$prev" = --settings ] && settings=$a; prev=$a; done
 echo "$*" >> "$root/claude.log"
-cmd=$(printf %s "$settings" | sed 's/.*"command":"\(\(\\.\|[^"\\]\)*\)".*/\1/; s/\\"/"/g')
+cmd=$(printf %s "$settings" | sed -E 's/.*"command":"((\\.|[^"\\])*)".*/\1/; s/\\"/"/g')
 hook() { printf '{"hook_event_name":"%s"}' "$1" | eval "$cmd"; }
-f=$(ls docs/taches/*/*.md | while read -r p; do case "$*" in *"\`$p\`"*) echo "$p";; esac; done)
+f=$(printf '%s' "$prev" | sed -n '1s/^[^`]*`\([^`]*\)`.*/\1/p')
 id=$(sed -n 's/^id: //p' "$f")
 commit() { git add -A; git -c user.name=a -c user.email=a@a commit -qm "$1"; }
 status() { sed -i.bak "s/^statut: .*/statut: $1/" "$f"; rm -f "$f.bak"; }
