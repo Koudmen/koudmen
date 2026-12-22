@@ -153,8 +153,8 @@ pub fn hold(
     if validated.fiches.contains(&f.id) {
         return None;
     }
-    if f.stop {
-        return Some("point d'arrêt".into());
+    if let Some(why) = f.gate() {
+        return Some(why.into());
     }
     let m = milestone_of(f);
     let last = || {
@@ -172,6 +172,20 @@ pub fn hold(
         }
         _ => None,
     }
+}
+
+/// Fiches faites qui attendent ta validation alors que d'autres les attendent : sans cela, le
+/// pilote resterait à court de fiches sans rien te demander.
+pub fn blocking(plan: &Plan) -> impl Iterator<Item = &Fiche> {
+    plan.fiches.iter().filter(|f| {
+        f.state == FicheState::ToValidate && {
+            let keys = crate::fiches::keys(f);
+            plan.fiches
+                .iter()
+                .filter(|o| o.state == FicheState::Waiting)
+                .any(|o| o.depends_on.iter().any(|d| keys.contains(d)))
+        }
+    })
 }
 
 /// Fichiers dont dépendent les garde-fous du pilote : une PR qui y touche attend ta validation,
@@ -300,6 +314,43 @@ mod tests {
         v.milestones.insert("M2".into());
         assert_eq!(h("1", Validation::ChaqueFiche, &v), None);
         assert_eq!(h("3", Validation::Jalons, &v), None);
+    }
+
+    #[test]
+    fn sensitive_fiches_are_held_in_every_mode() {
+        let mut f = fiche("1", "M1", Running);
+        f.sensitive = true;
+        // Une autre fiche du jalon est en cours : ce n'est pas la fin du jalon qui la retient.
+        let p = plan(vec![f.clone(), fiche("2", "M1", Running)]);
+        let mut v = Validated {
+            milestones: HashSet::from(["M1".to_owned()]),
+            ..Default::default()
+        };
+        let modes = [
+            Validation::Jalons,
+            Validation::ChaqueFiche,
+            Validation::Publication,
+        ];
+        for mode in modes {
+            assert_eq!(hold(&f, &p, mode, &v).as_deref(), Some("fiche sensible"));
+        }
+        v.fiches.insert("1".into());
+        for mode in modes {
+            assert_eq!(hold(&f, &p, mode, &v), None);
+        }
+    }
+
+    #[test]
+    fn done_fiches_that_block_others_are_asked_for() {
+        let mut next = fiche("3", "M1", Waiting);
+        next.depends_on = vec!["1".into()];
+        let p = plan(vec![
+            fiche("1", "M1", ToValidate),
+            fiche("2", "M1", ToValidate),
+            next,
+        ]);
+        let ids: Vec<&str> = blocking(&p).map(|f| f.id.as_str()).collect();
+        assert_eq!(ids, ["1"]);
     }
 
     #[test]

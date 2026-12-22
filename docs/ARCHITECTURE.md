@@ -358,6 +358,10 @@ Réalisé dans la 1.7, avec ces précisions :
 - Un dialogue de permission est refusé d'office (`denyInsteadOfPrompting`) : l'agent continue sans
   la commande ou pose sa question dans la fiche.
 - Merge avec `--match-head-commit` : ce qui a été vérifié est ce qui est mergé.
+- Fiche `sensible: oui` (1.9) : même règle que le point d'arrêt, dans tous les modes. Sa PR attend ta
+  validation avant le merge, ses dépendantes aussi. `relue` et `validee` la satisfont. Une valeur
+  inconnue compte pour un oui. `CODEOWNERS` ne suffit pas : GitHub Free n'applique pas de protection
+  de branche sur un dépôt privé.
 - Pas fait : plafond de sessions par jour (redondant avec les fiches), réglages dans l'interface,
   replanification automatique sur une fiche bloquée (« Corriger… » lance le bureau à la demande),
   captures automatiques en fin de jalon.

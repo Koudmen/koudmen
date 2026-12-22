@@ -379,7 +379,10 @@ impl Daemon {
                     .chain(
                         plan.fiches
                             .iter()
-                            .filter(|f| f.state == FicheState::ToValidate)
+                            .filter(|f| {
+                                f.state == FicheState::ToValidate
+                                    && !plan.pilot.questions.iter().any(|q| q.fiche == f.id)
+                            })
                             .map(|f| f.id.clone()),
                     );
                 match (open.next(), open.next()) {
@@ -430,8 +433,11 @@ impl Daemon {
                     plan.pilot
                         .questions
                         .iter()
-                        .filter(|q| q.can_validate && q.fiche != PLAN)
-                        .map(|q| q.fiche.clone()),
+                        .filter(|q| q.can_validate)
+                        // Une fiche retenue d'un autre jalon se valide à part.
+                        .filter_map(|q| plan.fiche(&q.fiche))
+                        .filter(|f| pilote::milestone_of(f) == m)
+                        .map(|f| f.id.clone()),
                 );
                 self.update_pilot(project_id, |s| {
                     s.milestones.insert(m);
@@ -759,6 +765,17 @@ impl Daemon {
                     });
                 }
             }
+        }
+        for f in pilote::blocking(&plan) {
+            questions.push(PilotQuestion {
+                session_id: None,
+                fiche: f.id.clone(),
+                text: format!(
+                    "faite, à valider ({}) : d'autres fiches l'attendent",
+                    f.gate().unwrap_or_default()
+                ),
+                can_validate: true,
+            });
         }
         if let Some(q) = self.bureau_question(&plan, state.paused).await {
             questions.push(q);

@@ -1467,8 +1467,9 @@ fn script(path: &Path, text: &str) {
     std::fs::set_permissions(path, perms).expect("chmod");
 }
 
-/// Mode pilote, de bout en bout : quatre fiches s'enchaînent sans clic. A passe seule ; l'agent
-/// de B s'arrête avant la fin et est relancé ; C pose une question ; D casse la CI et la corrige.
+/// Mode pilote, de bout en bout : quatre fiches s'enchaînent sans clic. A est sensible : sa PR
+/// attend la validation, et B avec elle ; l'agent de B s'arrête avant la fin et est relancé ; C
+/// pose une question ; D casse la CI et la corrige.
 /// Koudmen pousse, ouvre les PR et merge ; chaque jalon attend la validation. La question et le
 /// premier jalon se règlent par le tableau de bord (issue GitHub) ; D publie la version.
 #[test]
@@ -1586,12 +1587,16 @@ done
         ("C", "M1", "B"),
         ("D", "M2", "C"),
     ] {
-        let publication = if id == "D" { "publication: oui\n" } else { "" };
+        let extra = match id {
+            "A" => "sensible: oui\n",
+            "D" => "publication: oui\n",
+            _ => "",
+        };
         let dir = repo.join("docs/taches").join(lot);
         std::fs::create_dir_all(&dir).expect("dossier");
         std::fs::write(
             dir.join(format!("{id}.md")),
-            format!("---\nid: {id}\nlot: {lot}\ntitre: Fiche {id}\nstatut: a_faire\ndepend_de: [{dep}]\n{publication}---\n\nFaire {id}.\n"),
+            format!("---\nid: {id}\nlot: {lot}\ntitre: Fiche {id}\nstatut: a_faire\ndepend_de: [{dep}]\n{extra}---\n\nFaire {id}.\n"),
         )
         .expect("fiche");
     }
@@ -1669,20 +1674,7 @@ done
         }
     };
 
-    // A et B mergées sans un clic ; C attend une réponse.
-    let plan = wait("question de C", &|p| {
-        p.pilot.status == PilotStatus::Question
-    });
-    let q = &plan.pilot.questions[0];
-    assert_eq!(
-        (q.fiche.as_str(), q.text.as_str(), q.can_validate),
-        ("C", "Quel format de date ?", false)
-    );
-    assert!(matches!(
-        pilot(PilotAction::Validate { id: None }),
-        Response::Error { .. }
-    ));
-    // Réponse depuis GitHub : le commentaire d'un autre compte ne compte pas.
+    // Réponses depuis GitHub : les commentaires d'un autre compte ne comptent pas.
     let comment = |list: &[(u64, &str, &str)]| {
         let json: Vec<_> = list
             .iter()
@@ -1697,16 +1689,56 @@ done
         std::fs::write(&tmp, serde_json::Value::from(json).to_string()).expect("json");
         std::fs::rename(&tmp, root.join("comments.json")).expect("json");
     };
-    comment(&[(1, "intrus", "/stop"), (2, "moi", "ISO 8601")]);
+    let merged = |n: u32| root.join(format!("merged.{n}")).exists();
+
+    // A est sensible : sa PR est verte, mais rien n'est mergé et B ne part pas sans validation.
+    comment(&[(1, "intrus", "/valider A")]);
+    let plan = wait("validation de A", &|p| {
+        p.pilot.status == PilotStatus::Validation
+    });
+    let q = &plan.pilot.questions[0];
+    assert!(q.fiche == "A" && q.can_validate, "{q:?}");
+    assert!(q.text.contains("fiche sensible"), "{q:?}");
+    assert_eq!(plan.pilot.awaiting, None, "le jalon n'est pas fini");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !std::fs::read_to_string(root.join("tableau.md"))
+        .is_ok_and(|t| t.contains("fiche sensible"))
+    {
+        assert!(Instant::now() < deadline, "motif absent du tableau de bord");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // Plusieurs pas du pilote et relevés de l'issue plus tard, elle est toujours retenue.
+    std::thread::sleep(Duration::from_secs(5));
+    let plan = wait("A retenue", &|_| true);
+    assert_eq!(plan.pilot.status, PilotStatus::Validation);
+    assert!(!merged(1), "PR sensible mergée sans validation");
+    assert!(plan.fiche("B").expect("B").session_id.is_none());
+    comment(&[(1, "intrus", "/valider A"), (2, "moi", "/valider A")]);
+
+    // A et B mergées ; C attend une réponse.
+    let plan = wait("question de C", &|p| {
+        p.pilot.status == PilotStatus::Question
+    });
+    let q = &plan.pilot.questions[0];
+    assert_eq!(
+        (q.fiche.as_str(), q.text.as_str(), q.can_validate),
+        ("C", "Quel format de date ?", false)
+    );
+    assert!(matches!(
+        pilot(PilotAction::Validate { id: None }),
+        Response::Error { .. }
+    ));
+    assert!(merged(1) && merged(2));
+    comment(&[(3, "intrus", "/stop"), (4, "moi", "ISO 8601")]);
 
     // Dernière fiche du jalon : la PR est prête mais attend la validation, et D ne part pas.
     let plan = wait("jalon M1", &|p| p.pilot.awaiting.as_deref() == Some("M1"));
     assert_eq!(plan.pilot.status, PilotStatus::Validation);
     assert!(plan.fiche("D").expect("D").session_id.is_none());
     comment(&[
-        (1, "intrus", "/stop"),
-        (2, "moi", "ISO 8601"),
-        (3, "moi", "/valider"),
+        (3, "intrus", "/stop"),
+        (4, "moi", "ISO 8601"),
+        (5, "moi", "/valider"),
     ]);
 
     // D : CI rouge, corrigée par l'agent, puis jalon M2.
@@ -1731,7 +1763,7 @@ done
     let release = log("release.log");
     assert_eq!(release.matches("release create v0.1.0").count(), 1);
     assert!(release.contains("- Tout"), "{release}");
-    assert_eq!(log("pouces.log").lines().count(), 2, "deux ordres suivis");
+    assert_eq!(log("pouces.log").lines().count(), 3, "trois ordres suivis");
     let deadline = Instant::now() + Duration::from_secs(10);
     while !log("annonces.log").contains("Version **v0.1.0** publiée")
         || !log("tableau.md").contains("| M2 | 1 | 1 |")

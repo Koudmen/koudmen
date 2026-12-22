@@ -407,7 +407,7 @@ pub enum FicheState {
     Running,
     /// Bloquée par une question, ou en attente d'une décision.
     Blocked,
-    /// Faite, avec un point d'arrêt : attend ta validation avant ses dépendantes.
+    /// Faite, avec un point d'arrêt ou sensible : attend ta validation avant ses dépendantes.
     ToValidate,
     /// Faite, relue ou validée.
     Done,
@@ -436,6 +436,10 @@ pub struct Fiche {
     /// Point d'arrêt : ta validation est attendue avant les fiches qui en dépendent.
     #[serde(default)]
     pub stop: bool,
+    /// Zone sensible (sécurité, droits, données) : sa PR attend ta validation, quel que soit
+    /// `[projet].validation`.
+    #[serde(default)]
+    pub sensitive: bool,
     /// Fiche de publication : elle prépare la PR de version, et sa validation crée la release.
     /// Version demandée, ou vide pour la suivante.
     #[serde(default)]
@@ -449,6 +453,18 @@ pub struct Fiche {
     /// Dernière session Koudmen qui porte la fiche.
     #[serde(default)]
     pub session_id: Option<String>,
+}
+
+impl Fiche {
+    /// Pourquoi la fiche demande ta validation dans tous les modes, s'il y a lieu.
+    pub fn gate(&self) -> Option<&'static str> {
+        match (self.sensitive, self.stop) {
+            (true, true) => Some("fiche sensible, point d'arrêt"),
+            (true, false) => Some("fiche sensible"),
+            (false, true) => Some("point d'arrêt"),
+            (false, false) => None,
+        }
+    }
 }
 
 /// Plan d'un projet : ses fiches, dans l'ordre du dépôt.

@@ -3,6 +3,21 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié]
+
+### Sécurité
+
+- **Fiches sensibles** : la PR d'une fiche `sensible: oui` n'est plus jamais mergée par le pilote sans
+  ta validation, quel que soit `[projet].validation`, et ses dépendantes attendent. Le champ était
+  ignoré jusqu'ici. Le motif s'affiche dans la vue Plan, le CLI et le tableau de bord. Une fiche déjà
+  `relue` ou `validee` ne redemande rien.
+
+### Corrigé
+
+- Une fiche faite mais à valider, dont d'autres dépendent, est maintenant demandée par le pilote : il
+  annonçait « plus de fiche prête » sans dire ce qu'il attendait.
+- Valider un jalon ne valide plus une fiche retenue d'un autre jalon.
+
 ## [1.8.0] — 2026-12-22
 
 Mode projet, 1.8 « À distance » : suivre et commander le pilote depuis GitHub, puis publier une
