@@ -15,6 +15,13 @@ pub const KOUDMEN_TOML: &str = "\
 sources = [\"docs/besoins\", \"docs/maquette\"]
 plan = \"docs/PLAN.md\"
 fiches = \"docs/taches\"
+
+# Pilote : ce que l'agent peut lancer sans demander, et tes plafonds.
+# [agent]
+# commandes = [\"npm test\"]
+#
+# [pilote]
+# fiches_par_jour = 10
 ";
 
 /// Dossiers jamais copiés (dépendances, sorties de build).

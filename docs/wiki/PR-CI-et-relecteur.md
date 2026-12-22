@@ -9,9 +9,16 @@ le daemon. Il ne manipule aucun jeton lui-même. GitHub seulement pour l'instant
 2. Toutes les 60 s, et à chaque fin de tour de l'agent, Koudmen relève les PR ouvertes :
    - **CI rouge, conflit ou nouveaux commentaires de revue** → « À corriger », et une consigne est
      tapée dans le terminal du worker (une seule fois par problème) ;
+   - **vérification annulée** (aucune machine libre, arrêt à la main) → « Attend ton action » :
+     relance-la sur GitHub (1.7, à paraître) ;
    - **CI verte** → « Prêt à merger » ;
    - **mergée** → « Terminé », worktree et branche locale nettoyés.
-3. « Merger et nettoyer » merge la PR depuis Koudmen.
+   - **approbation exigée** par le dépôt (`CODEOWNERS`, règle de branche) → « Attend ton action »
+     (1.7, à paraître).
+3. « Merger et nettoyer » merge la PR depuis Koudmen : en squash, ou selon `fusion` dans la section
+   `[projet]` de `koudmen.toml` (`squash`, `merge`, `rebase` ; 1.7, à paraître).
+
+À partir de la 1.7, l'agent commite et **Koudmen pousse** à la fin de chaque tour, jamais de force.
 
 Les consignes ne partent que si l'agent est au repos : il n'est jamais interrompu en plein travail.
 

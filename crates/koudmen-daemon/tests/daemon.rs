@@ -1458,3 +1458,261 @@ fn restart_replaces_a_running_daemon() {
     assert!(old.is_some_and(|s| s.success()), "{old:?}");
     assert!(answers && killed.success());
 }
+
+/// Écrit un script exécutable.
+fn script(path: &Path, text: &str) {
+    std::fs::write(path, text).expect("script");
+    let mut perms = std::fs::metadata(path).expect("meta").permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+    std::fs::set_permissions(path, perms).expect("chmod");
+}
+
+/// Mode pilote, de bout en bout : quatre fiches s'enchaînent sans clic. A passe seule ; l'agent
+/// de B s'arrête avant la fin et est relancé ; C pose une question ; D casse la CI et la corrige.
+/// Koudmen pousse, ouvre les PR et merge ; chaque jalon attend la validation.
+#[test]
+fn pilot_chains_the_fiches() {
+    use koudmen_proto::{PilotAction, PilotStatus, Plan};
+    let name = "pilote";
+    let root = std::env::temp_dir().join(format!("koudmen-it-{name}-gh-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).expect("bin");
+    let r = root.display().to_string();
+    // Faux GitHub : une PR par branche, la CI est rouge tant que `casse.txt` est là.
+    script(
+        &bin.join("gh"),
+        &r##"#!/bin/bash
+root='@R@'; o="$root/origin.git"
+echo "$*" | head -1 >> "$root/gh.log"
+case "$1 $2" in
+  "pr create")
+    while [ $# -gt 0 ]; do [ "$1" = --head ] && b=$2; shift; done
+    n=$(( $(ls "$root"/pr.* 2>/dev/null | wc -l) + 1 ))
+    echo "$b" > "$root/pr.$n"
+    echo "https://github.com/o/r/pull/$n" ;;
+  "pr view")
+    state=OPEN; ci=SUCCESS
+    if [ -f "$root/merged.$3" ]; then state=MERGED; head=$(cat "$root/merged.$3")
+    else
+      b=$(cat "$root/pr.$3"); head=$(git -C "$o" rev-parse "$b")
+      git -C "$o" cat-file -e "$b:casse.txt" 2>/dev/null && ci=FAILURE
+    fi
+    echo "{\"number\":$3,\"url\":\"https://github.com/o/r/pull/$3\",\"state\":\"$state\",\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\",\"reviewDecision\":\"\",\"headRefOid\":\"$head\",\"comments\":[],\"reviews\":[],\"statusCheckRollup\":[{\"__typename\":\"CheckRun\",\"name\":\"tests\",\"status\":\"COMPLETED\",\"conclusion\":\"$ci\"}]}" ;;
+  "pr merge")
+    b=$(cat "$root/pr.$3"); head=$(git -C "$o" rev-parse "$b")
+    if [ "$5" = --match-head-commit ] && [ "$6" != "$head" ]; then echo "tête $head" >&2; exit 1; fi
+    rm -rf "$root/m"; git clone -q -b main "$o" "$root/m"
+    git -C "$root/m" -c user.name=t -c user.email=t@t merge -q --no-ff -m "PR $3" "origin/$b" >&2 || exit 1
+    git -C "$root/m" push -q origin main >&2 || exit 1
+    echo "$head" > "$root/merged.$3" ;;
+  *) echo "faux gh : $*" >&2; exit 1 ;;
+esac
+"##
+        .replace("@R@", &r),
+    );
+    // Faux Claude Code : hooks lus dans `--settings`, comme le vrai. Écrit pour le bash 3.2 et le
+    // sed de macOS (pas de `case` dans `$(…)`, pas de `\|`).
+    script(
+        &bin.join("claude"),
+        &r##"#!/bin/bash
+root='@R@'; prev=
+for a in "$@"; do [ "$prev" = --settings ] && settings=$a; prev=$a; done
+echo "$*" >> "$root/claude.log"
+cmd=$(printf %s "$settings" | sed -E 's/.*"command":"((\\.|[^"\\])*)".*/\1/; s/\\"/"/g')
+hook() { printf '{"hook_event_name":"%s"}' "$1" | eval "$cmd"; }
+f=$(printf '%s' "$prev" | sed -n '1s/^[^`]*`\([^`]*\)`.*/\1/p')
+id=$(sed -n 's/^id: //p' "$f")
+commit() { git add -A; git -c user.name=a -c user.email=a@a commit -qm "$1"; }
+status() { sed -i.bak "s/^statut: .*/statut: $1/" "$f"; rm -f "$f.bak"; }
+finish() { status faite; echo ok > "$id.txt"; commit "Fiche $id"; fini=1; }
+hook UserPromptSubmit
+case $id in
+  A) finish ;;
+  B) ;;
+  C) status bloquee; printf '\n## Questions\n\nQuel format de date ?\n' >> "$f"; commit "Question" ;;
+  D) echo x > casse.txt; finish; fini= ;;
+esac
+hook Stop
+while read -r l; do
+  echo "$id: $l" >> "$root/messages.log"
+  [ -n "$fini" ] && continue
+  hook UserPromptSubmit
+  if [ "$id" = D ]; then git rm -q casse.txt; commit "Corrige"; fini=1; else finish; fi
+  hook Stop
+done
+"##
+        .replace("@R@", &r),
+    );
+
+    let repo = temp_repo(name);
+    let git = |dir: &Path, args: &[&str]| -> String {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .expect("git");
+        assert!(
+            out.status.success(),
+            "git {args:?} : {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    std::fs::write(
+        repo.join("koudmen.toml"),
+        "[projet]\nfusion = \"merge\"\n\n[agent]\ncommandes = [\"make *\"]\n",
+    )
+    .expect("toml");
+    for (id, lot, dep) in [
+        ("A", "M1", ""),
+        ("B", "M1", "A"),
+        ("C", "M1", "B"),
+        ("D", "M2", "C"),
+    ] {
+        let dir = repo.join("docs/taches").join(lot);
+        std::fs::create_dir_all(&dir).expect("dossier");
+        std::fs::write(
+            dir.join(format!("{id}.md")),
+            format!("---\nid: {id}\nlot: {lot}\ntitre: Fiche {id}\nstatut: a_faire\ndepend_de: [{dep}]\n---\n\nFaire {id}.\n"),
+        )
+        .expect("fiche");
+    }
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "Plan"]);
+    git(&root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+    let origin = root.join("origin.git");
+    git(
+        &repo,
+        &["remote", "add", "origin", &origin.to_string_lossy()],
+    );
+    git(&repo, &["push", "-q", "origin", "main"]);
+
+    let data = std::env::temp_dir().join(format!("koudmen-it-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let addr = TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .expect("port")
+        .to_string();
+    let child = Command::new(env!("CARGO_BIN_EXE_koudmend"))
+        .args(["--addr", &addr])
+        .env("KOUDMEN_DATA_DIR", &data)
+        .env("PATH", &path)
+        .stderr(log_file(&data))
+        .spawn()
+        .expect("koudmend");
+    let d = Daemon { child, addr, data };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !d.data.join("token").exists() || TcpStream::connect(&d.addr).is_err() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mut cmd = d.connect();
+    let project = add_project(&mut cmd, &repo);
+    let mut pilot = |action: PilotAction| {
+        call(
+            &mut cmd,
+            &Request::Pilot {
+                project_id: project.clone(),
+                action,
+            },
+        )
+    };
+    assert!(matches!(pilot(PilotAction::Pause), Response::Error { .. }));
+    let Response::Plan { plan } = pilot(PilotAction::On) else {
+        panic!("pilote refusé");
+    };
+    assert_eq!(plan.pilot.status, PilotStatus::Running, "{:?}", plan.pilot);
+    assert_eq!(plan.pilot.fiches_today, 1);
+
+    let mut query = d.connect();
+    let mut wait = |what: &str, ok: &dyn Fn(&Plan) -> bool| -> Plan {
+        let deadline = Instant::now() + Duration::from_secs(45);
+        loop {
+            let Response::Plan { plan } = call(
+                &mut query,
+                &Request::ListFiches {
+                    project_id: project.clone(),
+                    refresh: false,
+                },
+            ) else {
+                panic!("plan");
+            };
+            if ok(&plan) {
+                return *plan;
+            }
+            assert!(Instant::now() < deadline, "{what} : {:#?}", plan.pilot);
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
+
+    // A et B mergées sans un clic ; C attend une réponse.
+    let plan = wait("question de C", &|p| {
+        p.pilot.status == PilotStatus::Question
+    });
+    let q = &plan.pilot.questions[0];
+    assert_eq!(
+        (q.fiche.as_str(), q.text.as_str(), q.can_validate),
+        ("C", "Quel format de date ?", false)
+    );
+    assert!(matches!(
+        pilot(PilotAction::Validate { id: None }),
+        Response::Error { .. }
+    ));
+    let mut conn = d.connect();
+    let answer = Request::SendMessage {
+        id: q.session_id.clone().expect("session"),
+        text: "ISO 8601".into(),
+    };
+    assert_eq!(call(&mut conn, &answer), Response::Ok);
+
+    // Dernière fiche du jalon : la PR est prête mais attend la validation, et D ne part pas.
+    let plan = wait("jalon M1", &|p| p.pilot.awaiting.as_deref() == Some("M1"));
+    assert_eq!(plan.pilot.status, PilotStatus::Validation);
+    assert!(plan.fiche("D").expect("D").session_id.is_none());
+    assert!(matches!(
+        pilot(PilotAction::Validate { id: None }),
+        Response::Plan { .. }
+    ));
+
+    // D : CI rouge, corrigée par l'agent, puis jalon M2.
+    let plan = wait("jalon M2", &|p| p.pilot.awaiting.as_deref() == Some("M2"));
+    let q = &plan.pilot.questions[0];
+    assert!(q.can_validate && q.fiche == "D", "{q:?}");
+    assert_eq!(plan.pilot.fiches_today, 4);
+    assert!(matches!(
+        pilot(PilotAction::Validate {
+            id: Some("M2".into())
+        }),
+        Response::Plan { .. }
+    ));
+    let plan = wait("fin du plan", &|p| p.pilot.status == PilotStatus::Idle);
+    assert!(plan.pilot.questions.is_empty(), "{:?}", plan.pilot);
+
+    let log = |f: &str| std::fs::read_to_string(root.join(f)).unwrap_or_default();
+    let merges = log("gh.log")
+        .lines()
+        .filter(|l| l.starts_with("pr merge") && l.contains("--merge --match-head-commit"))
+        .count();
+    assert_eq!(merges, 4, "{}", log("gh.log"));
+    let main = git(&origin, &["ls-tree", "--name-only", "main"]);
+    for f in ["A.txt", "B.txt", "C.txt", "D.txt"] {
+        assert!(main.contains(f), "{main}");
+    }
+    assert!(!main.contains("casse.txt"));
+    // Permissions de l'agent : modifications acceptées, commandes du projet, jamais de push.
+    let args = log("claude.log");
+    assert!(args.contains("--permission-mode acceptEdits"), "{args}");
+    assert!(args.contains("Bash(make *)") && args.contains("Bash(git push *)"));
+    let messages = log("messages.log");
+    for m in ["Personne n'est devant", "ISO 8601", "La CI de la PR #4"] {
+        assert!(messages.contains(m), "{messages}");
+    }
+}

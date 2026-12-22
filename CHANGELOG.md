@@ -3,16 +3,38 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
-## [Non publié]
+## [Non publié] — 1.7 « Pilote »
 
 ### Ajouté
 
+- **Pilote** (« Piloter » dans la vue Plan, `koudmend pilot on|pause|off|status|valider|corriger`) :
+  Koudmen enchaîne les fiches prêtes sans clic. Il lance l'agent, le relance s'il s'arrête avant la
+  fin, ouvre la PR, renvoie les échecs de CI et les remarques du relecteur, merge, puis passe à la
+  fiche suivante. Il t'attend à la fin de chaque jalon, sur les points d'arrêt et sur les questions
+  des agents, avec une notification.
+- **Réglages du pilote** dans `koudmen.toml`, lus dans la branche de base : `[projet].validation`
+  (`jalons`, `chaque-fiche`, `publication`), `[projet].fusion` (`squash`, `merge`, `rebase`),
+  `[agent]` (mode de permission et commandes permises), `[pilote]` (parallélisme, plafonds de
+  fiches et de tokens par jour, essais par fiche, commande de test).
+- **Limite d'usage** : le pilote attend l'heure de reprise annoncée par Claude Code et relance
+  l'agent seul.
+- Une PR qui exige une approbation (`CODEOWNERS`, règle du dépôt) attend ton action au lieu d'être
+  annoncée « prête à merger ».
 - **Koudmen en arrière-plan** : une icône dans la zone de notification (Windows, Linux) ou la barre
   des menus (macOS). Fermer la fenêtre ne quitte plus : Koudmen reste abonné au daemon et continue
   d'annoncer les agents qui attendent. L'icône porte un point rouge quand l'un d'eux attend, résume
   les sessions, rouvre la fenêtre là où elle en était, ou quitte. Sur un bureau Linux sans zone de
   notification, fermer la fenêtre quitte, comme avant.
 - **Une seule application à la fois** : relancer Koudmen rouvre la fenêtre de celui qui tourne.
+
+### Modifié
+
+- **L'agent ne pousse plus** : Koudmen pousse ses commits à la fin de chaque tour (jamais de force),
+  y compris pour les corrections. Un conflit se résout en mergeant la base, plus par un rebase.
+- Une vérification de CI **annulée** (aucune machine libre, arrêt à la main) n'est plus traitée
+  comme un échec : l'agent n'est pas relancé, la session te demande de la relancer sur GitHub.
+- « Merger » suit `[projet].fusion` (toujours squash par défaut).
+- `[review]` est lu dans la branche de base du projet, sinon dans le worktree.
 
 ### Corrigé
 

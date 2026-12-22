@@ -603,6 +603,24 @@
   au chargement), mais sa version et ses liens de secours en HTML restaient en 1.5.0 ; passés en
   1.6.0. Règle ajoutée à CLAUDE.md : le site se met à jour à chaque publication.
 
+## 2026-12-22 — 1.7 « Pilote » : le moteur
+
+- Demande de Jessie : continuer jusqu'à la version finale (fin de la feuille de route : 1.7, 1.8).
+- Protocole v11, migration 8. Moteur `src/daemon/pilot.rs`, règles pures et testées dans
+  `koudmen_orchestrator::pilote`, réglages `[agent]`, `[pilote]`, `[projet].validation|fusion`.
+- Le daemon pousse à la place des agents, et choisit la méthode de merge du projet. `gh pr merge`
+  sans `--delete-branch` : dans un worktree, `gh` échouait en voulant repasser sur la base.
+- Test d'intégration `pilot_chains_the_fiches` (faux `claude`, faux `gh`, dépôt `origin` nu) : quatre
+  fiches sans clic, dont une relance, une question, une CI rouge corrigée et deux jalons validés.
+- À faire avant de publier : essai sur app-erp (trois fiches enchaînées, merge par commit de fusion,
+  aucun `git push` d'agent). Limite d'usage réelle et dialogues de permission pas encore vus avec le
+  vrai `claude`.
+- Essai sur app-erp proposé le 22 décembre : Jessie a répondu « pas maintenant ». La 1.7 est mergée
+  mais pas publiée tant que l'essai n'a pas eu lieu.
+- PR 72 : le job macOS a été annulé trois fois par GitHub, faute de machine libre. Koudmen aurait pris
+  cela pour une CI rouge et relancé l'agent pour rien : corrigé (`PullRequest.cancelled`).
+  La CI macOS passe sur `macos-15-intel`, le nom du job reste ; la release compile toujours arm64.
+
 ## 2026-12-22 — Icône système et arrière-plan
 
 - Demande de Jessie : Koudmen doit apparaître en icône système, pour l'usage en arrière-plan. Fermer

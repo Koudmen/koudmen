@@ -27,23 +27,32 @@ pub struct Status {
 }
 
 impl Status {
-    pub fn of(connected: bool, sessions: &[SessionSummary]) -> Self {
-        let count = |column| {
-            sessions
-                .iter()
-                .filter(|s| Column::of(s.state) == column)
-                .count()
-        };
+    /// `asked` : questions et jalons du pilote. Une session pilotée au repos ne t'attend pas : elle
+    /// compte comme en cours, et sa PR prête sera mergée sans toi.
+    pub fn of(
+        connected: bool,
+        sessions: &[SessionSummary],
+        piloted: impl Fn(&SessionSummary) -> bool,
+        asked: usize,
+    ) -> Self {
         if !connected {
             return Self::default();
         }
-        Self {
+        let mut status = Self {
             connected,
-            running: count(Column::Running),
-            waiting: count(Column::Waiting),
-            needs_fix: count(Column::NeedsFix),
-            ready: count(Column::Ready),
+            waiting: asked,
+            ..Self::default()
+        };
+        for s in sessions {
+            match (Column::of(s.state), piloted(s)) {
+                (Column::Running, _) | (Column::Waiting, true) => status.running += 1,
+                (Column::Waiting, false) => status.waiting += 1,
+                (Column::NeedsFix, _) => status.needs_fix += 1,
+                (Column::Ready, false) => status.ready += 1,
+                (Column::Ready, true) | (Column::Review | Column::Finished, _) => {}
+            }
         }
+        status
     }
 
     /// Un agent attend une réponse : l'icône porte un point rouge.
@@ -339,8 +348,16 @@ mod tests {
 
     #[test]
     fn label_sums_up_the_sessions() {
-        assert_eq!(Status::of(false, &[]).label(), "Daemon non connecté");
-        assert_eq!(Status::of(true, &[]).label(), "Aucun agent en cours");
+        assert_eq!(
+            Status::of(false, &[], |_| false, 0).label(),
+            "Daemon non connecté"
+        );
+        assert_eq!(
+            Status::of(true, &[], |_| false, 0).label(),
+            "Aucun agent en cours"
+        );
+        // Un jalon du pilote attend ta validation.
+        assert!(Status::of(true, &[], |_| true, 1).attention());
         assert_eq!(status(1, 2).label(), "1 en attente de toi, 2 en cours");
     }
 

@@ -37,7 +37,7 @@ visuelle : [`docs/maquette/`](docs/maquette/) (HTML statique ; `session.html` po
 | `koudmen-capture` | Capture PNG d'une page locale par un navigateur sans fenêtre, profil jetable |
 | `koudmen-update` | Dernière release GitHub, téléchargement par `curl`, empreintes `SHA256SUMS.txt` |
 
-Protocole v10, sur une seule adresse TCP locale. Chaque connexion commence par
+Protocole v11, sur une seule adresse TCP locale. Chaque connexion commence par
 `Hello { protocol, token }` : le jeton est dans `<data_dir>/token` (0600), créé par le daemon.
 `data_dir` : `KOUDMEN_DATA_DIR`, sinon `~/Library/Application Support/Koudmen` (macOS),
 `~/.local/share/koudmen` (Linux, WSL2). Sous Windows, l'interface lit le jeton par `wsl.exe`.
@@ -79,6 +79,19 @@ Protocole v10, sur une seule adresse TCP locale. Chaque connexion commence par
   `docs/besoins` ; cachés, `node_modules`, `target`… ignorés) dans `<P>/<nom>` neuf, écrit
   `koudmen.toml`, `git init -b main` et premier commit ; `gh repo create --private --source
   --push` si demandé ; puis session bureau. Exemple : `exemples/mode-projet/`.
+- **Pilote, 1.7** (`Pilot { project_id, action }`, état dans `Plan.pilot`, `src/daemon/pilot.rs`,
+  règles pures dans `koudmen_orchestrator::pilote`) : une veille de 2 s enchaîne les fiches des
+  projets pilotés (session, `[pilote].test`, PR, corrections, merge). Politique lue dans la branche
+  de base (`PlanCache.config`), **jamais dans le worktree** : l'agent pourrait la changer. État en
+  JSON dans la table `pilot` (migration 8) : marche, pause, validations, compteurs du jour. Le
+  merge exige CI verte ou `test`, relecture bonne si `[review]`, tête locale = tête de la PR
+  (`--match-head-commit`), aucun fichier sensible (`pilote::sensitive`), aucune retenue
+  (`pilote::hold`) ; valider une fiche lève les retenues. `bypassPermissions` seulement avec un
+  bac à sable ; `test` ignoré avec un bac à sable (il tournerait sur l'hôte). `act` garde une seule
+  action à la fois par session et ne répète pas une situation déjà traitée (10 min).
+- **Push par le daemon** (`koudmen_git::sync`) : au début de `refresh_pr`, si l'agent est au repos et
+  que sa tête locale n'est pas celle de la PR, fetch, merge des commits distants, push sans force.
+  Les consignes aux agents disent de commiter sans pousser.
 - **Services de dev** (koudmen-box, Linux et WSL2) : `koudmen.toml` du worktree déclare
   `[services.<nom>]` (image, port, env, `scope = "worktree" | "projet"`). La session naît en
   Preparing : images tirées (`oci-client`, plateforme Linux, couches aplaties en cache sous
@@ -124,7 +137,7 @@ Protocole v10, sur une seule adresse TCP locale. Chaque connexion commence par
   projet réservé `FREE_PROJECT` (`_libre`, caché de `projects()`), créé au premier usage ; chaque
   session a son dossier vide `<data_dir>/libre/<slug>`, sans Git ni PR ; retirée, son dossier
   reste s'il n'est pas vide.
-- **CLI** (`koudmend status|agents|project|session|send|pr|task|update`, `src/cli.rs`) : client
+- **CLI** (`koudmend status|agents|project|session|send|pr|task|fiche|pilot|update`, `src/cli.rs`) : client
   du daemon par le même protocole (jeton du dossier de données), `--json`, `--addr`. Projet « . » :
   celui du dossier courant (dépôt ou worktree), « libre » : hors projet. `session new --wait` et
   `session wait` suivent les événements jusqu'à un état où l'agent n'avance plus seul ;
@@ -199,7 +212,7 @@ Paquets (cargo-packager, config dans `crates/koudmen-app/Cargo.toml`) : `koudmen
 tourne dans WSL2 (archive `koudmend-x86_64-unknown-linux-gnu.tar.gz`).
 
 À venir, d'après `docs/ARCHITECTURE.md` (ne pas implémenter avant l'étape concernée) :
-mode projet (1.6 bureau publiée ; 1.7 pilote : enchaînement sans clic ;
+mode projet (1.6 bureau publiée ; 1.7 pilote sur `main`, à essayer puis publier ;
 1.8 tableau de bord à distance et publication validée), essayé sur app-erp à chaque version ;
 réseau isolé par `pasta` (sortie restreinte du bac à sable), `koudmen-scm` (`octocrab`,
 Azure DevOps), agent relecteur avant PR. Le document nomme la crate

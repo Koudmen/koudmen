@@ -101,6 +101,14 @@ ALTER TABLE session ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE session ADD COLUMN fiche TEXT;
 ALTER TABLE session ADD COLUMN planning INTEGER NOT NULL DEFAULT 0;
 "#,
+    // 8 : pilote du mode projet (état en JSON, par projet), corrections demandées par session.
+    r#"
+CREATE TABLE pilot (
+    project_id TEXT PRIMARY KEY REFERENCES project(id) ON DELETE CASCADE,
+    state      TEXT NOT NULL
+);
+ALTER TABLE session ADD COLUMN fixes INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// Une session telle qu'elle est stockée : le résumé, plus ce qu'il faut pour la reprendre.
@@ -182,6 +190,7 @@ fn session_from_row(r: &SqliteRow) -> SessionRecord {
             previews: Vec::new(),
             fiche: r.get("fiche"),
             planning: r.get::<i64, _>("planning") != 0,
+            fixes: r.get::<i64, _>("fixes") as u32,
         },
         prompt: r.get("prompt"),
         agent_session_id: r.get("agent_session_id"),
@@ -326,6 +335,40 @@ impl Store {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// Enregistre le nombre de corrections demandées à l'agent par le pilote.
+    pub async fn set_fixes(&self, id: &str, fixes: u32) -> Result<()> {
+        sqlx::query("UPDATE session SET fixes = ? WHERE id = ?")
+            .bind(fixes as i64)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Enregistre l'état du pilote d'un projet (JSON, propre au daemon).
+    pub async fn save_pilot(&self, project_id: &str, state: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO pilot (project_id, state) VALUES (?, ?) \
+             ON CONFLICT(project_id) DO UPDATE SET state = excluded.state",
+        )
+        .bind(project_id)
+        .bind(state)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// État des pilotes, par projet.
+    pub async fn pilots(&self) -> Result<Vec<(String, String)>> {
+        let rows = sqlx::query("SELECT project_id, state FROM pilot")
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get("project_id"), r.get("state")))
+            .collect())
     }
 
     /// Enregistre l'avis du relecteur.
@@ -599,6 +642,7 @@ mod tests {
                 previews: Vec::new(),
                 fiche: None,
                 planning: false,
+                fixes: 0,
             },
             prompt: Some("Fais ceci".into()),
             agent_session_id: Some("0b5c…".into()),
@@ -699,6 +743,24 @@ mod tests {
         assert_eq!(store.goals().await.expect("objectifs"), vec![g]);
         store.remove_goal("export").await.expect("retrait");
         assert!(store.goals().await.expect("objectifs").is_empty());
+    }
+
+    #[tokio::test]
+    async fn pilot_state_goes_with_its_project() {
+        let store = Store::open_in_memory().await.expect("base");
+        store.add_project(&project()).await.expect("projet");
+        store.save_pilot("api", "{}").await.expect("pilote");
+        store.save_pilot("api", "{\"on\":true}").await.expect("maj");
+        assert_eq!(
+            store.pilots().await.expect("pilotes"),
+            [("api".to_owned(), "{\"on\":true}".to_owned())]
+        );
+        store.insert_session(&record("a")).await.expect("session");
+        store.set_fixes("a", 2).await.expect("corrections");
+        assert_eq!(store.sessions().await.expect("liste")[0].summary.fixes, 2);
+        store.remove_session("a").await.expect("retrait");
+        store.remove_project("api").await.expect("retrait");
+        assert!(store.pilots().await.expect("pilotes").is_empty());
     }
 
     #[tokio::test]

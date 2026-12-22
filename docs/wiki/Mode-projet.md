@@ -1,10 +1,9 @@
 # Mode projet de bout en bout
 
-> **Disponible en partie (1.6).** Cette page décrit le parcours complet et sera complétée à
-> chaque version (repères **1.6**, **1.7**, **1.8**). La 1.6 apporte les étapes 1 à 4 : nouveau
-> projet depuis un dossier, session bureau qui écrit le plan et les fiches, vue Plan et lancement
-> d'une fiche. L'enchaînement sans clic (1.7) et le tableau de bord à distance (1.8) restent à
-> venir.
+> **Disponible en partie.** Cette page décrit le parcours complet, avec la version qui apporte
+> chaque étape. La 1.6 (publiée) couvre les étapes 1 à 4. Les étapes 5 et 6 (enchaînement sans
+> clic) arrivent avec la **1.7**, à paraître ; le tableau de bord à distance et la publication,
+> avec la **1.8**.
 
 Le mode projet confie un **projet entier** à Koudmen. Tu fournis tes besoins, tes documents et tes
 maquettes ; Koudmen en tire un plan et des **fiches** de tâches, des agents les développent un par
@@ -64,7 +63,8 @@ fiches = "docs/taches"
 ```
 
 Réglages facultatifs : `modele_bureau = "fable"` (modèle de la session bureau, Opus par défaut),
-`[projet.format]` (voir plus bas). Les clés `validation` et `fusion` arrivent avec la 1.7.
+`[projet.format]` (voir plus bas). À partir de la 1.7 : `validation` et `fusion`
+(étape 5).
 
 Pour essayer avec le projet d'exemple :
 
@@ -128,7 +128,8 @@ statuts = { ok = "faite", todo = "a_faire" }
 ```
 
 Une dépendance est satisfaite quand sa fiche est faite (ou relue, validée). Une fiche faite avec un
-point d'arrêt est **à valider** : ses dépendantes attendent que tu passes son statut à `validee`.
+point d'arrêt est **à valider** : ses dépendantes attendent que tu
+passes son statut à `validee`, ou que tu la valides dans Koudmen (1.7).
 
 ## 4. Lancer une fiche à la main — 1.6
 
@@ -157,41 +158,79 @@ C'est le bon moyen de vérifier que tes fiches sont assez précises avant de lai
 
 ## 5. Laisser Koudmen enchaîner — 1.7
 
-Règle d'abord ce qu'un agent peut faire sans te demander, et tes plafonds :
+Règle d'abord, dans `koudmen.toml`, ce que tu valides, ce qu'un agent peut faire sans te demander,
+et tes plafonds. Tout est facultatif ; voici un exemple complet :
 
 ```toml
+[projet]
+validation = "jalons"                   # ou "chaque-fiche", ou "publication"
+fusion = "squash"                       # ou "merge", ou "rebase"
+
 [agent]
 permission_mode = "acceptEdits"         # ou "bypassPermissions", seulement avec [sandbox]
-commandes = ["npm test", "npm run lint", "git commit"]
+commandes = ["npm test", "npm run lint"]
 
 [pilote]
-parallelisme = 2
+parallelisme = 1                        # fiches menées en même temps
 fiches_par_jour = 10
-tokens_par_jour = 5_000_000
-essais_par_fiche = 3
+tokens_par_jour = 5_000_000             # sans compter les lectures de cache
+essais_par_fiche = 3                    # corrections demandées à l'agent avant de t'appeler
+test = "npm test"                       # lancé par Koudmen avant d'ouvrir la PR
 ```
 
-Puis « Piloter » dans la vue Plan, ou `koudmend pilot on .`. Koudmen :
+Ces réglages sont lus dans la **branche de base** : un agent ne peut pas les changer depuis sa
+branche. `git add`, `commit`, `merge` et la lecture de l'historique sont toujours permis à l'agent ;
+`git push`, `rebase` et `gh pr merge` toujours refusés. Une commande qui n'est pas permise est
+refusée au lieu d'ouvrir un dialogue : ajoute à `commandes` celles dont les fiches ont besoin
+(tests, linter, générateurs). Chaque ligne permet la commande avec tous ses arguments.
 
-1. démarre les fiches prêtes (dans la limite du parallélisme) ;
-2. ouvre la PR quand l'agent a fini et commité ; c'est **Koudmen** qui pousse, jamais l'agent ;
+Puis « Piloter » dans la vue Plan, ou `koudmend pilot on`. Koudmen :
+
+1. démarre les fiches prêtes, dans la limite du parallélisme et jalon après jalon ;
+2. relance l'agent s'il s'arrête avant la fin, lance `test`, puis ouvre la PR ; c'est **Koudmen**
+   qui pousse, jamais l'agent ;
 3. renvoie à l'agent les échecs de CI, les conflits et les remarques du relecteur ;
-4. merge selon `fusion` quand la CI est verte et la relecture bonne, sauf si le dépôt exige ton
-   approbation (`CODEOWNERS`) ;
+4. merge selon `fusion` quand la CI est verte et la relecture bonne ; si le dépôt exige que la
+   branche soit à jour, il la met à jour d'abord ; il ne contourne jamais une règle du dépôt ;
 5. passe aux fiches débloquées.
 
-Il s'arrête de lui-même à la fin d'un jalon, sur une fiche marquée `arret: true`, quand un plafond
-est atteint, ou quand un agent te pose une question. Si ton abonnement Claude atteint sa limite
-d'usage, il attend l'heure de reprise et repart seul. « Pause » laisse finir les tours en cours.
+Il t'attend, et te le dit par une notification et dans la vue Plan :
+
+- à la dernière fiche d'un jalon, et sur une fiche marquée `arret: true` ;
+- quand un agent pose une question (fiche passée à `bloquee`) : « Répondre » ouvre sa session ;
+- quand une fiche a épuisé ses essais, ou quand le dépôt exige une approbation (`CODEOWNERS`) ;
+- quand une PR touche à ce qui protège le pilote : `koudmen.toml`, `.github/`, `.claude/`,
+  `CODEOWNERS` ;
+- quand rien ne vérifie la PR : ni CI, ni `test`.
+
+Une question n'arrête pas les autres fiches prêtes. Un plafond atteint suspend les lancements
+jusqu'au lendemain. Si ton abonnement Claude atteint sa limite d'usage, Koudmen attend l'heure de
+reprise annoncée et relance l'agent seul. « Pause » laisse finir les tours en cours, puis n'ouvre,
+ne merge et ne lance plus rien ; « Reprendre » repart où il en était. Le pilote survit à un
+redémarrage du daemon.
+
+```sh
+koudmend pilot on                    # projet du dossier courant (ou son id)
+koudmend pilot status --wait         # rend la main quand le pilote t'attend
+koudmend pilot pause                 # « on » pour reprendre, « off » pour arrêter
+```
+
+`test` est ignoré avec un bac à sable : Koudmen le lancerait hors du bac, avec du code écrit par
+l'agent. La CI décide alors.
 
 ## 6. Valider les jalons — 1.7
 
-À la fin d'un jalon, Koudmen te présente : les PR mergées, les aperçus de l'application
-(captures), le coût, les questions en suspens. Trois choix :
+À la fin d'un jalon, la vue Plan montre ses PR, leurs tokens et les questions en suspens. La
+dernière PR est prête mais **pas encore mergée** : lance l'application depuis sa session pour la
+voir ([Premiers pas](Premiers-pas)). Puis :
 
-- **Valider** : le jalon suivant démarre ;
-- **Corriger** : décris ce qui ne va pas ; le bureau en fait de nouvelles fiches (PR « Plan ») ;
-- **Arrêter** : le pilote se met en pause.
+- **Valider** : la PR est mergée et le jalon suivant démarre (`koudmend pilot valider`) ;
+- **Corriger…** : décris ce qui ne va pas ; le bureau en fait de nouvelles fiches dans une PR
+  « Plan », à valider aussi (`koudmend pilot corriger "l'export oublie les archivés"`) ;
+- **Pause** ou **Arrêter** : tu reprends la main.
+
+Avec `validation = "chaque-fiche"`, chaque PR t'attend ; avec `"publication"`, seules les fiches
+à point d'arrêt t'attendent.
 
 ## 7. Suivre depuis ton téléphone — 1.8
 

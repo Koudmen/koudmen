@@ -7,7 +7,7 @@
 //! oui`, fiches rangées par lot dans des sous-dossiers). `[projet.format]` de `koudmen.toml`
 //! renomme les champs ou associe d'autres valeurs de statut.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use koudmen_proto::{Fiche, FicheState, SessionState};
 use serde::Deserialize;
@@ -298,8 +298,15 @@ pub struct Built {
 }
 
 /// Lit les fichiers (chemin, texte) du dossier des fiches et calcule l'état de chacune, avec les
-/// sessions qui les portent (la dernière l'emporte).
-pub fn build(files: &[(String, String)], dir: &str, format: &Format, links: &[Link]) -> Built {
+/// sessions qui les portent (la dernière l'emporte). `validated` : fiches à point d'arrêt que tu
+/// as validées dans Koudmen, sans que le dépôt le dise.
+pub fn build(
+    files: &[(String, String)],
+    dir: &str,
+    format: &Format,
+    links: &[Link],
+    validated: &HashSet<String>,
+) -> Built {
     let mut out = Built::default();
     let mut sorted: Vec<&(String, String)> = files.iter().collect();
     sorted.sort_by(|a, b| a.0.cmp(&b.0));
@@ -308,9 +315,12 @@ pub fn build(files: &[(String, String)], dir: &str, format: &Format, links: &[Li
         if !path.ends_with(".md") {
             continue;
         }
-        let Some(p) = parse(path, dir, text, format) else {
+        let Some(mut p) = parse(path, dir, text, format) else {
             continue;
         };
+        if p.status == Status::Done && validated.contains(&p.fiche.id) {
+            p.status = Status::Validated;
+        }
         if parsed.iter().any(|q| q.fiche.id == p.fiche.id) {
             out.warnings
                 .push(format!("{path} : identifiant {} en double", p.fiche.id));
@@ -378,6 +388,21 @@ pub fn build(files: &[(String, String)], dir: &str, format: &Format, links: &[Li
     }
     out.fiches = fiches;
     out
+}
+
+/// Question écrite dans une fiche bloquée : le texte de sa section « Question(s) ».
+pub fn question(text: &str) -> Option<String> {
+    let mut lines = text.lines().skip_while(|l| {
+        !(l.starts_with('#')
+            && l.trim_start_matches('#')
+                .trim()
+                .to_lowercase()
+                .starts_with("question"))
+    });
+    lines.next()?;
+    let body: Vec<&str> = lines.take_while(|l| !l.starts_with('#')).collect();
+    let body = body.join("\n").trim().to_owned();
+    (!body.is_empty()).then_some(body)
 }
 
 /// Consigne d'une session qui réalise une fiche.
@@ -569,7 +594,7 @@ mod tests {
                 "pas d'en-tête".into(),
             ),
         ]);
-        let b = build(&f, "docs/taches", &Format::default(), &[]);
+        let b = build(&f, "docs/taches", &Format::default(), &[], &HashSet::new());
         let ids: Vec<&str> = b.fiches.iter().map(|f| f.id.as_str()).collect();
         assert_eq!(
             ids,
@@ -600,6 +625,11 @@ mod tests {
         assert_eq!(f3.model.as_deref(), Some("sonnet"));
         assert!(b.fiches[1].stop);
         assert_eq!(b.milestones, ["M00-L01"]);
+        // Validée dans Koudmen : la suite est débloquée, le dépôt ne change pas.
+        let ok = HashSet::from(["M00-L01-02".to_owned()]);
+        let v = build(&f, "docs/taches", &Format::default(), &[], &ok);
+        assert_eq!(v.fiches[1].state, FicheState::Done);
+        assert_eq!(v.fiches[2].state, FicheState::Ready);
         assert!(b.warnings.is_empty(), "{:?}", b.warnings);
     }
 
@@ -644,7 +674,7 @@ mod tests {
             ("t/3.md", "---\nid: B\netat: todo\n---\n".into()),
             ("t/4.md", "---\nid: C\netat: bizarre\n---\n".into()),
         ]);
-        let b = build(&f, "t", &format, &[]);
+        let b = build(&f, "t", &format, &[], &HashSet::new());
         assert_eq!(b.fiches.len(), 3);
         assert_eq!(b.fiches[0].state, FicheState::Done);
         assert_eq!(b.fiches[1].state, FicheState::Ready);
@@ -652,6 +682,15 @@ mod tests {
         assert_eq!(b.warnings.len(), 2, "{:?}", b.warnings);
         assert!(b.warnings[0].contains("double"));
         assert!(b.warnings[1].contains("bizarre"));
+    }
+
+    #[test]
+    fn question_section_is_found() {
+        let t =
+            "---\nid: A\n---\n## Objectif\nX\n\n## Questions\n\nQuel taux ?\n20 % ?\n## Suite\nY\n";
+        assert_eq!(question(t).as_deref(), Some("Quel taux ?\n20 % ?"));
+        assert_eq!(question("## Questions\n\n## Suite\n"), None);
+        assert_eq!(question("rien"), None);
     }
 
     #[test]
@@ -672,7 +711,7 @@ mod tests {
             link("B", "b", SessionState::Failed),
             link("C", "c", SessionState::Done),
         ];
-        let b = build(&f, "t", &Format::default(), &links);
+        let b = build(&f, "t", &Format::default(), &links, &HashSet::new());
         assert_eq!(b.fiches[0].state, FicheState::Running);
         assert_eq!(b.fiches[0].session_id.as_deref(), Some("a-2"));
         assert_eq!(

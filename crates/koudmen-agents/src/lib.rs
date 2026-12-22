@@ -26,6 +26,68 @@ pub struct LaunchContext<'a> {
     /// Modèle et niveau d'effort choisis pour la session (sinon ceux de l'agent).
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
+    /// Ce que l'agent peut faire sans demander (sessions de fiche) ; sinon, ses propres réglages.
+    pub permissions: Option<&'a Permissions>,
+}
+
+/// Permissions d'une session de fiche (`[agent]` de `koudmen.toml`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Permissions {
+    /// Mode de permission de Claude Code (`acceptEdits`, `dontAsk`, `bypassPermissions`…).
+    pub mode: String,
+    /// Commandes autorisées, avec tous leurs arguments (`npm test`).
+    pub commands: Vec<String>,
+    /// Personne devant le terminal : ce qui demanderait une permission est refusé aussitôt.
+    pub unattended: bool,
+}
+
+/// Commandes Git dont l'agent d'une fiche a toujours besoin.
+const GIT_ALLOWED: &[&str] = &[
+    "git status",
+    "git diff",
+    "git log",
+    "git show",
+    "git add",
+    "git commit",
+    "git fetch origin",
+    "git merge",
+];
+
+/// Ce que l'agent d'une fiche ne fait jamais : Koudmen pousse, ouvre et merge les PR.
+const DENIED: &[&str] = &[
+    "git push",
+    "git rebase",
+    "git commit --amend",
+    "gh pr create",
+    "gh pr merge",
+    "gh release",
+];
+
+impl Permissions {
+    /// Clé `permissions` des réglages de Claude Code. ` *` final : la commande seule ou suivie
+    /// d'arguments (<https://code.claude.com/docs/en/permissions>).
+    fn settings(&self) -> serde_json::Value {
+        let rules = |list: Vec<&str>| -> Vec<String> {
+            list.into_iter()
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                // `make *` et `make` disent la même chose : tous les arguments sont permis.
+                .map(|c| c.trim_end_matches([' ', '*']))
+                .filter(|c| !c.is_empty())
+                .map(|c| format!("Bash({c} *)"))
+                .collect()
+        };
+        let allow = GIT_ALLOWED
+            .iter()
+            .copied()
+            .chain(self.commands.iter().map(String::as_str))
+            .collect();
+        serde_json::json!({
+            "allow": rules(allow),
+            "deny": rules(DENIED.to_vec()),
+            "denyInsteadOfPrompting": self.unattended,
+        })
+    }
 }
 
 pub trait AgentAdapter: Send + Sync {
@@ -65,12 +127,25 @@ impl ClaudeCode {
             }
         })
     }
+
+    fn settings(ctx: &LaunchContext) -> String {
+        let mut settings = Self::hook_settings(ctx.hook_command);
+        if let Some(p) = ctx.permissions {
+            settings["permissions"] = p.settings();
+        }
+        settings.to_string()
+    }
 }
 
 impl ClaudeCode {
     fn options(ctx: &LaunchContext) -> Vec<String> {
         let mut args = Vec::new();
-        for (flag, value) in [("--model", ctx.model), ("--effort", ctx.effort)] {
+        let mode = ctx.permissions.map(|p| p.mode.as_str());
+        for (flag, value) in [
+            ("--model", ctx.model),
+            ("--effort", ctx.effort),
+            ("--permission-mode", mode),
+        ] {
             if let Some(v) = value.filter(|v| !v.trim().is_empty()) {
                 args.extend([flag.to_owned(), v.to_owned()]);
             }
@@ -95,7 +170,7 @@ impl AgentAdapter for ClaudeCode {
             "--name".into(),
             ctx.title.into(),
             "--settings".into(),
-            Self::hook_settings(ctx.hook_command).to_string(),
+            Self::settings(ctx),
         ];
         args.extend(Self::options(ctx));
         if let Some(prompt) = ctx.prompt.filter(|p| !p.trim().is_empty()) {
@@ -109,7 +184,7 @@ impl AgentAdapter for ClaudeCode {
             "--resume".into(),
             ctx.agent_session_id.into(),
             "--settings".into(),
-            Self::hook_settings(ctx.hook_command).to_string(),
+            Self::settings(ctx),
         ];
         args.extend(Self::options(ctx));
         args
@@ -171,6 +246,8 @@ pub fn hook_transition(
 
 /// Annonce d'une fin de tour (hook `Stop`).
 pub const TURN_NOTICE: &str = "A terminé son tour : à toi de répondre";
+/// Début de l'annonce d'inactivité d'un agent sans hooks.
+pub const IDLE_NOTICE: &str = "Aucune sortie";
 /// Annonce d'une conversation reprise, qui attend une consigne sans rien faire.
 pub const RESUME_NOTICE: &str = "Reprise : l'agent attend ta consigne";
 /// Annonce d'une fiche passée à « faite » et commitée par l'agent, sans PR.
@@ -193,6 +270,7 @@ fn notification_notice(message: Option<&str>) -> String {
 pub fn is_idle_notice(attention: &str) -> bool {
     attention == TURN_NOTICE
         || attention == RESUME_NOTICE
+        || attention.starts_with(IDLE_NOTICE)
         || attention.contains("waiting for your input")
 }
 
@@ -214,6 +292,39 @@ mod tests {
             hook_command: "'/usr/bin/koudmend' hook fix",
             model: None,
             effort: None,
+            permissions: None,
+        }
+    }
+
+    #[test]
+    fn fiche_permissions_are_passed_to_claude() {
+        let p = Permissions {
+            mode: "acceptEdits".into(),
+            commands: vec!["npm test".into(), " ".into()],
+            unattended: true,
+        };
+        let mut c = ctx(None);
+        c.permissions = Some(&p);
+        for args in [ClaudeCode.start_args(&c), ClaudeCode.resume_args(&c)] {
+            let at = args
+                .iter()
+                .position(|a| a == "--permission-mode")
+                .expect("mode");
+            assert_eq!(args[at + 1], "acceptEdits");
+            let at = args
+                .iter()
+                .position(|a| a == "--settings")
+                .expect("réglages");
+            let s: serde_json::Value = serde_json::from_str(&args[at + 1]).expect("json");
+            let has = |k: &str, rule: &str| {
+                s["permissions"][k]
+                    .as_array()
+                    .is_some_and(|l| l.iter().any(|r| r == rule))
+            };
+            assert!(has("allow", "Bash(npm test *)") && has("allow", "Bash(git commit *)"));
+            assert!(has("deny", "Bash(git push *)") && !has("allow", "Bash( *)"));
+            assert_eq!(s["permissions"]["denyInsteadOfPrompting"], true);
+            assert!(s["hooks"]["Stop"].is_array());
         }
     }
 
@@ -546,6 +657,71 @@ pub fn quota_notice(screen: &str) -> Option<String> {
         })
 }
 
+/// Une annonce de quota qui prévient seulement (« Approaching usage limit ») : l'agent continue.
+pub fn is_quota_warning(notice: &str) -> bool {
+    notice.to_lowercase().contains("approaching")
+}
+
+/// Jour de reprise annoncé avec l'heure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetDay {
+    /// Prochaine occurrence de l'heure.
+    Next,
+    /// Jour de la semaine, 0 = lundi.
+    Weekday(u32),
+    /// Mois (1 à 12) et jour.
+    Date(u32, u32),
+}
+
+/// Heure de reprise annoncée par l'agent (« resets 5:30pm », « resets Dec 24 at 3pm »), dans le
+/// fuseau de la machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reset {
+    pub day: ResetDay,
+    pub hour: u32,
+    pub minute: u32,
+}
+
+/// Lit l'heure de reprise dans une annonce de limite d'usage.
+pub fn quota_reset(notice: &str) -> Option<Reset> {
+    const MONTHS: [&str; 12] = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+    let l = notice.to_lowercase();
+    let rest = &l[l.find("reset")?..];
+    let mut words = rest
+        .split(|c: char| c.is_whitespace() || c == ',' || c == '(')
+        .filter(|w| !w.is_empty())
+        .skip(1)
+        .peekable();
+    let mut day = ResetDay::Next;
+    while let Some(w) = words.next() {
+        let at = |list: &[&str]| w.get(..3).and_then(|p| list.iter().position(|m| *m == p));
+        if let Some(i) = at(&DAYS) {
+            day = ResetDay::Weekday(i as u32);
+        } else if let Some(m) = at(&MONTHS) {
+            let d = words.next()?.parse().ok()?;
+            day = ResetDay::Date(m as u32 + 1, d);
+        } else if w.starts_with(|c: char| c.is_ascii_digit()) {
+            let digits = w.trim_end_matches(|c: char| c.is_alphabetic() || c == '.');
+            let suffix = match &w[digits.len()..] {
+                "" => words.peek().copied().unwrap_or(""),
+                s => s,
+            };
+            let (h, m) = digits.split_once([':', 'h']).unwrap_or((digits, "0"));
+            let (h, minute): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+            let hour = match suffix.get(..2) {
+                Some("am") => h % 12,
+                Some("pm") => h % 12 + 12,
+                _ => h,
+            };
+            return (hour < 24 && minute < 60).then_some(Reset { day, hour, minute });
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod usage_tests {
     use super::*;
@@ -593,6 +769,26 @@ pas du json"#;
             (13, 12, 100, 40)
         );
         assert_eq!(u.total(), 165);
+    }
+
+    #[test]
+    fn quota_reset_times() {
+        let r = |s: &str| quota_reset(s).map(|r| (r.day, r.hour, r.minute));
+        use ResetDay::*;
+        assert_eq!(
+            r("You've hit your limit · resets 7pm (America/Chicago)"),
+            Some((Next, 19, 0))
+        );
+        assert_eq!(r("limit resets 5:30 pm"), Some((Next, 17, 30)));
+        assert_eq!(r("resets 12am"), Some((Next, 0, 0)));
+        assert_eq!(r("resets at 14:05"), Some((Next, 14, 5)));
+        assert_eq!(r("resets Dec 24 at 3pm"), Some((Date(12, 24), 15, 0)));
+        assert_eq!(r("resets Mon 9:00am"), Some((Weekday(0), 9, 0)));
+        assert_eq!(r("You've hit your 5-hour limit"), None);
+        assert_eq!(r("resets soon"), None);
+        assert!(is_quota_warning(
+            "Approaching usage limit · resets at 5:30pm"
+        ));
     }
 
     #[test]

@@ -5,6 +5,7 @@
 
 pub mod diff;
 pub mod init;
+pub mod sync;
 pub mod tree;
 pub mod worktree;
 

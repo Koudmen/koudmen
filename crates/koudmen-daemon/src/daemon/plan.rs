@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use koudmen_box::config::Projet;
+use koudmen_box::config::{BoxConfig, Projet};
 use koudmen_git::tree;
 use koudmen_orchestrator::fiches::{self, BureauContext, Link};
 use koudmen_proto::{Event, FREE_PROJECT, Fiche, FicheState, Plan, SessionSummary};
@@ -18,18 +18,23 @@ use crate::pty::{lock, now};
 
 /// Dernière lecture du plan d'un projet : de quoi recalculer les états sans relire le dépôt.
 pub(super) struct PlanCache {
-    plan: Plan,
+    pub(super) plan: Plan,
     files: Vec<(String, String)>,
-    projet: Projet,
-    /// `[projet]` déclaré dans `koudmen.toml`.
-    declared: bool,
+    /// `koudmen.toml` de la branche de base.
+    pub(super) config: BoxConfig,
+}
+
+impl PlanCache {
+    fn projet(&self) -> Projet {
+        self.config.projet.clone().unwrap_or_default()
+    }
 }
 
 pub(super) type Plans = std::sync::Mutex<HashMap<String, PlanCache>>;
 
 /// Le plan mérite d'être montré : des fiches, un `[projet]` déclaré, ou une session bureau.
 fn visible(c: &PlanCache) -> bool {
-    c.declared || !c.plan.fiches.is_empty() || c.plan.planning_session.is_some()
+    c.config.projet.is_some() || !c.plan.fiches.is_empty() || c.plan.planning_session.is_some()
 }
 
 /// Titre de carte : les titres de fiche d'app-erp font souvent plusieurs lignes. Coupé au
@@ -96,7 +101,9 @@ impl Daemon {
 
     fn compute(&self, project_id: &str, c: &mut PlanCache) {
         let (links, planning) = self.plan_links(project_id);
-        let built = fiches::build(&c.files, &c.projet.fiches, &c.projet.format, &links);
+        let validated = self.pilots.validated_fiches(project_id);
+        let projet = c.projet();
+        let built = fiches::build(&c.files, &projet.fiches, &projet.format, &links, &validated);
         c.plan.fiches = built.fiches;
         c.plan.milestones = built.milestones;
         c.plan.warnings = built.warnings;
@@ -105,14 +112,15 @@ impl Daemon {
 
     /// Recalcule les états après un changement de session, sans relire le dépôt.
     pub(super) fn rebuild_plan(&self, project_id: &str) {
-        let Some(mut cache) = lock(&self.plans).remove(project_id) else {
-            return;
+        let (plan, changed, show) = {
+            let mut plans = lock(&self.plans);
+            let Some(cache) = plans.get_mut(project_id) else {
+                return;
+            };
+            let before = cache.plan.clone();
+            self.compute(project_id, cache);
+            (cache.plan.clone(), cache.plan != before, visible(cache))
         };
-        let before = cache.plan.clone();
-        self.compute(project_id, &mut cache);
-        let (changed, show) = (cache.plan != before, visible(&cache));
-        let plan = cache.plan.clone();
-        lock(&self.plans).insert(project_id.to_owned(), cache);
         if changed && show {
             self.publish(Event::Plan {
                 plan: Box::new(plan),
@@ -133,22 +141,34 @@ impl Daemon {
                 warnings.push(format!("branche {base} non rapatriée : {e}"));
             }
             let rev = tree::base_ref(&repo, &base);
-            let (projet, declared) = match tree::read_file(&repo, &rev, "koudmen.toml") {
+            let config = match tree::read_file(&repo, &rev, "koudmen.toml") {
                 Ok(text) => match koudmen_box::config::parse(&text) {
-                    Ok(c) => (c.projet.clone().unwrap_or_default(), c.projet.is_some()),
+                    Ok(c) => {
+                        if c.agent.permission_mode.as_deref() == Some("bypassPermissions")
+                            && (c.sandbox.is_none() || !koudmen_box::supported())
+                        {
+                            warnings.push(
+                                "[agent] bypassPermissions demande un bac à sable (Linux ou \
+                                 WSL2) : acceptEdits est utilisé à la place"
+                                    .into(),
+                            );
+                        }
+                        c
+                    }
                     Err(e) => {
                         warnings.push(e);
-                        (Projet::default(), false)
+                        BoxConfig::default()
                     }
                 },
-                Err(_) => (Projet::default(), false),
+                Err(_) => BoxConfig::default(),
             };
-            let files = tree::read_files(&repo, &rev, &projet.fiches, ".md");
-            (rev, projet, declared, files, warnings)
+            let dir = config.projet.clone().unwrap_or_default().fiches;
+            let files = tree::read_files(&repo, &rev, &dir, ".md");
+            (rev, config, dir, files, warnings)
         })
         .await
         .map_err(err)?;
-        let (rev, projet, declared, files, warnings) = read;
+        let (rev, config, dir, files, warnings) = read;
         let (files, error) = match files {
             Ok(f) => (f, None),
             Err(e) => (Vec::new(), Some(format!("lecture de {rev} : {e}"))),
@@ -156,20 +176,26 @@ impl Daemon {
         let mut cache = PlanCache {
             plan: Plan {
                 project_id: project_id.to_owned(),
-                dir: projet.fiches.clone(),
+                dir,
                 source: rev,
                 error,
                 read_at: now(),
                 ..Default::default()
             },
             files,
-            projet,
-            declared,
+            config,
         };
         self.compute(project_id, &mut cache);
         cache.plan.warnings.splice(0..0, warnings);
-        let (plan, show) = (cache.plan.clone(), visible(&cache));
-        lock(&self.plans).insert(project_id.to_owned(), cache);
+        let (plan, show) = {
+            let mut plans = lock(&self.plans);
+            if let Some(old) = plans.get(project_id) {
+                cache.plan.pilot = old.plan.pilot.clone();
+            }
+            let shown = (cache.plan.clone(), visible(&cache));
+            plans.insert(project_id.to_owned(), cache);
+            shown
+        };
         if show {
             self.publish(Event::Plan {
                 plan: Box::new(plan.clone()),
@@ -210,33 +236,17 @@ impl Daemon {
     /// La session porte une fiche que l'agent a passée à « faite » (ou plus) dans un commit de
     /// sa branche : le travail est prêt pour une PR.
     pub(super) async fn fiche_committed(&self, session_id: &str) -> bool {
-        let Ok(s) = self.record(session_id).map(|r| r.summary) else {
-            return false;
-        };
-        let (Some(id), None) = (s.fiche.as_deref(), s.pr.as_ref()) else {
-            return false;
-        };
-        let found = lock(&self.plans).get(&s.project_id).and_then(|c| {
-            let path = c.plan.fiche(id)?.path.clone();
-            Some((path, c.projet.fiches.clone(), c.projet.format.clone()))
-        });
-        let Some((path, dir, format)) = found else {
-            return false;
-        };
-        let wt = s.worktree.clone();
-        let text = tokio::task::spawn_blocking(move || {
-            tree::read_file(&wt, "HEAD", &path).map(|t| (path, t))
-        })
-        .await;
-        let Ok(Ok((path, text))) = text else {
-            return false;
-        };
-        fiches::parse(&path, &dir, &text, &format).is_some_and(|p| {
-            matches!(
-                p.status,
-                fiches::Status::Done | fiches::Status::Reviewed | fiches::Status::Validated
+        let no_pr = self
+            .record(session_id)
+            .is_ok_and(|r| r.summary.pr.is_none());
+        no_pr
+            && matches!(
+                self.committed_fiche(session_id).await,
+                Some((
+                    fiches::Status::Done | fiches::Status::Reviewed | fiches::Status::Validated,
+                    _
+                ))
             )
-        })
     }
 
     /// Texte d'une fiche, tel que lu dans la branche de base.
@@ -391,7 +401,7 @@ impl Daemon {
         let project = self.project(project_id).await?;
         let projet = lock(&self.plans)
             .get(project_id)
-            .map(|c| c.projet.clone())
+            .map(PlanCache::projet)
             .unwrap_or_default();
         // Sources absentes du dépôt (valeurs par défaut sans `koudmen.toml`) : la consigne
         // renvoie alors à la documentation du dépôt.
