@@ -3,7 +3,16 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
-## [Non publié] — 1.7 « Pilote »
+## [1.7.0] — 2026-12-22
+
+Mode projet, 1.7 « Pilote » : Koudmen enchaîne les fiches sans clic, et vit en arrière-plan avec son
+icône système.
+
+**À savoir** : le pilote a été testé de bout en bout avec un faux agent et un faux GitHub, pas encore
+avec le vrai Claude Code sur un projet réel. Pour un premier essai, garde des plafonds bas
+(`[pilote]`) et `validation = "chaque-fiche"`. L'icône système a été essayée sous Linux (X11, zone de
+notification simulée) ; sous Windows et macOS elle est compilée, mais n'a pas encore été vue à
+l'écran.
 
 ### Ajouté
 
