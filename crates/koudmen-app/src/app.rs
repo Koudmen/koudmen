@@ -178,12 +178,33 @@ impl Koudmen {
         // Clic sur une notification « attend ton action » : on ouvre la session.
         let weak = cx.entity().downgrade();
         cx.on_system_notification_response(move |response, cx| {
-            cx.activate(true);
+            crate::background::show(cx);
             let _ = weak.update(cx, |this, cx| {
-                this.open_session(response.tag.to_string(), cx)
+                // L'annonce « reste ouvert en arrière-plan » ne désigne aucune session.
+                if this.sessions.iter().any(|s| *s.id == *response.tag) {
+                    this.open_session(response.tag.to_string(), cx)
+                }
             });
         });
         this
+    }
+
+    /// État résumé par l'icône système.
+    pub fn tray_status(&self) -> crate::tray::Status {
+        let connected = matches!(self.conn, ConnState::Connected { .. });
+        crate::tray::Status::of(connected, &self.sessions)
+    }
+
+    /// Focus à rendre quand la vue passe dans une nouvelle fenêtre.
+    pub fn refocus(&self, window: &mut Window, cx: &mut App) {
+        let focus = if self.form.is_some() {
+            &self.form_focus
+        } else if self.palette.is_some() {
+            &self.palette_focus
+        } else {
+            &self.focus
+        };
+        window.focus(focus, cx);
     }
 
     /// Vue sans connexion ni état (la connexion se lance à part).
@@ -278,10 +299,17 @@ impl Koudmen {
             let _ = this.update(cx, |this, cx| {
                 this.updating = false;
                 match result {
-                    Ok(crate::update::Next::Launch(mut cmd)) => match cmd.spawn() {
-                        Ok(_) => cx.quit(),
-                        Err(e) => this.notice = Some(format!("mise à jour : {e}")),
-                    },
+                    Ok(crate::update::Next::Launch(mut cmd)) => {
+                        // La nouvelle version ne doit pas nous prendre pour l'instance en place.
+                        crate::instance::release();
+                        match cmd.spawn() {
+                            Ok(_) => cx.quit(),
+                            Err(e) => {
+                                crate::instance::relock();
+                                this.notice = Some(format!("mise à jour : {e}"));
+                            }
+                        }
+                    }
                     Ok(crate::update::Next::OpenPage) => cx.open_url(&release.url),
                     Err(e) => this.notice = Some(format!("mise à jour : {e}")),
                 }
@@ -594,9 +622,11 @@ impl Koudmen {
         }
         let was = previous.map(|p| p.state);
         let watching = self.view == View::Session && self.selected.as_deref() == Some(&session.id);
+        // Fenêtre fermée (application en arrière-plan) : la session choisie n'est pas sous les yeux.
+        let on_screen = watching && !cx.windows().is_empty();
         if session.state == SessionState::WaitingForUser
             && was != Some(SessionState::WaitingForUser)
-            && !watching
+            && !on_screen
         {
             cx.show_system_notification(SystemNotification {
                 tag: session.id.clone().into(),

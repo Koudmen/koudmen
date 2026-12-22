@@ -3,6 +3,24 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié]
+
+### Ajouté
+
+- **Koudmen en arrière-plan** : une icône dans la zone de notification (Windows, Linux) ou la barre
+  des menus (macOS). Fermer la fenêtre ne quitte plus : Koudmen reste abonné au daemon et continue
+  d'annoncer les agents qui attendent. L'icône porte un point rouge quand l'un d'eux attend, résume
+  les sessions, rouvre la fenêtre là où elle en était, ou quitte. Sur un bureau Linux sans zone de
+  notification, fermer la fenêtre quitte, comme avant.
+- **Une seule application à la fois** : relancer Koudmen rouvre la fenêtre de celui qui tourne.
+
+### Corrigé
+
+- **Linux** : l'application ne montrait aucune fenêtre (affichages X11 et Wayland absents de la
+  compilation, dans les paquets de la 1.6.0 aussi).
+- Une session affichée au moment de fermer la fenêtre est annoncée comme les autres quand elle
+  attend.
+
 ## [1.6.0] — 2026-12-20
 
 Mode projet, 1.6 « Bureau » : des besoins au plan et aux fiches, puis chaque fiche lancée depuis

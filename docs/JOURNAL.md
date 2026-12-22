@@ -602,3 +602,17 @@
 - Site `koudmen.github.io` : la page affichait déjà la 1.6.0 (son script lit la dernière release
   au chargement), mais sa version et ses liens de secours en HTML restaient en 1.5.0 ; passés en
   1.6.0. Règle ajoutée à CLAUDE.md : le site se met à jour à chaque publication.
+
+## 2026-12-22 — Icône système et arrière-plan
+
+- Demande de Jessie : Koudmen doit apparaître en icône système, pour l'usage en arrière-plan. Fermer
+  la fenêtre garde l'application (même vue, abonnement aux événements conservé) ; icône avec résumé,
+  « Ouvrir », « Quitter », point rouge quand un agent attend ; instance unique.
+- Trouvé en testant : sous Linux, l'application n'affichait aucune fenêtre (`gpui_platform` compilé
+  sans `x11` ni `wayland`), y compris le `.deb` publié de la 1.6.0. Corrigé ; la CI et le workflow
+  Release installent `libxkbcommon-dev` et `libxkbcommon-x11-dev`.
+- Essayé sous Linux (X11 virtuel, zone de notification et notifications simulées par D-Bus) :
+  fermer, rouvrir par l'icône, relancer, session en attente annoncée fenêtre fermée, quitter ; sans
+  zone de notification, fermer quitte.
+- Pas vérifié : Windows et macOS à l'écran (compilés par la CI), Wayland, un vrai bureau KDE ou
+  GNOME, la mise à jour en place avec le verrou d'instance.
