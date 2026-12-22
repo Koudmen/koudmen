@@ -12,6 +12,14 @@ L'interface réessaie chaque seconde. Vérifie que le daemon tourne :
   « Mettre à jour et redémarrer koudmend » ou `koudmend restart`.
 - Un autre programme occupe le port 47321 ? Change-le des deux côtés avec `KOUDMEN_ADDR`.
 
+## Linux : pas d'icône système, et fermer la fenêtre quitte Koudmen
+
+_Icône système : à paraître dans la version qui suit la 1.6.0._
+
+GNOME n'a pas de zone de notification d'origine : installe l'extension « AppIndicator and
+KStatusNotifierItem Support » (déjà là sous Ubuntu). Sans elle, Koudmen quitte à la fermeture de la
+fenêtre, pour ne pas tourner sans que tu le voies ; les agents continuent dans le daemon.
+
 ## Windows : SmartScreen bloque l'installeur
 
 Les installeurs ne sont pas encore signés. « Informations complémentaires › Exécuter quand même ».
