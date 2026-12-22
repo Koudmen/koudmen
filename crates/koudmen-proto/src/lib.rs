@@ -793,6 +793,9 @@ pub struct PullRequest {
     /// Vérifications en échec.
     #[serde(default)]
     pub failed: Vec<String>,
+    /// Vérifications annulées ou jamais lancées, quand plus rien ne tourne.
+    #[serde(default)]
+    pub cancelled: Vec<String>,
     #[serde(default)]
     pub approved: bool,
     #[serde(default)]

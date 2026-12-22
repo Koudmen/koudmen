@@ -615,3 +615,7 @@
 - À faire avant de publier : essai sur app-erp (trois fiches enchaînées, merge par commit de fusion,
   aucun `git push` d'agent). Limite d'usage réelle et dialogues de permission pas encore vus avec le
   vrai `claude`.
+- Essai sur app-erp proposé le 22 décembre : Jessie a répondu « pas maintenant ». La 1.7 est mergée
+  mais pas publiée tant que l'essai n'a pas eu lieu.
+- PR 72 : le job macOS a été annulé deux fois par GitHub, faute de machine libre. Koudmen aurait pris
+  cela pour une CI rouge et relancé l'agent pour rien : corrigé (`PullRequest.cancelled`).

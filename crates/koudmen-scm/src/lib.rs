@@ -114,11 +114,14 @@ pub fn update_branch(dir: &Path, path: &OsStr, number: u64) -> io::Result<()> {
     gh(dir, path, &["pr", "update-branch", &number.to_string()]).map(drop)
 }
 
-fn checks(rollup: &[serde_json::Value]) -> (Checks, Vec<String>) {
+/// État de la CI, vérifications en échec, et vérifications annulées : celles-ci n'ont rien jugé
+/// (aucune machine libre, annulation à la main), l'agent n'a rien à corriger.
+fn checks(rollup: &[serde_json::Value]) -> (Checks, Vec<String>, Vec<String>) {
     if rollup.is_empty() {
-        return (Checks::None, Vec::new());
+        return (Checks::None, Vec::new(), Vec::new());
     }
     let mut failed = Vec::new();
+    let mut cancelled = Vec::new();
     let mut pending = false;
     for c in rollup {
         let s = |k: &str| c.get(k).and_then(|v| v.as_str()).unwrap_or("");
@@ -140,17 +143,21 @@ fn checks(rollup: &[serde_json::Value]) -> (Checks, Vec<String>) {
         match verdict {
             "SUCCESS" | "NEUTRAL" | "SKIPPED" => {}
             "PENDING" | "EXPECTED" | "QUEUED" | "IN_PROGRESS" | "" => pending = true,
+            "CANCELLED" | "STALE" => cancelled.push(name.to_owned()),
             _ => failed.push(name.to_owned()),
         }
     }
     let state = if !failed.is_empty() {
         Checks::Failing
-    } else if pending {
+    } else if pending || !cancelled.is_empty() {
         Checks::Pending
     } else {
         Checks::Passing
     };
-    (state, failed)
+    if pending {
+        cancelled.clear();
+    }
+    (state, failed, cancelled)
 }
 
 /// Commentaire ou revue écrit par un robot : compte `[bot]`, `-bot`, ou application GitHub
@@ -211,7 +218,7 @@ pub fn parse_at(json: &str, now: i64) -> Option<PullRequest> {
             .cloned()
             .unwrap_or_default()
     };
-    let (mut checks, failed) = checks(&list("statusCheckRollup"));
+    let (mut checks, failed, cancelled) = checks(&list("statusCheckRollup"));
     let young = unix_seconds(&s("createdAt")).is_some_and(|t| now - t < CI_GRACE_SECS);
     if checks == Checks::None && young && s("state") == "OPEN" {
         checks = Checks::Pending;
@@ -235,6 +242,7 @@ pub fn parse_at(json: &str, now: i64) -> Option<PullRequest> {
         closed: s("state") == "CLOSED",
         checks,
         failed,
+        cancelled,
         approved: s("reviewDecision") == "APPROVED",
         changes_requested: s("reviewDecision") == "CHANGES_REQUESTED",
         comments: (comments + reviews) as u32,
@@ -321,6 +329,16 @@ pub fn decide(pr: &PullRequest, last: Option<&PullRequest>, base: &str) -> Decis
     }
     if pr.conflicts {
         return d(SessionState::NeedsFix, format!("Conflit avec {base}"), None);
+    }
+    if !pr.cancelled.is_empty() {
+        return d(
+            SessionState::WaitingForUser,
+            format!(
+                "PR #{n} · vérification annulée ({}) : relance-la sur GitHub",
+                pr.cancelled.join(", ")
+            ),
+            None,
+        );
     }
     if pr.checks == Checks::Pending {
         return d(SessionState::PrOpen, format!("PR #{n} · CI en cours"), None);
@@ -446,6 +464,28 @@ mod tests {
             number_from_url("https://github.com/o/r/pull/414\n"),
             Some(414)
         );
+    }
+
+    #[test]
+    fn a_cancelled_check_is_not_the_agents_fault() {
+        let read = |other: &str| {
+            parse(&format!(
+                r#"{{"number":7,"state":"OPEN","statusCheckRollup":[
+                {{"__typename":"CheckRun","name":"macos","status":"COMPLETED","conclusion":"CANCELLED"}},
+                {{"__typename":"CheckRun","name":"linux",{other}}}]}}"#
+            ))
+            .expect("json")
+        };
+        let p = read(r#""status":"COMPLETED","conclusion":"SUCCESS""#);
+        assert_eq!(p.checks, Checks::Pending, "jamais « verte »");
+        let d = decide(&p, None, "main");
+        assert_eq!((d.state, d.message), (SessionState::WaitingForUser, None));
+        assert!(is_pr_notice(&d.attention) && d.attention.contains("macos"));
+        // Tant que le reste tourne, on attend ; un vrai échec l'emporte.
+        let p = read(r#""status":"IN_PROGRESS","conclusion":"""#);
+        assert_eq!(decide(&p, None, "main").state, SessionState::PrOpen);
+        let p = read(r#""status":"COMPLETED","conclusion":"FAILURE""#);
+        assert_eq!(decide(&p, None, "main").state, SessionState::NeedsFix);
     }
 
     #[test]

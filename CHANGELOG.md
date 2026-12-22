@@ -25,6 +25,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 - **L'agent ne pousse plus** : Koudmen pousse ses commits à la fin de chaque tour (jamais de force),
   y compris pour les corrections. Un conflit se résout en mergeant la base, plus par un rebase.
+- Une vérification de CI **annulée** (aucune machine libre, arrêt à la main) n'est plus traitée
+  comme un échec : l'agent n'est pas relancé, la session te demande de la relancer sur GitHub.
 - « Merger » suit `[projet].fusion` (toujours squash par défaut).
 - `[review]` est lu dans la branche de base du projet, sinon dans le worktree.
 
