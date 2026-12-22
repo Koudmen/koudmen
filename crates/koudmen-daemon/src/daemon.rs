@@ -21,9 +21,21 @@ use koudmen_proto::{AgentInfo, FREE_PROJECT, Review, ReviewStatus};
 use koudmen_proto::{DiffFile, Goal, GoalStatus, JournalEntry, PullRequest, Task};
 use koudmen_proto::{ServiceInfo, ServiceState};
 
+mod pilot;
 mod plan;
 
 pub type Result<T> = std::result::Result<T, String>;
+
+/// Refus d'ouvrir une PR quand l'agent a laissé du travail hors de ses commits.
+const NOT_COMMITTED: &str = "Des modifications ne sont pas commitées";
+
+/// Motifs d'arrêt dus au daemon, pas à l'utilisateur ni à l'agent.
+const INTERRUPTED: &str = "Interrompue : koudmend s'est arrêté. Reprends-la.";
+const DAEMON_STOPPED: &str = "koudmend arrêté : reprends la session.";
+
+fn interrupted(attention: &str) -> bool {
+    attention == INTERRUPTED || attention == DAEMON_STOPPED
+}
 
 /// Inactivité au-delà de laquelle un agent sans hooks est considéré en attente.
 pub const IDLE_SECS: u64 = 30;
@@ -171,6 +183,9 @@ pub struct Daemon {
     goals: Mutex<Vec<Goal>>,
     /// Plans du mode projet, par projet (relus dans le dépôt).
     plans: plan::Plans,
+    pilots: pilot::Pilots,
+    /// Un seul pas de pilote à la fois, et pas de fiche lancée à la main pendant ce temps.
+    pilot_lock: tokio::sync::Mutex<()>,
     events: broadcast::Sender<Event>,
     generations: AtomicU64,
     /// Binaire `koudmend` appelé par les hooks des agents.
@@ -192,7 +207,10 @@ pub fn idle_transition(
     match state {
         SessionState::Running if idle_secs >= IDLE_SECS => Some((
             SessionState::WaitingForUser,
-            Some(format!("Aucune sortie depuis {IDLE_SECS} s")),
+            Some(format!(
+                "{} depuis {IDLE_SECS} s",
+                koudmen_agents::IDLE_NOTICE
+            )),
         )),
         SessionState::WaitingForUser if idle_secs < 2 => Some((SessionState::Running, None)),
         _ => None,
@@ -211,7 +229,7 @@ impl Daemon {
         let mut sessions = BTreeMap::new();
         for mut record in store.sessions().await.map_err(err)? {
             if !record.summary.state.is_terminal() {
-                let why = "Interrompue : koudmend s'est arrêté. Reprends-la.";
+                let why = INTERRUPTED;
                 record.summary.state = SessionState::Stopped;
                 record.summary.attention = Some(why.into());
                 record.summary.updated_at = now();
@@ -239,6 +257,7 @@ impl Daemon {
             );
         }
         let goals = store.goals().await.map_err(err)?;
+        let pilots = pilot::Pilots::load(store.pilots().await.map_err(err)?);
         let exe = std::env::current_exe().map_err(err)?;
         let services = Services::new(config.box_dir.clone());
         Ok(Arc::new(Self {
@@ -248,6 +267,8 @@ impl Daemon {
             sessions: Mutex::new(sessions),
             goals: Mutex::new(goals),
             plans: Default::default(),
+            pilots,
+            pilot_lock: Default::default(),
             events: broadcast::channel(256).0,
             generations: AtomicU64::new(1),
             exe,
@@ -650,6 +671,7 @@ impl Daemon {
             let mut projects = lock(&self.projects);
             projects.retain(|p| p.id != id);
             lock(&self.plans).remove(id);
+            self.pilots.forget(id);
             projects.clone()
         };
         self.publish(Event::Projects { projects });
@@ -786,6 +808,7 @@ impl Daemon {
                 previews: Vec::new(),
                 fiche: extra.fiche.clone(),
                 planning: extra.planning,
+                fixes: 0,
             },
             prompt: prompt.filter(|p| !p.trim().is_empty()),
             agent_session_id: adapter
@@ -870,6 +893,7 @@ impl Daemon {
             shell_quote(id)
         );
         let agent_session_id = record.agent_session_id.clone().unwrap_or_default();
+        let permissions = self.permissions(&record.summary, sandbox.is_some());
         let ctx = LaunchContext {
             session_id: id,
             agent_session_id: &agent_session_id,
@@ -878,6 +902,7 @@ impl Daemon {
             hook_command: &hook_command,
             model: record.summary.model.as_deref(),
             effort: record.summary.effort.as_deref(),
+            permissions: permissions.as_ref(),
         };
         let args = if resume {
             adapter.resume_args(&ctx)
@@ -1434,9 +1459,7 @@ impl Daemon {
             .map(|s| s.id)
             .collect();
         for id in ids {
-            let _ = self
-                .stop_session(&id, "koudmend arrêté : reprends la session.")
-                .await;
+            let _ = self.stop_session(&id, DAEMON_STOPPED).await;
         }
         self.services.release_all();
     }
@@ -1515,6 +1538,11 @@ impl Daemon {
         if let Err(e) = self.store.add_event(id, "hook", &content, now()).await {
             tracing::warn!("journal : {e}");
         }
+        // Limite d'usage : l'agent attend l'heure de reprise. La fin de son tour et ses rappels
+        // d'inactivité ne disent rien de plus, et masqueraient cette attente.
+        if matches!(event, "Stop" | "Notification") && self.quota_pending(id) {
+            return Ok(());
+        }
         let has_pr = lock(&self.sessions)
             .get(id)
             .is_some_and(|e| e.record.summary.pr.is_some());
@@ -1557,12 +1585,13 @@ impl Daemon {
         let usage = koudmen_agents::transcript_usage(&text);
         let changed = match lock(&self.sessions).get_mut(id) {
             Some(e) if e.record.summary.usage != Some(usage) => {
-                e.record.summary.usage = Some(usage);
-                true
+                let before = e.record.summary.usage.replace(usage);
+                Some((e.record.summary.project_id.clone(), before))
             }
-            _ => false,
+            _ => None,
         };
-        if changed {
+        if let Some((project_id, before)) = changed {
+            self.count_tokens(&project_id, before, usage).await;
             if let Err(e) = self.store.set_usage(id, &usage, now()).await {
                 tracing::warn!(%id, "tokens : {e}");
             }
@@ -1590,7 +1619,7 @@ impl Daemon {
                         let dialog = s.state == SessionState::WaitingForUser
                             && s.attention
                                 .as_deref()
-                                .is_some_and(|a| !a.starts_with("Aucune sortie"));
+                                .is_some_and(|a| !a.starts_with(koudmen_agents::IDLE_NOTICE));
                         if dialog && pty.last_input() < s.updated_at {
                             return None;
                         }
@@ -1637,7 +1666,13 @@ impl Daemon {
                     }
                 }
                 for (id, (state, why)) in changes {
+                    let quota = why
+                        .clone()
+                        .filter(|w| koudmen_agents::quota_notice(w).is_some());
                     d.set_state(&id, state, why).await;
+                    if let Some(notice) = quota {
+                        d.note_quota(&id, &notice);
+                    }
                 }
                 previews.dedup();
                 for id in previews {
@@ -2029,38 +2064,46 @@ impl Daemon {
             s.title.clone(),
             base.clone(),
         );
-        let (number, url) = tokio::task::spawn_blocking(move || -> std::io::Result<(u64, String)> {
-            if !koudmen_git::git(&wt, &["status", "--porcelain"])?.is_empty() {
-                return Err(std::io::Error::other(
-                    "Des modifications ne sont pas commitées : demande à l'agent de commiter avant d'ouvrir la PR.",
-                ));
-            }
-            // La base telle que GitHub la voit : la branche locale peut être en retard, et la
-            // PR montrerait alors des commits déjà mergés.
-            let _ = koudmen_git::git(&wt, &["fetch", "origin", &b]);
-            let remote = format!("origin/{b}");
-            let against = if koudmen_git::git(&wt, &["rev-parse", "--verify", "--quiet", &remote]).is_ok() {
-                remote
-            } else {
-                b.clone()
-            };
-            let range = format!("{against}..HEAD");
-            if koudmen_git::git(&wt, &["rev-list", "--count", &range])? == "0" {
-                return Err(std::io::Error::other(format!("Aucun commit par rapport à {against} : rien à proposer.")));
-            }
-            let commits = koudmen_git::git(&wt, &["log", "--reverse", "--format=%B", &range])?;
-            let files = if planning {
-                koudmen_git::git(&wt, &["diff", "--name-status", &range])?
-            } else {
-                String::new()
-            };
-            let body = pr_body(&commits, fiche.as_deref(), &files, &footer);
-            koudmen_git::git(&wt, &["push", "-u", "origin", &branch])?;
-            koudmen_scm::open(&wt, &pty::agent_path(), &b, &branch, &title, &body)
-        })
-        .await
-        .map_err(err)?
-        .map_err(err)?;
+        let (number, url) =
+            tokio::task::spawn_blocking(move || -> std::io::Result<(u64, String)> {
+                if !koudmen_git::git(&wt, &["status", "--porcelain"])?.is_empty() {
+                    return Err(std::io::Error::other(format!(
+                        "{NOT_COMMITTED} : demande à l'agent de commiter avant d'ouvrir la PR.",
+                    )));
+                }
+                // La base telle que GitHub la voit : la branche locale peut être en retard, et la
+                // PR montrerait alors des commits déjà mergés.
+                let _ = koudmen_git::git(&wt, &["fetch", "origin", &b]);
+                let remote = format!("origin/{b}");
+                let against = if koudmen_git::git(
+                    &wt,
+                    &["rev-parse", "--verify", "--quiet", &remote],
+                )
+                .is_ok()
+                {
+                    remote
+                } else {
+                    b.clone()
+                };
+                let range = format!("{against}..HEAD");
+                if koudmen_git::git(&wt, &["rev-list", "--count", &range])? == "0" {
+                    return Err(std::io::Error::other(format!(
+                        "Aucun commit par rapport à {against} : rien à proposer."
+                    )));
+                }
+                let commits = koudmen_git::git(&wt, &["log", "--reverse", "--format=%B", &range])?;
+                let files = if planning {
+                    koudmen_git::git(&wt, &["diff", "--name-status", &range])?
+                } else {
+                    String::new()
+                };
+                let body = pr_body(&commits, fiche.as_deref(), &files, &footer);
+                koudmen_git::git(&wt, &["push", "-u", "origin", &branch])?;
+                koudmen_scm::open(&wt, &pty::agent_path(), &b, &branch, &title, &body)
+            })
+            .await
+            .map_err(err)?
+            .map_err(err)?;
         let pr = PullRequest {
             number,
             url: url.clone(),
@@ -2094,13 +2137,31 @@ impl Daemon {
 
     /// Merge la PR ; le relevé suivant voit « mergée » et nettoie.
     pub async fn merge_pr(self: &Arc<Self>, id: &str) -> Result<()> {
+        let project = self.record(id)?.summary.project_id;
+        let method = self
+            .base_config(&project)
+            .and_then(|c| c.projet)
+            .unwrap_or_default()
+            .fusion;
+        self.merge(id, method, None).await
+    }
+
+    /// Merge avec la méthode du projet ; `head` : seulement si c'est encore le commit de tête.
+    async fn merge(
+        self: &Arc<Self>,
+        id: &str,
+        method: koudmen_proto::MergeMethod,
+        head: Option<String>,
+    ) -> Result<()> {
         let s = self.record(id)?.summary;
         let pr = s.pr.ok_or("La session n'a pas de PR.")?;
         let wt = s.worktree.clone();
-        tokio::task::spawn_blocking(move || koudmen_scm::merge(&wt, &pty::agent_path(), pr.number))
-            .await
-            .map_err(err)?
-            .map_err(err)?;
+        tokio::task::spawn_blocking(move || {
+            koudmen_scm::merge(&wt, &pty::agent_path(), pr.number, method, head.as_deref())
+        })
+        .await
+        .map_err(err)?
+        .map_err(err)?;
         self.journal_add(
             id,
             "pr",
@@ -2119,12 +2180,50 @@ impl Daemon {
         if s.state.is_terminal() {
             return Ok(());
         }
-        let wt = s.worktree.clone();
-        let pr =
-            tokio::task::spawn_blocking(move || koudmen_scm::view(&wt, &pty::agent_path(), number))
-                .await
-                .map_err(err)?
-                .map_err(err)?;
+        let at_rest = |state: SessionState, attention: Option<&str>| match state {
+            SessionState::PrOpen | SessionState::ReadyToMerge | SessionState::NeedsFix => true,
+            // Fin de tour, inactivité, ou approbation attendue : rien de précis n'est demandé.
+            SessionState::WaitingForUser => attention
+                .is_some_and(|a| koudmen_agents::is_idle_notice(a) || koudmen_scm::is_pr_notice(a)),
+            _ => false,
+        };
+        // L'agent commite, Koudmen pousse : ses commits partent dès qu'il est au repos.
+        let resting = at_rest(s.state, s.attention.as_deref()) && !self.quota_pending(id);
+        let known = s.pr.as_ref().map(|p| p.head.clone()).unwrap_or_default();
+        let (wt, branch) = (s.worktree.clone(), s.branch.clone());
+        let (pr, pushed) = tokio::task::spawn_blocking(move || {
+            let head = koudmen_git::sync::head(&wt).unwrap_or_default();
+            let mut pushed = None;
+            if resting && !head.is_empty() && head != known {
+                match koudmen_git::sync::sync(&wt, &branch) {
+                    Ok(true) => pushed = koudmen_git::sync::head(&wt).ok(),
+                    Ok(false) => {}
+                    Err(e) => tracing::warn!(%branch, "push : {e}"),
+                }
+            }
+            koudmen_scm::view(&wt, &pty::agent_path(), number).map(|pr| (pr, pushed))
+        })
+        .await
+        .map_err(err)?
+        .map_err(err)?;
+        if let Some(head) = pushed {
+            self.journal_add(
+                id,
+                "pr",
+                serde_json::json!({ "text": format!("Commits poussés par Koudmen sur la PR #{number}") }),
+            )
+            .await;
+            // GitHub met un instant à voir le push : ce relevé décrit encore l'ancien commit.
+            if !pr.merged && !pr.closed && pr.head != head {
+                self.set_state(
+                    id,
+                    SessionState::PrOpen,
+                    Some(format!("PR #{number} · commits poussés, CI en cours")),
+                )
+                .await;
+                return Ok(());
+            }
+        }
         if let Err(e) = self.store.update_pr(id, Some(&pr)).await {
             tracing::warn!(%id, "enregistrement de la PR : {e}");
         }
@@ -2166,16 +2265,16 @@ impl Daemon {
         }
         // L'agent travaille ou attend une réponse : on n'interrompt pas, on réévaluera. Une
         // attente de simple fin de tour (ou d'inactivité) n'attend rien de précis : la PR décide.
-        let idle = matches!(
-            state,
-            SessionState::PrOpen | SessionState::ReadyToMerge | SessionState::NeedsFix
-        ) || state == SessionState::WaitingForUser
-            && s.attention
-                .as_deref()
-                .is_some_and(koudmen_agents::is_idle_notice);
+        let idle = at_rest(state, s.attention.as_deref()) && !self.quota_pending(id);
         let final_state = matches!(decision.state, SessionState::Done | SessionState::Stopped);
         if !idle && !final_state {
             self.publish_session(id);
+            return Ok(());
+        }
+        // Pilote en pause : aucun nouveau tour. Le problème reste à signaler à la reprise.
+        if decision.message.is_some() && self.pilot_paused(&s) {
+            self.set_state(id, decision.state, Some(decision.attention))
+                .await;
             return Ok(());
         }
         if let Some(e) = lock(&self.sessions).get_mut(id) {
@@ -2183,6 +2282,7 @@ impl Daemon {
         }
         // Le worker repart : la session redevient « En cours » au prochain hook.
         if let Some(message) = &decision.message
+            && self.take_fix(&s).await
             && let Err(e) = self.send_message(id, message).await
         {
             tracing::warn!(%id, "message au worker : {e}");
@@ -2202,7 +2302,11 @@ impl Daemon {
         Ok(())
     }
 
+    /// `[review]` de la branche de base (un agent ne peut pas s'en dispenser), sinon du worktree.
     fn review_config(&self, s: &SessionSummary) -> Option<koudmen_box::config::Review> {
+        if let Some(review) = self.base_config(&s.project_id).and_then(|c| c.review) {
+            return Some(review);
+        }
         koudmen_box::config::load(&s.worktree)
             .ok()
             .flatten()?
@@ -2311,9 +2415,13 @@ impl Daemon {
             if status == ReviewStatus::ChangesRequested && idle {
                 let message = format!(
                     "Le relecteur de Koudmen demande des corrections sur ta PR. Corrige, \
-                     vérifie, commite et pousse :\n{text}"
+                     vérifie et commite, sans pousser (Koudmen pousse à la fin de ton tour) :\n{text}"
                 );
-                if let Err(e) = d.send_message(&id, &message).await {
+                let record = d.record(&id).map(|r| r.summary);
+                if let Ok(s) = record
+                    && d.take_fix(&s).await
+                    && let Err(e) = d.send_message(&id, &message).await
+                {
                     tracing::warn!(%id, "message au worker : {e}");
                 }
                 d.set_state(
@@ -2352,8 +2460,8 @@ impl Daemon {
         let cleaned = tokio::task::spawn_blocking(move || {
             worktree::remove(&repo, &path)?;
             koudmen_git::git(&repo, &["branch", "-D", &branch])?;
-            // PR mergée sur GitHub (pas par Koudmen, qui passe `--delete-branch`) : la branche
-            // distante reste si le dépôt ne la supprime pas seul. Déjà supprimée : sans effet.
+            // La branche distante reste si le dépôt ne la supprime pas seul. Déjà supprimée :
+            // sans effet.
             if let Err(e) = koudmen_git::git(&repo, &["push", "origin", "--delete", &branch]) {
                 tracing::debug!(%branch, "branche distante : {e}");
             }

@@ -10,7 +10,7 @@ use std::io;
 use std::path::Path;
 use std::process::Command;
 
-use koudmen_proto::{Checks, PullRequest, SessionState};
+use koudmen_proto::{Checks, MergeMethod, PullRequest, SessionState};
 
 /// Lance `gh <args>` dans `dir`, avec le PATH donné.
 pub fn gh(dir: &Path, path: &OsStr, args: &[&str]) -> io::Result<String> {
@@ -67,7 +67,7 @@ pub fn open(
     Ok((number, url))
 }
 
-const VIEW_FIELDS: &str = "number,url,state,mergeable,reviewDecision,statusCheckRollup,headRefOid,\
+const VIEW_FIELDS: &str = "number,url,state,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,headRefOid,\
      comments,reviews,createdAt";
 
 /// Délai pendant lequel une PR neuve sans vérification attend encore sa CI : GitHub met
@@ -85,20 +85,33 @@ pub fn view(dir: &Path, path: &OsStr, number: u64) -> io::Result<PullRequest> {
     parse(&json).ok_or_else(|| io::Error::other("réponse de gh illisible"))
 }
 
-/// Merge en squash et supprime la branche distante. Les règles du dépôt s'appliquent.
-pub fn merge(dir: &Path, path: &OsStr, number: u64) -> io::Result<()> {
-    gh(
-        dir,
-        path,
-        &[
-            "pr",
-            "merge",
-            &number.to_string(),
-            "--squash",
-            "--delete-branch",
-        ],
-    )
-    .map(drop)
+/// Merge la PR, avec la méthode du projet. Les règles du dépôt s'appliquent (jamais `--admin`).
+/// Avec `head`, GitHub refuse si un autre commit est arrivé depuis. La branche distante est
+/// supprimée au nettoyage de la session : `--delete-branch` échouerait ici, `gh` voulant se
+/// placer sur la branche de base, déjà ouverte dans le dossier du projet.
+pub fn merge(
+    dir: &Path,
+    path: &OsStr,
+    number: u64,
+    method: MergeMethod,
+    head: Option<&str>,
+) -> io::Result<()> {
+    let number = number.to_string();
+    let method = match method {
+        MergeMethod::Squash => "--squash",
+        MergeMethod::Merge => "--merge",
+        MergeMethod::Rebase => "--rebase",
+    };
+    let mut args = vec!["pr", "merge", &number, method];
+    if let Some(head) = head {
+        args.extend(["--match-head-commit", head]);
+    }
+    gh(dir, path, &args).map(drop)
+}
+
+/// Met la branche de la PR à jour avec sa base (commit de merge, côté GitHub).
+pub fn update_branch(dir: &Path, path: &OsStr, number: u64) -> io::Result<()> {
+    gh(dir, path, &["pr", "update-branch", &number.to_string()]).map(drop)
 }
 
 fn checks(rollup: &[serde_json::Value]) -> (Checks, Vec<String>) {
@@ -226,6 +239,8 @@ pub fn parse_at(json: &str, now: i64) -> Option<PullRequest> {
         changes_requested: s("reviewDecision") == "CHANGES_REQUESTED",
         comments: (comments + reviews) as u32,
         conflicts: s("mergeable") == "CONFLICTING",
+        review_required: s("reviewDecision") == "REVIEW_REQUIRED",
+        behind: s("mergeStateStatus") == "BEHIND",
         head: s("headRefOid"),
     })
 }
@@ -270,7 +285,8 @@ pub fn decide(pr: &PullRequest, last: Option<&PullRequest>, base: &str) -> Decis
             format!("CI en échec : {failed}"),
             Some(format!(
                 "La CI de la PR #{n} a échoué ({failed}). Lis les logs avec `gh pr checks {n}` puis \
-                 `gh run view --log-failed`, corrige, commite et pousse."
+                 `gh run view --log-failed`, corrige et commite, sans pousser : Koudmen \
+                 pousse à la fin de ton tour."
             )),
         );
     }
@@ -279,8 +295,9 @@ pub fn decide(pr: &PullRequest, last: Option<&PullRequest>, base: &str) -> Decis
             SessionState::NeedsFix,
             format!("Conflit avec {base}"),
             Some(format!(
-                "La PR #{n} est en conflit avec {base}. Fais `git fetch origin` puis un rebase sur \
-                 origin/{base}, résous les conflits, et pousse avec `git push --force-with-lease`."
+                "La PR #{n} est en conflit avec {base}. Fais `git fetch origin` puis \
+                 `git merge origin/{base}` (pas de rebase), résous les conflits et commite, sans \
+                 pousser : Koudmen pousse à la fin de ton tour."
             )),
         );
     }
@@ -290,7 +307,8 @@ pub fn decide(pr: &PullRequest, last: Option<&PullRequest>, base: &str) -> Decis
             "Nouveaux commentaires de revue".into(),
             Some(format!(
                 "Il y a de nouveaux commentaires de revue sur la PR #{n}. Lis-les avec \
-                 `gh pr view {n} --comments`, traite-les, commite et pousse sur ta branche."
+                 `gh pr view {n} --comments`, traite-les et commite, sans pousser : \
+                 Koudmen pousse à la fin de ton tour."
             )),
         );
     }
@@ -319,12 +337,25 @@ pub fn decide(pr: &PullRequest, last: Option<&PullRequest>, base: &str) -> Decis
     } else {
         "pas de CI"
     };
+    if pr.review_required {
+        // « PR # » en tête : relevé de la PR, réévalué chaque minute (voir `is_pr_notice`).
+        return d(
+            SessionState::WaitingForUser,
+            format!("PR #{n} · {ci}, approbation requise par le dépôt"),
+            None,
+        );
+    }
     let review = if pr.approved { ", approuvée" } else { "" };
     d(
         SessionState::ReadyToMerge,
         format!("PR #{n} · {ci}{review}"),
         None,
     )
+}
+
+/// L'annonce vient du relevé de la PR : l'agent n'attend rien, la PR décide de la suite.
+pub fn is_pr_notice(attention: &str) -> bool {
+    attention.starts_with("PR #")
 }
 
 #[cfg(test)]
@@ -340,6 +371,18 @@ mod tests {
             {"body":"À revoir","author":{"login":"jessie"},"authorAssociation":"OWNER"}],
           "reviews":[{"body":"Suggestions","author":{"login":"codex"},"authorAssociation":"NONE"}]}"#;
         assert_eq!(parse_at(json, 0).map(|p| p.comments), Some(1));
+    }
+
+    #[test]
+    fn required_approval_and_late_branch() {
+        let json = r#"{"number":7,"url":"u","state":"OPEN","mergeStateStatus":"BEHIND",
+          "reviewDecision":"REVIEW_REQUIRED","statusCheckRollup":[
+            {"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"SUCCESS"}]}"#;
+        let p = parse_at(json, 0).expect("json");
+        assert!(p.behind && p.review_required);
+        let d = decide(&p, None, "main");
+        assert_eq!(d.state, SessionState::WaitingForUser);
+        assert!(is_pr_notice(&d.attention), "{}", d.attention);
     }
 
     #[test]

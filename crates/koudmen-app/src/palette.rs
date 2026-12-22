@@ -299,6 +299,7 @@ mod tests {
             previews: Vec::new(),
             fiche: None,
             planning: false,
+            fixes: 0,
         }
     }
 

@@ -160,6 +160,7 @@ mod tests {
             hook_command: "",
             model,
             effort: None,
+            permissions: None,
         }
     }
 

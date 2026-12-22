@@ -234,6 +234,7 @@ async fn serve(config: Config) -> Result<(), String> {
     daemon.watch_idle();
     daemon.watch_prs(std::time::Duration::from_secs(60));
     daemon.load_plans();
+    daemon.watch_pilots();
     tracing::info!(
         "koudmend {} à l'écoute sur {addr}, données dans {} ({agent}, {} sessions actives au plus)",
         env!("CARGO_PKG_VERSION"),
@@ -581,7 +582,7 @@ async fn respond(request: Request, daemon: &Arc<Daemon>) -> Response {
         ),
         Request::GetDiff { id } => reply(daemon.diff(&id).await, |files| Response::Diff { files }),
         Request::SendMessage { id, text } => {
-            reply(daemon.send_message(&id, &text).await, |()| Response::Ok)
+            reply(daemon.user_message(&id, &text).await, |()| Response::Ok)
         }
         Request::OpenPr { id } => reply(daemon.open_pr(&id).await, |session| {
             Response::SessionCreated {
@@ -633,7 +634,7 @@ async fn respond(request: Request, daemon: &Arc<Daemon>) -> Response {
             cols,
             rows,
         } => reply(
-            daemon.start_fiche(&project_id, &id, cols, rows).await,
+            daemon.user_start_fiche(&project_id, &id, cols, rows).await,
             |session| Response::SessionCreated {
                 session: Box::new(session),
             },
@@ -649,6 +650,13 @@ async fn respond(request: Request, daemon: &Arc<Daemon>) -> Response {
                 session: Box::new(session),
             },
         ),
+        Request::Pilot { project_id, action } => {
+            reply(daemon.pilot(&project_id, action).await, |plan| {
+                Response::Plan {
+                    plan: Box::new(plan),
+                }
+            })
+        }
         Request::GetBoxConfig { project_id } => reply(daemon.box_config(&project_id), |text| {
             Response::Text { text }
         }),

@@ -10,14 +10,14 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use koudmen_proto::{
-    DEFAULT_ADDR, Event, FREE_PROJECT, FicheState, Goal, GoalStatus, PROTOCOL_VERSION, Plan,
-    Project, Request, Response, SessionState, SessionSummary,
+    DEFAULT_ADDR, Event, FREE_PROJECT, FicheState, Goal, GoalStatus, PROTOCOL_VERSION, PilotAction,
+    PilotStatus, Plan, Project, Request, Response, SessionState, SessionSummary,
 };
 
 /// Premiers mots qui font de `koudmend` un client.
 pub const COMMANDS: &[&str] = &[
-    "status", "agents", "project", "session", "send", "pr", "task", "fiche", "update", "restart",
-    "service", "help",
+    "status", "agents", "project", "session", "send", "pr", "task", "fiche", "pilot", "update",
+    "restart", "service", "help",
 ];
 
 pub const USAGE: &str = "\
@@ -41,6 +41,11 @@ koudmend fiche show <id>                     texte d'une fiche
 koudmend fiche start <id> [--wait]           lance une session sur une fiche prête
 koudmend fiche plan [--note N] [--wait]      lance la session bureau (plan et fiches)
                                              Options : --projet P (sinon « . »)
+koudmend pilot on|pause|off [projet]         enchaîne les fiches prêtes, sans clic
+koudmend pilot status [projet] [--wait]      où il en est ; --wait : jusqu'à ce qu'il t'attende
+koudmend pilot valider [<jalon|fiche|plan>]  valide ce qui attend (la PR est mergée)
+koudmend pilot corriger <texte>              demande de nouvelles fiches au bureau
+                                             Option : --projet P (sinon « . »)
 koudmend update [--check]                    installe la dernière version du daemon (Linux, WSL2)
 koudmend restart                             redémarre le daemon (après une mise à jour) : les
                                              sessions en cours se reprennent ensuite
@@ -415,6 +420,44 @@ fn run_inner(args: Vec<String>) -> Result<(), String> {
             }
             output_session(&session, json)
         }
+        [
+            "pilot",
+            verb @ ("on" | "off" | "pause" | "status" | "valider" | "corriger"),
+        ] => {
+            let named = a.words.get(2).cloned();
+            let text = a.words[2..].join(" ");
+            // Le projet se nomme après la commande, sauf quand elle prend un autre argument.
+            let project = a.opt("projet").unwrap_or_else(|| match *verb {
+                "valider" | "corriger" => ".".into(),
+                _ => named.clone().unwrap_or_else(|| ".".into()),
+            });
+            let mut c = Conn::open(&addr)?;
+            let project_id = resolve_project(&mut c, &project)?;
+            if *verb == "status" && a.flag("--wait") {
+                let plan = wait_pilot(&addr, &project_id)?;
+                return output_pilot(&plan, json);
+            }
+            let req = match *verb {
+                "status" => Request::ListFiches {
+                    project_id,
+                    refresh: false,
+                },
+                verb => Request::Pilot {
+                    project_id,
+                    action: match verb {
+                        "on" => PilotAction::On,
+                        "off" => PilotAction::Off,
+                        "pause" => PilotAction::Pause,
+                        "valider" => PilotAction::Validate { id: named },
+                        _ => PilotAction::Correct { text },
+                    },
+                },
+            };
+            let Response::Plan { plan } = c.call(&req)? else {
+                return Err("réponse inattendue".into());
+            };
+            output_pilot(&plan, json)
+        }
         ["update", ..] => update(a.flag("--check")),
         ["restart"] => restart(&addr),
         ["service", verb @ ("install" | "uninstall")] => service(*verb == "install"),
@@ -500,6 +543,78 @@ fn print_plan(plan: &Plan) {
         count(FicheState::Done),
         plan.source
     );
+}
+
+/// Libellé de l'état du pilote.
+fn pilot_state(s: PilotStatus) -> &'static str {
+    match s {
+        PilotStatus::Off => "arrêté",
+        PilotStatus::Running => "en marche",
+        PilotStatus::Paused => "en pause",
+        PilotStatus::Validation => "attend ta validation",
+        PilotStatus::Question => "attend ta réponse",
+        PilotStatus::Capped => "plafond du jour atteint",
+        PilotStatus::Quota => "attend la fin de la limite d'usage",
+        PilotStatus::Idle => "plus de fiche prête",
+    }
+}
+
+fn output_pilot(plan: &Plan, json: bool) -> Result<(), String> {
+    let p = &plan.pilot;
+    if json {
+        print_json(p);
+        return Ok(());
+    }
+    let detail = p
+        .detail
+        .as_ref()
+        .map(|d| format!(" ({d})"))
+        .unwrap_or_default();
+    println!("pilote {}{detail}", pilot_state(p.status));
+    if let Some(m) = &p.awaiting {
+        println!("jalon {m} à valider : koudmend pilot valider");
+    } else if let Some(m) = &p.milestone {
+        println!("jalon {m}");
+    }
+    if p.is_on() {
+        let max = |m: Option<u64>| m.map(|m| format!("/{m}")).unwrap_or_default();
+        println!(
+            "aujourd'hui : {}{} fiches, {}{} tokens",
+            p.fiches_today,
+            max(p.fiches_max.map(u64::from)),
+            p.tokens_today,
+            max(p.tokens_max)
+        );
+    }
+    for q in &p.questions {
+        let session = q
+            .session_id
+            .as_ref()
+            .map(|s| format!("  [{s}]"))
+            .unwrap_or_default();
+        println!("- {} : {}{session}", q.fiche, q.text);
+        if q.can_validate {
+            println!("  koudmend pilot valider {}", q.fiche);
+        }
+    }
+    Ok(())
+}
+
+/// Attend que le pilote n'avance plus sans toi.
+fn wait_pilot(addr: &str, project_id: &str) -> Result<Plan, String> {
+    let mut events = Conn::open(addr)?.subscribe()?;
+    loop {
+        let plan = match events.next()? {
+            Event::Snapshot { plans, .. } => plans.into_iter().find(|p| p.project_id == project_id),
+            Event::Plan { plan } if plan.project_id == project_id => Some(*plan),
+            _ => None,
+        };
+        if let Some(plan) =
+            plan.filter(|p| !matches!(p.pilot.status, PilotStatus::Running | PilotStatus::Quota))
+        {
+            return Ok(plan);
+        }
+    }
 }
 
 fn output_session(s: &SessionSummary, json: bool) -> Result<(), String> {
