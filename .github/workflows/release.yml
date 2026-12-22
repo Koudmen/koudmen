@@ -53,7 +53,7 @@ jobs:
           tool: cargo-packager
       - name: Bibliothèques de GPUI (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq libxkbcommon-dev libxkbcommon-x11-dev
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev
       - name: Construire et empaqueter
         shell: bash
         run: |

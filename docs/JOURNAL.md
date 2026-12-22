@@ -610,7 +610,7 @@
   « Ouvrir », « Quitter », point rouge quand un agent attend ; instance unique.
 - Trouvé en testant : sous Linux, l'application n'affichait aucune fenêtre (`gpui_platform` compilé
   sans `x11` ni `wayland`), y compris le `.deb` publié de la 1.6.0. Corrigé ; la CI et le workflow
-  Release installent `libxkbcommon-dev` et `libxkbcommon-x11-dev`.
+  Release installent `libfontconfig-dev`, `libxkbcommon-dev` et `libxkbcommon-x11-dev`.
 - Essayé sous Linux (X11 virtuel, zone de notification et notifications simulées par D-Bus) :
   fermer, rouvrir par l'icône, relancer, session en attente annoncée fenêtre fermée, quitter ; sans
   zone de notification, fermer quitte.
