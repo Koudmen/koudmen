@@ -30,12 +30,13 @@ jobs:
             os: windows-latest
             target: x86_64-pc-windows-msvc
             formats: nsis,wix
+          # Les machines arm64 manquent souvent chez GitHub : les deux .dmg sont compilés sur Intel.
           - name: macOS Apple Silicon (.dmg)
-            os: macos-latest
+            os: macos-15-intel
             target: aarch64-apple-darwin
             formats: dmg
           - name: macOS Intel (.dmg)
-            os: macos-latest
+            os: macos-15-intel
             target: x86_64-apple-darwin
             formats: dmg
     steps:
