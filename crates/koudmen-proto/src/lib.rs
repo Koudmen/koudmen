@@ -436,6 +436,10 @@ pub struct Fiche {
     /// Point d'arrêt : ta validation est attendue avant les fiches qui en dépendent.
     #[serde(default)]
     pub stop: bool,
+    /// Fiche de publication : elle prépare la PR de version, et sa validation crée la release.
+    /// Version demandée, ou vide pour la suivante.
+    #[serde(default)]
+    pub publication: Option<String>,
     #[serde(default)]
     pub agent: Option<String>,
     #[serde(default)]
@@ -576,6 +580,9 @@ pub struct Pilot {
     /// Reprise prévue après une limite d'usage (secondes Unix).
     #[serde(default)]
     pub resume_at: Option<u64>,
+    /// Issue GitHub du tableau de bord.
+    #[serde(default)]
+    pub dashboard: Option<String>,
 }
 
 impl Pilot {

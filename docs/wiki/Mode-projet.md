@@ -1,11 +1,12 @@
 # Mode projet de bout en bout
 
-> **Disponible en partie.** Cette page décrit le parcours complet, avec la version qui apporte
-> chaque étape. La 1.6 couvre les étapes 1 à 4, la **1.7** les étapes 5 et 6 (enchaînement sans
-> clic). Le tableau de bord à distance et la publication arrivent avec la **1.8**, à paraître.
+> **Nouveau, à essayer avec prudence.** Le parcours complet est disponible : étapes 1 à 4 depuis la
+> 1.6, étapes 5 et 6 (enchaînement sans clic) depuis la 1.7, étapes 7 et 8 (tableau de bord sur
+> GitHub, publication) depuis la **1.8**.
 >
-> Le pilote (1.7) a été testé avec un faux agent et un faux GitHub, pas encore avec le vrai Claude
-> Code sur un projet réel : commence avec des plafonds bas et `validation = "chaque-fiche"`.
+> Le pilote, le tableau de bord et la publication ont été testés avec un faux agent et un faux
+> GitHub, pas encore avec le vrai Claude Code sur un projet réel : commence avec des plafonds bas et
+> `validation = "chaque-fiche"`.
 
 Le mode projet confie un **projet entier** à Koudmen. Tu fournis tes besoins, tes documents et tes
 maquettes ; Koudmen en tire un plan et des **fiches** de tâches, des agents les développent un par
@@ -65,7 +66,7 @@ fiches = "docs/taches"
 ```
 
 Réglages facultatifs : `modele_bureau = "fable"` (modèle de la session bureau, Opus par défaut),
-`[projet.format]` (voir plus bas). À partir de la 1.7 : `validation` et `fusion`
+`[projet.format]` (voir plus bas). Depuis la 1.7 : `validation` et `fusion`
 (étape 5).
 
 Pour essayer avec le projet d'exemple :
@@ -178,6 +179,7 @@ fiches_par_jour = 10
 tokens_par_jour = 5_000_000             # sans compter les lectures de cache
 essais_par_fiche = 3                    # corrections demandées à l'agent avant de t'appeler
 test = "npm test"                       # lancé par Koudmen avant d'ouvrir la PR
+tableau = true                          # 1.8 : tableau de bord sur GitHub (étape 7)
 ```
 
 Ces réglages sont lus dans la **branche de base** : un agent ne peut pas les changer depuis sa
@@ -236,23 +238,43 @@ Avec `validation = "chaque-fiche"`, chaque PR t'attend ; avec `"publication"`, s
 
 ## 7. Suivre depuis ton téléphone — 1.8
 
-Koudmen tient une issue « Tableau de bord » épinglée dans le dépôt : jalon en cours, fiches, coûts,
-questions. Dans l'application GitHub, réponds par un commentaire :
+Avec `tableau = true` dans la section `[pilote]`, Koudmen crée une issue « Tableau de bord »
+épinglée dans le dépôt et la tient à jour : état du pilote, jalon, fiches en cours, compteurs,
+questions. Chaque question et chaque jalon à valider devient un commentaire. Réponds depuis
+l'application GitHub :
 
-| Commande | Effet |
+| Commentaire | Effet |
 | --- | --- |
-| `/pause`, `/reprise` | Met le pilote en pause, le relance |
-| `/valider` | Valide le jalon ou la publication en attente |
-| `/corriger <texte>` | Demande des corrections (nouvelles fiches) |
-| texte libre | Réponse à la question de l'agent |
+| `/pause`, `/reprise`, `/stop` | Met le pilote en pause, le relance, l'arrête |
+| `/valider`, `/valider <jalon ou fiche>` | Valide ce qui attend (la PR est mergée) |
+| `/corriger <texte>` | Demande des corrections (nouvelles fiches, PR « Plan ») |
+| texte libre | Réponse à la question en attente |
+| `/repondre <fiche> <texte>` | Réponse à une question précise, s'il y en a plusieurs |
 
-Seuls tes commentaires sont pris en compte.
+Les commentaires sont relevés chaque minute. Un 👍 dit que l'ordre est suivi ; sinon Koudmen répond
+ce qui ne va pas. Seuls comptent les commentaires du compte connecté à `gh`, et jamais un
+commentaire modifié après coup.
+
+À savoir :
+
+- Koudmen écrit avec **ton** compte, et GitHub ne te notifie pas de tes propres actions. Pour
+  recevoir un courriel, active l'envoi de tes propres mises à jour (« your own updates ») dans tes
+  réglages de notification GitHub ; sinon, ouvre l'issue de temps en temps.
+- Dans un dépôt public, l'issue est publique, avec les titres des fiches et les questions des
+  agents.
+- La machine qui fait tourner le daemon doit rester allumée.
 
 ## 8. Publier — 1.8
 
-Le dernier jalon prépare une PR de version : numéro, `CHANGELOG`, notes tirées des fiches faites.
-Tu la valides (clic ou `/valider`) ; Koudmen merge, crée le tag et la release. Rien n'est publié
-sans ta validation. Le déploiement reste celui de ta CI.
+Une fiche marquée `publication: oui` prépare la version. Koudmen calcule le numéro d'après le
+dernier tag (partie mineure par défaut ; `version = "majeure"` ou `"corrective"` dans `[projet]`),
+ou prend celui de la fiche (`publication: 1.2.0`). L'agent change le numéro dans le dépôt et écrit la
+section du `CHANGELOG`.
+
+Sa PR t'attend toujours, quelle que soit la `validation` choisie. Quand tu la valides (« Valider »
+ou `/valider`), Koudmen la merge, crée le tag et la release GitHub sur ce commit, avec cette section
+pour notes. Rien n'est publié sans ta validation : si la PR est mergée autrement, la fiche reste
+« à valider » et la release attend. Le déploiement reste celui de ta CI.
 
 ## Bonnes pratiques
 

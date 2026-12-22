@@ -72,6 +72,9 @@ pub struct Pilote {
     /// Commande lancée dans le worktree avant d'ouvrir la PR (elle doit réussir).
     #[serde(default)]
     pub test: Option<String>,
+    /// Tient une issue GitHub « tableau de bord », et obéit à tes commentaires.
+    #[serde(default)]
+    pub tableau: bool,
 }
 
 impl Pilote {
@@ -91,6 +94,7 @@ impl Default for Pilote {
             tokens_par_jour: None,
             essais_par_fiche: Self::default_essais(),
             test: None,
+            tableau: false,
         }
     }
 }
@@ -125,6 +129,9 @@ pub struct Projet {
     /// Façon de merger les PR.
     #[serde(default)]
     pub fusion: koudmen_proto::MergeMethod,
+    /// Partie du numéro de version qui augmente à chaque publication.
+    #[serde(default)]
+    pub version: koudmen_orchestrator::publication::Increment,
     #[serde(default)]
     pub format: koudmen_orchestrator::fiches::Format,
 }
@@ -150,6 +157,7 @@ impl Default for Projet {
             modele_bureau: None,
             validation: Default::default(),
             fusion: Default::default(),
+            version: Default::default(),
             format: Default::default(),
         }
     }

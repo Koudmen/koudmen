@@ -2623,6 +2623,12 @@ impl Koudmen {
         let pid = plan.project_id.clone();
         let pilot = |a: PilotAction| Action::Pilot(pid.clone(), a);
         let mut actions = div().flex().flex_none().gap_2();
+        if let Some(url) = p.dashboard.clone() {
+            actions = actions.child(
+                button("pilot-dashboard", "Sur GitHub", false)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
+            );
+        }
         if let Some(m) = &p.awaiting {
             let id = Some(m.clone());
             actions = actions
@@ -2800,8 +2806,11 @@ impl Koudmen {
                     color
                 })),
         );
-        if f.stop {
-            pills = pills.child(pill("⏸ point d'arrêt"));
+        match &f.publication {
+            Some(v) if v.is_empty() => pills = pills.child(pill("⬆ publication")),
+            Some(v) => pills = pills.child(pill(format!("⬆ version {v}"))),
+            None if f.stop => pills = pills.child(pill("⏸ point d'arrêt")),
+            None => {}
         }
         if let Some(m) = &f.model {
             pills = pills.child(pill(m.clone()));

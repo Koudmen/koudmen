@@ -16,12 +16,14 @@ use koudmen_agents::{Permissions, Reset, ResetDay};
 use koudmen_box::config::BoxConfig;
 use koudmen_orchestrator::fiches::Status;
 use koudmen_orchestrator::pilote::{self, Gate};
+use koudmen_orchestrator::publication;
 use koudmen_proto::{
     Checks, Event, Fiche, FicheState, Pilot, PilotAction, PilotQuestion, PilotStatus, Plan,
     ReviewStatus, SessionState, SessionSummary, Usage, Validation,
 };
 use serde::{Deserialize, Serialize};
 
+use super::tableau::Tableau;
 use super::{Daemon, Result, err};
 use crate::pty::{self, lock, now};
 
@@ -48,7 +50,7 @@ const UNCOMMITTED: &str = "Des modifications ne sont pas commitées : commite ce
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct PilotState {
-    on: bool,
+    pub(super) on: bool,
     paused: bool,
     milestone: Option<String>,
     fiches: HashSet<String>,
@@ -57,6 +59,18 @@ pub(super) struct PilotState {
     day: String,
     fiches_today: u32,
     tokens_today: u64,
+    pub(super) tableau: Option<Tableau>,
+    /// Fiche de publication → tag annoncé à l'agent, à créer après ta validation.
+    versions: HashMap<String, String>,
+    pub(super) releases: Vec<Release>,
+}
+
+/// Release créée par Koudmen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Release {
+    fiche: String,
+    pub(super) tag: String,
+    pub(super) url: String,
 }
 
 impl PilotState {
@@ -87,6 +101,8 @@ struct Runtime {
 pub(super) struct Pilots {
     states: std::sync::Mutex<HashMap<String, PilotState>>,
     run: std::sync::Mutex<Runtime>,
+    /// Dernier texte publié sur le tableau de bord de chaque projet.
+    pub(super) shown: std::sync::Mutex<HashMap<String, String>>,
 }
 
 impl Pilots {
@@ -98,6 +114,7 @@ impl Pilots {
         Self {
             states: std::sync::Mutex::new(states),
             run: Default::default(),
+            shown: Default::default(),
         }
     }
 
@@ -181,7 +198,11 @@ impl Daemon {
         s.fiche.is_some() && state.on && state.paused
     }
 
-    async fn update_pilot(&self, project_id: &str, change: impl FnOnce(&mut PilotState)) {
+    pub(super) async fn update_pilot(
+        &self,
+        project_id: &str,
+        change: impl FnOnce(&mut PilotState),
+    ) {
         let json = {
             let mut states = lock(&self.pilots.states);
             let state = states.entry(project_id.to_owned()).or_default();
@@ -264,7 +285,7 @@ impl Daemon {
         lock(&self.plans).get(project_id).map(|c| c.config.clone())
     }
 
-    fn plan_of(&self, project_id: &str) -> Option<Plan> {
+    pub(super) fn plan_of(&self, project_id: &str) -> Option<Plan> {
         lock(&self.plans).get(project_id).map(|c| c.plan.clone())
     }
 
@@ -494,6 +515,119 @@ impl Daemon {
         true
     }
 
+    // ---- Publication ----
+
+    /// Consigne en plus pour une fiche de publication : la version, notée pour la release.
+    pub(super) async fn version_prompt(&self, project_id: &str, fiche: &Fiche) -> Result<String> {
+        let Some(asked) = fiche.publication.clone() else {
+            return Ok(String::new());
+        };
+        let repo = self.project(project_id).await?.path;
+        let tags = tokio::task::spawn_blocking(move || {
+            // Hors ligne ou sans `origin` : les tags locaux.
+            let _ = koudmen_git::git(&repo, &["fetch", "--quiet", "--tags", "origin"]);
+            koudmen_git::git(&repo, &["tag", "--list"])
+        })
+        .await
+        .map_err(err)?
+        .map_err(err)?;
+        let last = publication::latest(tags.lines());
+        let inc = self
+            .base_config(project_id)
+            .and_then(|c| c.projet)
+            .unwrap_or_default()
+            .version;
+        let tag = publication::next_tag(last, &asked, inc)?;
+        let text = publication::prompt(&tag, last);
+        self.update_pilot(project_id, |s| {
+            s.versions.insert(fiche.id.clone(), tag);
+        })
+        .await;
+        Ok(text)
+    }
+
+    /// Crée la release des fiches de publication mergées **et** validées par toi. Renvoie celles
+    /// qui n'y arrivent pas.
+    fn publish_versions(
+        self: &Arc<Self>,
+        project_id: &str,
+        state: &PilotState,
+    ) -> Vec<PilotQuestion> {
+        let mut stuck = Vec::new();
+        let Some(plan) = self.plan_of(project_id) else {
+            return stuck;
+        };
+        for f in plan.fiches.iter().filter(|f| {
+            f.publication.is_some()
+                && f.state == FicheState::Done
+                && state.fiches.contains(&f.id)
+                && !state.releases.iter().any(|r| r.fiche == f.id)
+        }) {
+            let Some(tag) = state.versions.get(&f.id).cloned() else {
+                continue; // Faite sans Koudmen : il n'a pas annoncé de version.
+            };
+            let target = format!("release {project_id}/{}", f.id);
+            let (d, project, fiche, base) = (
+                self.clone(),
+                project_id.to_owned(),
+                f.id.clone(),
+                plan.source.clone(),
+            );
+            let pr = f
+                .session_id
+                .as_ref()
+                .and_then(|s| self.record(s).ok())
+                .and_then(|r| r.summary.pr)
+                .map(|p| p.number);
+            let key = target.clone();
+            self.act(&target, tag.clone(), async move {
+                match d.release(&project, &tag, pr, base).await {
+                    Ok(url) => {
+                        tracing::info!(%project, %tag, %url, "version publiée");
+                        d.update_pilot(&project, |s| s.releases.push(Release { fiche, tag, url }))
+                            .await;
+                    }
+                    Err(e) => d.hold(&key, format!("Version {tag} pas publiée : {e}"), false),
+                }
+            });
+            if let Some((text, _)) = lock(&self.pilots.run).held.get(&target).cloned() {
+                stuck.push(PilotQuestion {
+                    session_id: None,
+                    fiche: f.id.clone(),
+                    text,
+                    can_validate: false,
+                });
+            }
+        }
+        stuck
+    }
+
+    async fn release(
+        &self,
+        project_id: &str,
+        tag: &str,
+        pr: Option<u64>,
+        base: String,
+    ) -> Result<String> {
+        let repo = self.project(project_id).await?.path;
+        let tag = tag.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let path = pty::agent_path();
+            koudmen_git::git(&repo, &["fetch", "--quiet", "origin"])?;
+            let commit = match pr {
+                Some(n) => koudmen_scm::issues::merge_commit(&repo, &path, n)?,
+                None => koudmen_git::git(&repo, &["rev-parse", &base])?,
+            };
+            let notes = koudmen_git::git(&repo, &["show", &format!("{commit}:CHANGELOG.md")])
+                .ok()
+                .and_then(|log| publication::notes(&log, &tag));
+            koudmen_scm::issues::release(&repo, &path, &tag, &commit, notes.as_deref())
+        })
+        .await
+        .map_err(err)?
+        .map_err(err)
+    }
+
     // ---- Veille ----
 
     pub fn watch_pilots(self: &Arc<Self>) {
@@ -517,7 +651,7 @@ impl Daemon {
     }
 
     /// Dernière session de chaque fiche du projet.
-    fn fiche_sessions(&self, project_id: &str) -> Vec<SessionSummary> {
+    pub(super) fn fiche_sessions(&self, project_id: &str) -> Vec<SessionSummary> {
         let Some(plan) = self.plan_of(project_id) else {
             return Vec::new();
         };
@@ -577,6 +711,7 @@ impl Daemon {
     async fn pilot_step(self: &Arc<Self>, project_id: &str) {
         let _one = self.pilot_lock.lock().await;
         let state = self.pilot_state(project_id);
+        let unpublished = self.publish_versions(project_id, &state);
         if !state.on {
             self.show_pilot(project_id, Pilot::default());
             return;
@@ -600,7 +735,7 @@ impl Daemon {
         }
 
         let mut active = 0;
-        let mut questions = Vec::new();
+        let mut questions = unpublished;
         let mut resume_at: Option<u64> = None;
         for s in self.fiche_sessions(project_id) {
             let fiche_id = s.fiche.clone().unwrap_or_default();
@@ -756,6 +891,12 @@ impl Daemon {
             }
             _ => {}
         }
+        if step.gate == Gate::Idle
+            && detail.is_none()
+            && let Some(r) = state.releases.last()
+        {
+            detail = Some(format!("version {} publiée", r.tag));
+        }
         let to_validate =
             awaiting.is_some() || questions.iter().any(|q| q.can_validate && q.fiche != PLAN);
         let status = if state.paused {
@@ -790,6 +931,7 @@ impl Daemon {
                 tokens_today: state.tokens_today,
                 tokens_max: caps.tokens_par_jour,
                 resume_at,
+                dashboard: state.tableau.map(|t| t.url),
             },
         );
     }
@@ -1066,7 +1208,10 @@ impl Daemon {
         state: &PilotState,
     ) -> Option<(String, bool)> {
         let pr = s.pr.clone()?;
-        let title = format!("PR #{} prête", pr.number);
+        let mut title = format!("PR #{} prête", pr.number);
+        if let Some(tag) = state.versions.get(&fiche.id) {
+            title = format!("Version {tag} : PR #{} prête", pr.number);
+        }
         let projet = config.projet.clone().unwrap_or_default();
         let validated = pilote::Validated {
             fiches: state.fiches.clone(),

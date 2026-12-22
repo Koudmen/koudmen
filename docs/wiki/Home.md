@@ -17,7 +17,7 @@ pas d'Electron, pas de Docker.
 
 | Page | Pour quoi faire |
 | --- | --- |
-| [Mode projet](Mode-projet) | Depuis la 1.6 : des besoins au plan et aux fiches, lancées depuis la vue Plan (1.6) ou enchaînées par le pilote (1.7) ; 1.8 à venir |
+| [Mode projet](Mode-projet) | Depuis la 1.6 : des besoins au plan et aux fiches, lancées depuis la vue Plan (1.6) ou enchaînées par le pilote (1.7), suivies depuis GitHub (1.8) |
 | [Agents](Agents) | Claude Code, Codex, Gemini CLI, Aider… ; modèle et effort ; ajouter un agent |
 | [Services et bac à sable](Services-et-bac-a-sable) | PostgreSQL, Redis… par worktree, agent isolé (Linux, WSL2) |
 | [PR, CI et relecteur](PR-CI-et-relecteur) | La boucle PR/CI et la relecture automatique |

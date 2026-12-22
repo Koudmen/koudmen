@@ -89,6 +89,13 @@ Protocole v11, sur une seule adresse TCP locale. Chaque connexion commence par
   (`pilote::hold`) ; valider une fiche lève les retenues. `bypassPermissions` seulement avec un
   bac à sable ; `test` ignoré avec un bac à sable (il tournerait sur l'hôte). `act` garde une seule
   action à la fois par session et ne répète pas une situation déjà traitée (10 min).
+- **Tableau de bord et publication, 1.8** (`src/daemon/tableau.rs`, `koudmen_scm::issues`, règles
+  pures dans `koudmen_orchestrator::{tableau, publication}`) : `[pilote].tableau` crée une issue par
+  projet, relevée toutes les 60 s (`KOUDMEN_TABLEAU_SECS` pour les tests). Tout message de Koudmen
+  porte `tableau::MARK` ; un commentaire est enregistré comme lu avant d'être exécuté ; ceux d'un
+  autre compte ou modifiés sont ignorés. Fiche `publication:` : point d'arrêt d'office, tag calculé
+  au lancement (`PilotState.versions`), release créée seulement si la fiche est dans les fiches
+  **validées** de l'état du pilote.
 - **Push par le daemon** (`koudmen_git::sync`) : au début de `refresh_pr`, si l'agent est au repos et
   que sa tête locale n'est pas celle de la PR, fetch, merge des commits distants, push sans force.
   Les consignes aux agents disent de commiter sans pousser.
@@ -212,8 +219,9 @@ Paquets (cargo-packager, config dans `crates/koudmen-app/Cargo.toml`) : `koudmen
 tourne dans WSL2 (archive `koudmend-x86_64-unknown-linux-gnu.tar.gz`).
 
 À venir, d'après `docs/ARCHITECTURE.md` (ne pas implémenter avant l'étape concernée) :
-mode projet (1.6 bureau publiée ; 1.7 pilote publiée, pas encore essayée avec le vrai `claude` ;
-1.8 tableau de bord à distance et publication validée), essayé sur app-erp à chaque version ;
+mode projet (1.6 bureau publiée ; 1.7 pilote et 1.8 tableau de bord et publication publiées,
+pas encore essayées avec le vrai `claude` ni un vrai GitHub : essai sur app-erp à faire quand Jessie
+le demande) ;
 réseau isolé par `pasta` (sortie restreinte du bac à sable), `koudmen-scm` (`octocrab`,
 Azure DevOps), agent relecteur avant PR. Le document nomme la crate
 du daemon `koudmend` ; ici c'est `koudmen-daemon`, binaire `koudmend`.

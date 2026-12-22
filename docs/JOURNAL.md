@@ -643,3 +643,19 @@
 - Contenu : pilote (#72), icône système, arrière-plan et fenêtre sous Linux (#73).
 - `release.yml` : les deux `.dmg` compilés sur `macos-15-intel` (plus de machine arm64 libre chez
   GitHub ; un tag dont la release échoue ne peut pas être reposé).
+
+## 2026-12-22 — 1.8 « À distance » : tableau de bord et publication
+
+- Issue GitHub par projet piloté, ordres par commentaires, fiche de publication (PR de version, tag
+  et release après validation). Le test `pilot_chains_the_fiches` répond à une question et valide un
+  jalon par commentaire, ignore celui d'un autre compte, et vérifie la release.
+- Limite de GitHub : pas de notification pour ses propres commentaires (option par courriel
+  seulement). À revoir si l'essai montre que c'est gênant.
+
+## 2026-12-22 — Version 1.8.0 « À distance »
+
+- Même demande de Jessie que pour la 1.7.0 : publiée sans essai sur app-erp. Testée avec un faux agent
+  et un faux GitHub seulement ; aucune vraie issue ni release créée par Koudmen.
+- Bandeau du pilote vu à l'écran sous Linux (X11 virtuel, vrai daemon, faux agent) : question,
+  « Répondre », « Sur GitHub », « Pause » et « Arrêter » s'affichent bien.
+- La CI macOS garde les captures de l'interface (artefact `captures`).

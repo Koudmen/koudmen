@@ -3,6 +3,25 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Versions selon
 [SemVer](https://semver.org/lang/fr/).
 
+## [1.8.0] — 2026-12-22
+
+Mode projet, 1.8 « À distance » : suivre et commander le pilote depuis GitHub, puis publier une
+version après ta validation.
+
+**À savoir** : le tableau de bord et la publication ont été testés de bout en bout avec un faux agent
+et un faux GitHub, pas encore avec de vraies issues ni une vraie release. Le pilote n'a pas non plus
+encore tourné avec le vrai Claude Code sur un projet réel. GitHub ne te notifie pas des commentaires
+que Koudmen écrit avec ton propre compte, sauf si tu actives l'option par courriel.
+
+### Ajouté
+
+- **Tableau de bord GitHub** (`[pilote] tableau = true`) : une issue épinglée montre où en est le
+  pilote ; tes commentaires le commandent depuis le téléphone (`/pause`, `/reprise`, `/stop`,
+  `/valider`, `/corriger`, `/repondre`, ou un texte libre pour répondre à un agent). Seuls comptent
+  les commentaires du compte connecté à `gh`.
+- **Publication d'une version** : une fiche `publication: oui` (ou un numéro) prépare la PR de
+  version et le CHANGELOG ; une fois validée par toi, Koudmen merge, crée le tag et la release.
+
 ## [1.7.0] — 2026-12-22
 
 Mode projet, 1.7 « Pilote » : Koudmen enchaîne les fiches sans clic, et vit en arrière-plan avec son

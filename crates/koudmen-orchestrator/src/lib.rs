@@ -7,6 +7,8 @@
 
 pub mod fiches;
 pub mod pilote;
+pub mod publication;
+pub mod tableau;
 
 use std::collections::HashMap;
 

@@ -381,6 +381,16 @@ Réalisé dans la 1.7, avec ces précisions :
 - **Retrait du pilote d'app-erp** : `tools/pilote/` est remplacé par `koudmen.toml` ; les fiches et
   le tableau de bord restent.
 
+Réalisé dans la 1.8, avec ces précisions :
+
+- Le tableau de bord est à activer (`[pilote].tableau`) : il écrit dans le dépôt, qui peut être public.
+- Koudmen commente avec le compte de l'utilisateur : ses messages portent une marque pour ne pas
+  être lus comme des ordres, et GitHub ne notifie pas l'utilisateur de ses propres commentaires.
+- Un commentaire est noté lu avant d'être exécuté, jamais exécuté deux fois ; un commentaire modifié
+  est refusé (une autre personne du dépôt a pu le changer).
+- La fiche de publication est à point d'arrêt d'office ; la release n'est créée que si la fiche est
+  validée dans Koudmen ou par `/valider`, pas par un simple merge.
+
 #### Règles qui tiennent
 
 - Les workers restent interactifs dans leur PTY (quota de l'abonnement) ; seuls le découpage et le
