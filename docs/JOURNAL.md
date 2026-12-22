@@ -617,5 +617,6 @@
   vrai `claude`.
 - Essai sur app-erp proposé le 22 décembre : Jessie a répondu « pas maintenant ». La 1.7 est mergée
   mais pas publiée tant que l'essai n'a pas eu lieu.
-- PR 72 : le job macOS a été annulé deux fois par GitHub, faute de machine libre. Koudmen aurait pris
+- PR 72 : le job macOS a été annulé trois fois par GitHub, faute de machine libre. Koudmen aurait pris
   cela pour une CI rouge et relancé l'agent pour rien : corrigé (`PullRequest.cancelled`).
+  La CI macOS passe sur `macos-15-intel`, le nom du job reste ; la release compile toujours arm64.
