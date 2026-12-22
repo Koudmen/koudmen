@@ -634,3 +634,12 @@
   zone de notification, fermer quitte.
 - Pas vérifié : Windows et macOS à l'écran (compilés par la CI), Wayland, un vrai bureau KDE ou
   GNOME, la mise à jour en place avec le verrou d'instance.
+
+## 2026-12-22 — Version 1.7.0 « Pilote »
+
+- Jessie : « Continue et publie les versions jusqu'à la 1.8 ». La 1.7.0 part donc sans l'essai sur
+  app-erp prévu par `docs/ARCHITECTURE.md` ; le CHANGELOG et le wiki disent que le pilote n'a tourné
+  qu'avec un faux agent et un faux GitHub.
+- Contenu : pilote (#72), icône système, arrière-plan et fenêtre sous Linux (#73).
+- `release.yml` : les deux `.dmg` compilés sur `macos-15-intel` (plus de machine arm64 libre chez
+  GitHub ; un tag dont la release échoue ne peut pas être reposé).

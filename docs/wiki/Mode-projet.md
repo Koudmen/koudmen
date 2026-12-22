@@ -1,9 +1,11 @@
 # Mode projet de bout en bout
 
 > **Disponible en partie.** Cette page décrit le parcours complet, avec la version qui apporte
-> chaque étape. La 1.6 (publiée) couvre les étapes 1 à 4. Les étapes 5 et 6 (enchaînement sans
-> clic) arrivent avec la **1.7**, à paraître ; le tableau de bord à distance et la publication,
-> avec la **1.8**.
+> chaque étape. La 1.6 couvre les étapes 1 à 4, la **1.7** les étapes 5 et 6 (enchaînement sans
+> clic). Le tableau de bord à distance et la publication arrivent avec la **1.8**, à paraître.
+>
+> Le pilote (1.7) a été testé avec un faux agent et un faux GitHub, pas encore avec le vrai Claude
+> Code sur un projet réel : commence avec des plafonds bas et `validation = "chaque-fiche"`.
 
 Le mode projet confie un **projet entier** à Koudmen. Tu fournis tes besoins, tes documents et tes
 maquettes ; Koudmen en tire un plan et des **fiches** de tâches, des agents les développent un par
