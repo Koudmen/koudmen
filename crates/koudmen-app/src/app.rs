@@ -15,8 +15,8 @@ use gpui::{
 };
 use koudmen_proto::{
     AgentInfo, ChatMessage, Checks, DiffFile, Event, FREE_PROJECT, Goal, GoalStatus, JournalEntry,
-    LineKind, Project, Request, Response, Review, ReviewStatus, ServiceInfo, ServiceState,
-    SessionState, SessionSummary, Task,
+    LineKind, PilotAction, Project, Request, Response, Review, ReviewStatus, ServiceInfo,
+    ServiceState, SessionState, SessionSummary, Task,
 };
 
 use crate::board::{self, Column};
@@ -26,6 +26,12 @@ use crate::palette::{self, Action};
 use crate::plan;
 use crate::terminal::{Mods, TerminalModel, is_typed_text, key_to_bytes, paste_bytes};
 use crate::theme::*;
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
 
 // Géométrie fixe : la taille du terminal s'en déduit.
 const TOPBAR_H: f32 = 48.;
@@ -470,6 +476,20 @@ impl Koudmen {
                 }
             }
             Msg::Event(Event::Plan { plan }) => {
+                let before = self
+                    .plans
+                    .iter()
+                    .find(|p| p.project_id == plan.project_id)
+                    .map(|p| p.pilot.clone())
+                    .unwrap_or_default();
+                if let Some((title, body)) = plan::pilot_alert(&before, &plan.pilot) {
+                    cx.show_system_notification(SystemNotification {
+                        tag: format!("pilote-{}", plan.project_id).into(),
+                        title: format!("{} · {title}", self.project_name(&plan.project_id)).into(),
+                        body: body.into(),
+                        actions: Vec::new(),
+                    });
+                }
                 match self
                     .plans
                     .iter_mut()
@@ -597,6 +617,8 @@ impl Koudmen {
         if session.state == SessionState::WaitingForUser
             && was != Some(SessionState::WaitingForUser)
             && !watching
+            // Le pilote répond aux fins de tour, et te prévient lui-même quand il t'attend.
+            && !self.piloted(&session)
         {
             cx.show_system_notification(SystemNotification {
                 tag: session.id.clone().into(),
@@ -617,6 +639,14 @@ impl Koudmen {
         if watching && relaunched {
             self.attach(session.id, cx);
         }
+    }
+
+    fn piloted(&self, s: &SessionSummary) -> bool {
+        s.fiche.is_some()
+            && self
+                .plans
+                .iter()
+                .any(|p| p.project_id == s.project_id && p.pilot.is_on())
     }
 
     /// Envoie une requête en tâche de fond ; `then` reçoit la réponse sur le fil de l'interface.
@@ -918,6 +948,24 @@ impl Koudmen {
                 self.send(request, cx, |this, result, _| {
                     this.notice = result.err();
                 });
+            }
+            Action::Pilot(project_id, action) => {
+                self.send_simple(Request::Pilot { project_id, action }, cx)
+            }
+            Action::CorrectPlan(project_id) => {
+                self.project_filter = Some(project_id);
+                self.view = View::Plan;
+                self.form = Some(Form::new(
+                    FormKind::Correct,
+                    vec![Field::new(
+                        "Ce qui ne va pas",
+                        "ex. l'export oublie les devis archivés ; le bureau en fait des fiches",
+                        true,
+                    )],
+                    0,
+                    0,
+                ));
+                window.focus(&self.form_focus, cx);
             }
             Action::OpenPr(id) => {
                 self.notice = Some("Ouverture de la PR…".into());
@@ -1264,6 +1312,7 @@ impl Koudmen {
 
     fn submit_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current_goal = self.selected_goal().cloned();
+        let plan_project = self.plan_project();
         let Some(form) = self.form.as_mut().filter(|f| !f.busy) else {
             return;
         };
@@ -1377,6 +1426,18 @@ impl Koudmen {
                     rows,
                 }
             }
+            FormKind::Correct => {
+                let Some(project_id) = plan_project else {
+                    form.busy = false;
+                    return;
+                };
+                Request::Pilot {
+                    project_id,
+                    action: PilotAction::Correct {
+                        text: form.value(0).to_owned(),
+                    },
+                }
+            }
             // Traité plus haut, sans requête au daemon.
             FormKind::AddHost => return,
             FormKind::SwitchAgent => {
@@ -1413,6 +1474,7 @@ impl Koudmen {
                 this.selected_goal = Some(goal.id);
                 this.view = View::Goals;
             }
+            Ok(Response::Plan { .. }) => this.form = None,
             Ok(Response::Ok) => {
                 this.form = None;
                 if let Some(id) = this.selected.clone() {
@@ -1494,7 +1556,13 @@ impl Koudmen {
     fn palette_items(&self) -> Vec<palette::Item> {
         let query = self.palette.as_ref().map_or("", |p| p.query.as_str());
         palette::filter(
-            &palette::items(&self.projects, &self.sessions, &self.goals, &self.hosts),
+            &palette::items(
+                &self.projects,
+                &self.sessions,
+                &self.goals,
+                &self.plans,
+                &self.hosts,
+            ),
             query,
         )
     }
@@ -2433,6 +2501,9 @@ impl Koudmen {
                     .child(line.clone()),
             );
         }
+        if !plan.fiches.is_empty() {
+            page = page.child(self.render_pilot(plan, cx));
+        }
         let mut grid = div().flex().gap_3();
         // Jalons entièrement faits : une seule colonne compacte en fin de vue, pour que ceux qui
         // ont du travail tiennent dans la fenêtre.
@@ -2500,6 +2571,178 @@ impl Koudmen {
             grid = grid.child(column);
         }
         page.child(grid)
+    }
+
+    /// Bandeau du pilote : état, compteurs, ordres, puis ce qui t'attend.
+    fn render_pilot(&self, plan: &koudmen_proto::Plan, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = &plan.pilot;
+        let color = plan::pilot_color(p.status);
+        let order = |id: String, label: String, primary: bool, action: Action| {
+            button(SharedString::from(id), label, primary).on_click(
+                cx.listener(move |this, _, window, cx| this.run(action.clone(), window, cx)),
+            )
+        };
+        let pid = plan.project_id.clone();
+        let pilot = |a: PilotAction| Action::Pilot(pid.clone(), a);
+        let mut actions = div().flex().flex_none().gap_2();
+        if let Some(m) = &p.awaiting {
+            let id = Some(m.clone());
+            actions = actions
+                .child(order(
+                    "pilot-correct".into(),
+                    "Corriger…".into(),
+                    false,
+                    Action::CorrectPlan(pid.clone()),
+                ))
+                .child(order(
+                    "pilot-validate".into(),
+                    format!("Valider {m}"),
+                    true,
+                    pilot(PilotAction::Validate { id }),
+                ));
+        }
+        if p.is_on() {
+            actions = actions.child(if p.status == koudmen_proto::PilotStatus::Paused {
+                order(
+                    "pilot-on".into(),
+                    "Reprendre".into(),
+                    true,
+                    pilot(PilotAction::On),
+                )
+            } else {
+                order(
+                    "pilot-pause".into(),
+                    "Pause".into(),
+                    false,
+                    pilot(PilotAction::Pause),
+                )
+            });
+            actions = actions.child(order(
+                "pilot-off".into(),
+                "Arrêter".into(),
+                false,
+                pilot(PilotAction::Off),
+            ));
+        } else {
+            actions = actions.child(order(
+                "pilot-on".into(),
+                "Piloter".into(),
+                true,
+                pilot(PilotAction::On),
+            ));
+        }
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgb(if color == ACCENT { ACCENT } else { BORDER }))
+            .bg(rgb(PANEL))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        pill(format!("● {}", plan::pilot_label(p.status)))
+                            .text_color(rgb(color))
+                            .border_color(rgb(if color == MUTED {
+                                CONTROL_BORDER
+                            } else {
+                                color
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(rgb(MUTED))
+                            .child(plan::pilot_summary(p, now())),
+                    )
+                    .child(actions),
+            );
+        // Ce que le jalon livre : ses PR, pour les relire avant de valider.
+        if let Some(m) = &p.awaiting {
+            let name = |f: &koudmen_proto::Fiche| f.milestone.clone();
+            for f in plan.fiches.iter().filter(|f| name(f).as_ref() == Some(m)) {
+                let session = f
+                    .session_id
+                    .as_ref()
+                    .and_then(|id| self.sessions.iter().find(|s| &s.id == id));
+                let Some((s, pr)) = session.and_then(|s| Some((s, s.pr.as_ref()?))) else {
+                    continue;
+                };
+                let url = pr.url.clone();
+                let used = s.usage.as_ref().map_or(String::new(), |u| {
+                    format!(" · {} tokens", format_tokens(tokens(u)))
+                });
+                panel = panel.child(
+                    div()
+                        .id(SharedString::from(format!("pilot-pr-{}", f.id)))
+                        .flex()
+                        .gap_2()
+                        .text_size(px(12.5))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+                        .child(
+                            div()
+                                .text_color(rgb(ACCENT_SOFT))
+                                .child(format!("PR #{}", pr.number)),
+                        )
+                        .child(format!("{} {}", f.id, f.title))
+                        .child(div().text_color(rgb(MUTED)).child(format!(
+                            "{}{used}",
+                            if pr.merged { "mergée" } else { "prête" }
+                        ))),
+                );
+            }
+        }
+        for (i, q) in p.questions.iter().enumerate() {
+            let mut row = div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_none()
+                        .font_family(MONO)
+                        .text_size(px(11.5))
+                        .text_color(rgb(ACCENT_SOFT))
+                        .child(q.fiche.clone()),
+                )
+                .child(div().flex_1().min_w_0().line_clamp(4).child(q.text.clone()));
+            if let Some(id) = q
+                .session_id
+                .clone()
+                .filter(|id| self.sessions.iter().any(|s| &s.id == id))
+            {
+                row = row.child(order(
+                    format!("pilot-open-{i}"),
+                    if q.can_validate {
+                        "Relire"
+                    } else {
+                        "Répondre"
+                    }
+                    .into(),
+                    false,
+                    Action::Open(id),
+                ));
+            }
+            // La validation du jalon, en haut, couvre déjà ses fiches.
+            if q.can_validate && (p.awaiting.is_none() || q.fiche == "plan") {
+                let id = Some(q.fiche.clone());
+                row = row.child(order(
+                    format!("pilot-validate-{i}"),
+                    "Valider".into(),
+                    true,
+                    pilot(PilotAction::Validate { id }),
+                ));
+            }
+            panel = panel.child(row);
+        }
+        panel
     }
 
     fn render_fiche(
@@ -4312,6 +4555,7 @@ impl Koudmen {
             FormKind::Goal => "Nouvel objectif",
             FormKind::Task => "Ajouter une tâche",
             FormKind::SwitchAgent => "Changer d'agent",
+            FormKind::Correct => "Demander des corrections",
             FormKind::AddHost => "Ajouter une machine",
         };
         let mut fields = div().flex().flex_col().gap_3();
@@ -4445,6 +4689,7 @@ impl Koudmen {
                 FormKind::Goal => "Création…",
                 FormKind::Task => "Enregistrement…",
                 FormKind::SwitchAgent => "Relance de l'agent dans le même worktree…",
+                FormKind::Correct => "Lancement de la session bureau…",
                 FormKind::AddHost => "Connexion…",
             }
         } else {

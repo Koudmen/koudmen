@@ -343,6 +343,20 @@ fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
         planning_session: None,
         error: None,
         read_at: now(),
+        pilot: koudmen_proto::Pilot {
+            status: koudmen_proto::PilotStatus::Running,
+            milestone: Some("M2".into()),
+            questions: vec![koudmen_proto::PilotQuestion {
+                session_id: Some("export-csv".into()),
+                fiche: "M2-04".into(),
+                text: "Période : date de création ou date d'envoi du devis ?".into(),
+                can_validate: false,
+            }],
+            fiches_today: 3,
+            fiches_max: Some(12),
+            tokens_today: 1_240_000,
+            ..Default::default()
+        },
     }];
     let mut model = TerminalModel::new(100, 30);
     model.feed(

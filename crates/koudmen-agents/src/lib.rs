@@ -71,6 +71,9 @@ impl Permissions {
             list.into_iter()
                 .map(str::trim)
                 .filter(|c| !c.is_empty())
+                // `make *` et `make` disent la même chose : tous les arguments sont permis.
+                .map(|c| c.trim_end_matches([' ', '*']))
+                .filter(|c| !c.is_empty())
                 .map(|c| format!("Bash({c} *)"))
                 .collect()
         };

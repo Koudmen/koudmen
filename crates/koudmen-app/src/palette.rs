@@ -1,6 +1,6 @@
 //! Palette de commandes (`Ctrl+K`, `Cmd+K`) : toutes les actions, filtrées en tapant.
 
-use koudmen_proto::{Goal, Project, SessionSummary};
+use koudmen_proto::{Goal, PilotAction, PilotStatus, Plan, Project, SessionSummary};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -34,6 +34,10 @@ pub enum Action {
     StartFiche(String, String),
     /// Relit les fiches dans le dépôt (après `git fetch`).
     RefreshPlan(String),
+    /// Ordre au pilote du projet.
+    Pilot(String, PilotAction),
+    /// Décrire des corrections au bureau (nouvelles fiches).
+    CorrectPlan(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +52,7 @@ pub fn items(
     projects: &[Project],
     sessions: &[SessionSummary],
     goals: &[Goal],
+    plans: &[Plan],
     hosts: &[String],
 ) -> Vec<Item> {
     let item = |label: String, hint, action| Item {
@@ -117,6 +122,31 @@ pub fn items(
             "plan et fiches",
             Action::StartPlanning(p.id.clone()),
         ));
+        let Some(plan) = plans
+            .iter()
+            .find(|x| x.project_id == p.id && !x.fiches.is_empty())
+        else {
+            continue;
+        };
+        let mut orders = Vec::new();
+        match plan.pilot.status {
+            PilotStatus::Off => orders.push(("Piloter", PilotAction::On)),
+            PilotStatus::Paused => {
+                orders.push(("Reprendre le pilote", PilotAction::On));
+                orders.push(("Arrêter le pilote", PilotAction::Off));
+            }
+            _ => {
+                orders.push(("Mettre le pilote en pause", PilotAction::Pause));
+                orders.push(("Arrêter le pilote", PilotAction::Off));
+            }
+        }
+        for (label, action) in orders {
+            items.push(item(
+                format!("{label} : {}", p.name),
+                "enchaîne les fiches",
+                Action::Pilot(p.id.clone(), action),
+            ));
+        }
     }
     for s in sessions {
         items.push(item(
@@ -161,7 +191,7 @@ pub fn items(
         if s.state == koudmen_proto::SessionState::ReadyToMerge {
             items.push(item(
                 format!("Merger : {}", s.title),
-                "squash, puis nettoyage",
+                "puis nettoyage",
                 Action::MergePr(s.id.clone()),
             ));
         }
@@ -332,6 +362,7 @@ mod tests {
                 session("c", Done),
             ],
             &[],
+            &[],
             &["moi@serveur".to_owned()],
         );
         let has = |a: Action| all.iter().any(|i| i.action == a);
@@ -352,7 +383,7 @@ mod tests {
         );
         assert!(has(Action::Host(Some("moi@serveur".into()))));
         assert!(has(Action::Host(None)) && has(Action::AddHost));
-        let ready = items(&[], &[session("r", ReadyToMerge)], &[], &[]);
+        let ready = items(&[], &[session("r", ReadyToMerge)], &[], &[], &[]);
         assert!(
             ready
                 .iter()
@@ -367,6 +398,7 @@ mod tests {
             &(0..20)
                 .map(|i| session(&i.to_string(), SessionState::Running))
                 .collect::<Vec<_>>(),
+            &[],
             &[],
             &[],
         );

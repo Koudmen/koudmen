@@ -1118,28 +1118,27 @@ impl Daemon {
                 Ok(r) => r.summary.worktree,
                 Err(_) => return,
             };
-            let (dir, head) = (wt.clone(), pr.head.clone());
-            let checked = tokio::task::spawn_blocking(move || {
-                // Le relevé doit décrire le dernier commit de l'agent, pas le précédent.
-                let same = koudmen_git::sync::head(&dir)? == head;
-                Ok::<_, std::io::Error>((same, koudmen_git::sync::changed_files(&dir, &base)?))
-            })
-            .await;
-            let (same, files) = match checked {
-                Ok(Ok(c)) => c,
-                Ok(Err(e)) => return d.hold(&id, format!("{title} : {e}"), false),
-                Err(e) => return d.hold(&id, format!("{title} : {e}"), false),
-            };
-            if !same {
+            let mut checked = d.pr_matches(&wt, &pr.head, &base).await;
+            if matches!(checked, Ok((false, _))) {
+                // Commits locaux pas encore poussés, ou base ramenée par GitHub dans la PR :
+                // le relevé aligne les deux.
                 if let Err(e) = d.refresh_pr(&id).await {
                     tracing::warn!(%id, "relevé de la PR : {e}");
                 }
-                return d.hold(
-                    &id,
-                    format!("{title}, mais des commits locaux n'y sont pas encore"),
-                    false,
-                );
+                let now = d.record(&id).ok().and_then(|r| r.summary.pr);
+                if now.is_none_or(|p| p.head != pr.head) {
+                    return; // Autre commit de tête : la CI décide à nouveau.
+                }
+                checked = d.pr_matches(&wt, &pr.head, &base).await;
             }
+            let files = match checked {
+                Ok((true, files)) => files,
+                Ok((false, _)) => {
+                    let text = format!("{title}, mais des commits locaux n'y sont pas encore");
+                    return d.hold(&id, text, false);
+                }
+                Err(e) => return d.hold(&id, format!("{title} : {e}"), false),
+            };
             if !approved && let Some(f) = files.iter().find(|f| pilote::sensitive(f)) {
                 return d.hold(
                     &id,
@@ -1177,6 +1176,23 @@ impl Daemon {
             return None;
         }
         run.held.get(&s.id).cloned()
+    }
+
+    /// Le relevé décrit-il le dernier commit de l'agent ? Et les fichiers que change la branche.
+    async fn pr_matches(
+        &self,
+        worktree: &std::path::Path,
+        head: &str,
+        base: &str,
+    ) -> Result<(bool, Vec<String>)> {
+        let (dir, head, base) = (worktree.to_owned(), head.to_owned(), base.to_owned());
+        tokio::task::spawn_blocking(move || {
+            let same = koudmen_git::sync::head(&dir)? == head;
+            Ok::<_, std::io::Error>((same, koudmen_git::sync::changed_files(&dir, &base)?))
+        })
+        .await
+        .map_err(err)?
+        .map_err(err)
     }
 
     /// Session bureau : ouvre sa PR quand elle a fini, et te la présente.
