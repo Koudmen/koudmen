@@ -807,7 +807,11 @@ impl Daemon {
                 return Err(e);
             }
         };
-        let command = trees.preparation.filter(|c| !c.trim().is_empty());
+        // Jamais pour le bureau, qui n'écrit que des fiches ; ni, avec `fixes`, hors du worktree
+        // de l'atelier : une pile au nom fixe s'attacherait à un autre dossier.
+        let command = trees.preparation.filter(|c| {
+            !c.trim().is_empty() && !extra.planning && (!trees.fixes || extra.fiche.is_some())
+        });
         let preparing =
             !box_config.services.is_empty() || box_config.sandbox.is_some() || command.is_some();
         let at = now();

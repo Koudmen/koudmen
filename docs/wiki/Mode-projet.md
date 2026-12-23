@@ -246,7 +246,8 @@ fixes = true                            # un worktree par acteur, réutilisé
 - **`copier`** : copiés depuis le dépôt principal, seulement s'ils manquent. Un chemin que Git
   n'ignore pas est refusé : un agent pourrait le commiter.
 - **`preparation`** : lancée hors du bac à sable, sur la branche de base, avant que l'agent écrive
-  quoi que ce soit. Si elle échoue, la session s'arrête et montre la fin de sa sortie.
+  quoi que ce soit. Si elle échoue, la session s'arrête et montre la fin de sa sortie. Jamais pour le
+  bureau, qui n'écrit que des fiches ; avec `fixes`, seulement pour les sessions de fiche.
 - **`fixes`** : les fiches travaillent toutes dans `<dépôt>-atelier` et le bureau dans
   `<dépôt>-bureau`, à côté du dépôt. Ces dossiers ne sont jamais supprimés : une pile Docker qui les
   monte, les dépendances installées et les `.env` restent en place. Un worktree de ce nom qui existe
