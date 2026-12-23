@@ -659,3 +659,13 @@
 - Bandeau du pilote vu à l'écran sous Linux (X11 virtuel, vrai daemon, faux agent) : question,
   « Répondre », « Sur GitHub », « Pause » et « Arrêter » s'affichent bien.
 - La CI macOS garde les captures de l'interface (artefact `captures`).
+
+## 2026-12-22 — 1.9, point 1 : fiches sensibles
+
+- Objectif de la 1.9 (Jessie) : remplacer le trio bureau / atelier / pilote d'app-erp. Six manques
+  relevés par un audit de la 1.8.0, une PR chacun ; publication après un essai réel sur trois fiches.
+- `sensible: oui` était ignoré : la PR d'une fiche de sécurité partait sans validation hors mode
+  `chaque-fiche`. Elle est maintenant retenue dans tous les modes (`Fiche::gate`).
+- Deux défauts voisins corrigés : le pilote ne demandait pas la validation d'une fiche faite dont
+  d'autres dépendent, et valider un jalon validait aussi les fiches retenues d'un autre jalon.
+- `pilot_chains_the_fiches` : A est sensible, retenue, puis validée par commentaire.

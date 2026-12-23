@@ -2775,7 +2775,11 @@ impl Koudmen {
                 ));
             }
             // La validation du jalon, en haut, couvre déjà ses fiches.
-            if q.can_validate && (p.awaiting.is_none() || q.fiche == "plan") {
+            let covered = p.awaiting.is_some()
+                && plan
+                    .fiche(&q.fiche)
+                    .is_some_and(|f| f.milestone == p.awaiting);
+            if q.can_validate && !covered {
                 let id = Some(q.fiche.clone());
                 row = row.child(order(
                     format!("pilot-validate-{i}"),
@@ -2809,8 +2813,10 @@ impl Koudmen {
         match &f.publication {
             Some(v) if v.is_empty() => pills = pills.child(pill("⬆ publication")),
             Some(v) => pills = pills.child(pill(format!("⬆ version {v}"))),
-            None if f.stop => pills = pills.child(pill("⏸ point d'arrêt")),
             None => {}
+        }
+        if let Some(why) = f.gate().filter(|_| f.sensitive || f.publication.is_none()) {
+            pills = pills.child(pill(format!("⏸ {why}")));
         }
         if let Some(m) = &f.model {
             pills = pills.child(pill(m.clone()));

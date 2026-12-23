@@ -509,7 +509,12 @@ fn print_plan(plan: &Plan) {
             milestone = f.milestone.as_deref();
             println!("== {}", milestone.unwrap_or("sans jalon"));
         }
-        let stop = if f.stop { " ⏸" } else { "" };
+        // Une fiche terminée ne demande plus rien.
+        let stop = f
+            .gate()
+            .filter(|_| f.state != FicheState::Done)
+            .map(|g| format!("  ⏸ {g}"))
+            .unwrap_or_default();
         let session = f
             .session_id
             .as_deref()

@@ -65,7 +65,7 @@ Protocole v11, sur une seule adresse TCP locale. Chaque connexion commence par
   `<base>`) par `koudmen_git::tree`, au démarrage, à l'ajout du projet, sur `refresh` (après
   `git fetch`) et après chaque merge. Format d'app-erp lu tel quel (lot = jalon, `point_arret`,
   statuts `a_faire`…`validee`, dépendances citées par id, `lot/NN`…) ; `[projet.format]` pour
-  d'autres noms. Dépendance satisfaite : `relue`, `validee`, ou `faite` sans point d'arrêt. La base
+  d'autres noms. Dépendance satisfaite : `relue`, `validee`, ou `faite` sans `Fiche::gate`. La base
   ne garde que le lien session → fiche (colonnes `fiche`, `planning` de `session`, migration 7).
   `StartFiche` refuse une fiche qui n'est pas prête ; worktree tiré de la référence lue, consigne
   `fiches::fiche_prompt` (l'agent commite sans pousser, passe la fiche à `faite` dans le même
@@ -86,7 +86,8 @@ Protocole v11, sur une seule adresse TCP locale. Chaque connexion commence par
   JSON dans la table `pilot` (migration 8) : marche, pause, validations, compteurs du jour. Le
   merge exige CI verte ou `test`, relecture bonne si `[review]`, tête locale = tête de la PR
   (`--match-head-commit`), aucun fichier sensible (`pilote::sensitive`), aucune retenue
-  (`pilote::hold`) ; valider une fiche lève les retenues. `bypassPermissions` seulement avec un
+  (`pilote::hold` ; `Fiche::gate` : point d'arrêt ou `sensible: oui`, retenue dans tous les modes) ;
+  valider une fiche lève les retenues. `bypassPermissions` seulement avec un
   bac à sable ; `test` ignoré avec un bac à sable (il tournerait sur l'hôte). `act` garde une seule
   action à la fois par session et ne répète pas une situation déjà traitée (10 min).
 - **Tableau de bord et publication, 1.8** (`src/daemon/tableau.rs`, `koudmen_scm::issues`, règles

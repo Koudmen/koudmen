@@ -119,7 +119,7 @@ faite ou en cours.
 
 **Format des fiches.** L'en-tête est une suite de lignes `clé: valeur`. Koudmen reconnaît `id`
 (obligatoire), `titre`, `statut`, `depend_de`, `jalon` (ou `lot`), `arret` (ou `point_arret`,
-`true`/`oui`), `agent`, `modele`, `effort`. Statuts : `brouillon`, `prete` (ou `a_faire`),
+`true`/`oui`), `sensible` (`oui`), `agent`, `modele`, `effort`. Statuts : `brouillon`, `prete` (ou `a_faire`),
 `en-cours`, `bloquee`, `en_attente`, `faite`, `relue`, `validee`, `abandonnee`. Une fiche rangée
 dans un sous-dossier (`docs/taches/M1/004-liste.md`) prend le nom du dossier pour jalon. Si ton
 dépôt utilise d'autres noms :
@@ -131,8 +131,12 @@ statuts = { ok = "faite", todo = "a_faire" }
 ```
 
 Une dépendance est satisfaite quand sa fiche est faite (ou relue, validée). Une fiche faite avec un
-point d'arrêt est **à valider** : ses dépendantes attendent que tu
+point d'arrêt, ou sensible, est **à valider** : ses dépendantes attendent que tu
 passes son statut à `validee`, ou que tu la valides dans Koudmen (1.7).
+
+**Fiches sensibles** (1.9). `sensible: oui` marque une fiche qui touche à la sécurité, aux droits ou à
+des données critiques. Le pilote ne merge jamais sa PR sans ta validation, même avec `validation =
+"publication"`. Toute valeur autre que `non` (ou `false`, ou vide) compte pour un oui.
 
 ## 4. Lancer une fiche à la main — 1.6
 
@@ -200,7 +204,8 @@ Puis « Piloter » dans la vue Plan, ou `koudmend pilot on`. Koudmen :
 
 Il t'attend, et te le dit par une notification et dans la vue Plan :
 
-- à la dernière fiche d'un jalon, et sur une fiche marquée `arret: true` ;
+- à la dernière fiche d'un jalon, et sur une fiche marquée `arret: true` ou `sensible: oui` ;
+- sur une fiche déjà faite mais pas validée, quand d'autres l'attendent ;
 - quand un agent pose une question (fiche passée à `bloquee`) : « Répondre » ouvre sa session ;
 - quand une fiche a épuisé ses essais, ou quand le dépôt exige une approbation (`CODEOWNERS`) ;
 - quand une PR touche à ce qui protège le pilote : `koudmen.toml`, `.github/`, `.claude/`,
@@ -234,7 +239,7 @@ voir ([Premiers pas](Premiers-pas)). Puis :
 - **Pause** ou **Arrêter** : tu reprends la main.
 
 Avec `validation = "chaque-fiche"`, chaque PR t'attend ; avec `"publication"`, seules les fiches
-à point d'arrêt t'attendent.
+à point d'arrêt ou sensibles t'attendent. Valider un jalon valide aussi ses fiches retenues.
 
 ## 7. Suivre depuis ton téléphone — 1.8
 

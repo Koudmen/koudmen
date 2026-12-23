@@ -27,6 +27,8 @@ pub struct Format {
     pub jalon: Option<String>,
     #[serde(default)]
     pub arret: Option<String>,
+    #[serde(default)]
+    pub sensible: Option<String>,
     /// Valeur de statut du dépôt → statut de Koudmen (`brouillon`, `a_faire`, `en_cours`,
     /// `bloquee`, `en_attente`, `faite`, `relue`, `validee`, `abandonnee`).
     #[serde(default)]
@@ -65,11 +67,11 @@ impl Status {
     }
 
     /// Une dépendance dans ce statut est satisfaite (règle du mode PR d'app-erp : une fiche
-    /// faite à point d'arrêt attend ta validation).
-    fn satisfies(self, stop: bool) -> bool {
+    /// faite à point d'arrêt attend ta validation, une fiche sensible aussi).
+    fn satisfies(self, gated: bool) -> bool {
         match self {
             Status::Reviewed | Status::Validated => true,
-            Status::Done => !stop,
+            Status::Done => !gated,
             _ => false,
         }
     }
@@ -206,6 +208,14 @@ fn yes(v: Option<&str>) -> bool {
     )
 }
 
+/// Champ de sécurité : tout ce qui n'est pas un « non » clair compte pour un « oui ».
+fn unless_no(v: Option<&str>) -> bool {
+    !matches!(
+        v.map(|v| v.trim().to_lowercase()).as_deref(),
+        None | Some("" | "non" | "false" | "no" | "faux" | "0")
+    )
+}
+
 /// Fiche lue dans le dépôt, avant le calcul des états.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parsed {
@@ -244,6 +254,7 @@ pub fn parse(path: &str, dir: &str, text: &str, format: &Format) -> Option<Parse
             rel.rsplit_once('/').map(|(d, _)| d.to_owned())
         });
     let stop = yes(fm.first(&Format::names(&format.arret, &["arret", "point_arret"])));
+    let sensitive = unless_no(fm.first(&Format::names(&format.sensible, &["sensible"])));
     let publication = fm.first(&["publication"]).and_then(|v| {
         if yes(Some(v)) {
             return Some(String::new());
@@ -264,6 +275,7 @@ pub fn parse(path: &str, dir: &str, text: &str, format: &Format) -> Option<Parse
             missing: Vec::new(),
             // Rien n'est publié sans ta validation.
             stop: stop || publication.is_some(),
+            sensitive,
             publication,
             agent: opt(&["agent"]),
             model: opt(&["modele", "model"]),
@@ -275,7 +287,7 @@ pub fn parse(path: &str, dir: &str, text: &str, format: &Format) -> Option<Parse
 
 /// Clés par lesquelles une fiche peut être citée dans `depend_de` : son identifiant, et comme
 /// le pilote d'app-erp, son nom de fichier, `lot/fichier`, `lot/NN` et `lot-NN`.
-fn keys(f: &Fiche) -> Vec<String> {
+pub(crate) fn keys(f: &Fiche) -> Vec<String> {
     let mut keys = vec![f.id.clone(), f.path.clone()];
     let file = f.path.rsplit('/').next().unwrap_or(&f.path);
     let base = file.strip_suffix(".md").unwrap_or(file);
@@ -306,8 +318,8 @@ pub struct Built {
 }
 
 /// Lit les fichiers (chemin, texte) du dossier des fiches et calcule l'état de chacune, avec les
-/// sessions qui les portent (la dernière l'emporte). `validated` : fiches à point d'arrêt que tu
-/// as validées dans Koudmen, sans que le dépôt le dise.
+/// sessions qui les portent (la dernière l'emporte). `validated` : fiches à point d'arrêt ou
+/// sensibles que tu as validées dans Koudmen, sans que le dépôt le dise.
 pub fn build(
     files: &[(String, String)],
     dir: &str,
@@ -350,7 +362,7 @@ pub fn build(
     }
     let reason = |p: &Parsed| -> String {
         match p.status {
-            Status::Done if p.fiche.stop => "à valider : point d'arrêt".into(),
+            Status::Done if let Some(why) = p.fiche.gate() => format!("à valider : {why}"),
             Status::Abandoned => "abandonnée : dépendance à retirer".into(),
             _ if p.fiche.status.is_empty() => "sans statut".into(),
             _ => p.fiche.status.clone(),
@@ -364,7 +376,7 @@ pub fn build(
             .iter()
             .filter_map(|d| match index.get(d.as_str()) {
                 None => Some(format!("{d} (introuvable)")),
-                Some(&j) if parsed[j].status.satisfies(parsed[j].fiche.stop) => None,
+                Some(&j) if parsed[j].status.satisfies(parsed[j].fiche.gate().is_some()) => None,
                 Some(&j) => Some(format!("{d} ({})", reason(&parsed[j]))),
             })
             .collect();
@@ -374,7 +386,7 @@ pub fn build(
             Status::Todo | Status::Unknown => FicheState::Waiting,
             Status::InProgress => FicheState::Running,
             Status::Blocked | Status::AwaitingDecision => FicheState::Blocked,
-            Status::Done if f.stop => FicheState::ToValidate,
+            Status::Done if f.gate().is_some() => FicheState::ToValidate,
             Status::Done | Status::Reviewed | Status::Validated => FicheState::Done,
             Status::Abandoned => FicheState::Abandoned,
         };
@@ -538,7 +550,8 @@ pub fn bureau_prompt(c: &BureauContext) -> String {
          puis les sections Objectif, À lire, Décisions déjà prises, Fichiers à créer ou \
          modifier, Étapes, Vérifications (commandes exactes), Critères d'acceptation, Hors \
          périmètre. `arret: true` marque une fiche dont je dois valider le résultat avant la \
-         suite. `publication: oui` (ou un numéro de version) marque celle qui prépare une \
+         suite. `sensible: oui` marque une fiche qui touche à la sécurité, aux droits ou à des \
+         données critiques : je valide sa PR avant le merge. `publication: oui` (ou un numéro de version) marque celle qui prépare une \
          version : une seule tâche, numéro et CHANGELOG, dépendant de tout ce que la version \
          contient ; mets-en une à la fin du dernier jalon si le projet se publie. Mets \
          `statut: brouillon` à une fiche qui n'est pas prête.\n\
@@ -580,6 +593,55 @@ mod tests {
         assert_eq!(read("1.2.0"), (Some("1.2.0".into()), true));
         assert_eq!(read("non"), (None, false));
         assert_eq!(read("2026-12-20"), (None, false));
+    }
+
+    #[test]
+    fn sensitive_fiches_wait_for_validation() {
+        let sensitive = |v: &str| {
+            let text = format!("---\nid: 9\nstatut: a_faire\nsensible: {v}\n---\n");
+            parse("t/9.md", "t", &text, &Format::default())
+                .expect("fiche")
+                .fiche
+                .sensitive
+        };
+        assert!(sensitive("oui") && sensitive("Oui # RLS") && sensitive("à voir"));
+        assert!(!sensitive("non") && !sensitive("false") && !sensitive(""));
+
+        let one = |statut: &str, validated: &[&str]| {
+            let f = files(&[
+                (
+                    "docs/taches/M00-L01/01-rls.md",
+                    erp("M00-L01-01", statut, "", "non").replace("sensible: non", "sensible: oui"),
+                ),
+                (
+                    "docs/taches/M00-L01/02-suite.md",
+                    erp("M00-L01-02", "a_faire", "M00-L01/01", "non"),
+                ),
+            ]);
+            let ok = validated.iter().map(|s| (*s).to_owned()).collect();
+            let b = build(&f, "docs/taches", &Format::default(), &[], &ok);
+            (
+                b.fiches[0].state,
+                b.fiches[1].state,
+                b.fiches[1].missing.join(""),
+            )
+        };
+        let (own, next, why) = one("faite", &[]);
+        assert_eq!((own, next), (FicheState::ToValidate, FicheState::Waiting));
+        assert_eq!(why, "M00-L01/01 (à valider : fiche sensible)");
+        // Validée dans Koudmen, ou déjà relue ou validée dans le dépôt : rien n'est redemandé.
+        for (statut, validated) in [
+            ("faite", &["M00-L01-01"][..]),
+            ("relue", &[]),
+            ("validee", &[]),
+        ] {
+            let (own, next, _) = one(statut, validated);
+            assert_eq!(
+                (own, next),
+                (FicheState::Done, FicheState::Ready),
+                "{statut}"
+            );
+        }
     }
 
     #[test]

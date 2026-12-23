@@ -305,6 +305,14 @@ fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
         &["M2-04 (a_faire)"],
     );
     stop.stop = true;
+    let mut sensitive = fiche(
+        "M3-02",
+        "M3",
+        "Droits d'envoi du devis par courriel",
+        F::Waiting,
+        &["M2-05 (a_faire)"],
+    );
+    sensitive.sensitive = true;
     k.plans = vec![koudmen_proto::Plan {
         project_id: "api-master".into(),
         dir: "docs/taches".into(),
@@ -331,13 +339,7 @@ fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
             fiche("M2-04", "M2", "Filtre par période", F::Blocked, &[]),
             stop,
             fiche("M3-01", "M3", "Export PDF des devis", F::Draft, &[]),
-            fiche(
-                "M3-02",
-                "M3",
-                "Envoi du devis par courriel",
-                F::Waiting,
-                &["M2-05 (a_faire)"],
-            ),
+            sensitive,
         ],
         warnings: Vec::new(),
         planning_session: None,
