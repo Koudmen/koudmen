@@ -47,8 +47,9 @@ impl Daemon {
 
     /// Le worktree fixe peut-il accueillir une autre session que `except` ?
     pub(super) async fn slot_ready(&self, slot: &Path, except: &str) -> Result<()> {
-        if let Some(s) = self.occupant(slot, except)
-            && !(s.state.is_terminal() || self.waits_for_you(&s))
+        let occupant = self.occupant(slot, except);
+        if let Some(s) = &occupant
+            && !(s.state.is_terminal() || self.waits_for_you(s))
         {
             return Err(format!(
                 "Le worktree {} est occupé par la session {}.",
@@ -60,7 +61,14 @@ impl Daemon {
         tokio::task::spawn_blocking(move || worktree::ensure_clean(&dir))
             .await
             .map_err(err)?
-            .map_err(err)
+            .map_err(|e| match occupant {
+                // Rien à faire pour toi : ce brouillon attend la suite de sa propre session.
+                Some(s) => format!(
+                    "La session {} garde la place : son travail n'est pas commité.",
+                    s.id
+                ),
+                None => err(e),
+            })
     }
 
     /// Met de côté la session qui occupe le worktree fixe, si elle n'y travaille plus.

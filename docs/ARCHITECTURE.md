@@ -424,6 +424,12 @@ Réalisé dans la 1.8, avec ces précisions :
   dossier d'origine. Du travail non commité n'est jamais déplacé ni recouvert : le pilote attend.
 - **Modèle et effort** : en-tête de la fiche, sinon `[agent]` de la branche de base (pour l'agent du
   projet seulement), sinon réglage de l'agent. Bureau : `modele_bureau`, `effort_bureau`.
+- **Compte dédié** (`[pilote].compte`, `koudmen_scm::gh_as`) : le jeton est demandé à
+  `gh auth token --user` à chaque écriture et ne passe que par `GH_TOKEN`, dans l'environnement de cette
+  commande. Il sert à l'issue et aux PR (ouverture, mise à jour, merge) ; lecture des ordres, push et
+  releases gardent le compte actif. Une
+  erreur arrête l'écriture, sans repli sur ton compte. Une autre forge aurait son équivalent dans
+  `koudmen-scm` : le reste ne connaît qu'un nom de compte.
 - **Limite connue** : rien ne détecte une fiche que le bureau aurait dû marquer `sensible` et qui ne l'est
   pas ; sa consigne le lui demande.
 

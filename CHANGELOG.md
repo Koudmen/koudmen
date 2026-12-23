@@ -15,6 +15,9 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - **Décisions** : ce que le bureau ne peut pas trancher passe `en_attente` et t'est demandé. Réponds
   par « Répondre… » dans la vue Plan, `/repondre` sur le tableau de bord ou `koudmend pilot repondre` :
   le bureau reporte ta décision dans le plan.
+- **Compte GitHub dédié** : `[pilote].compte` nomme un second compte, connu de `gh`, qui écrit le tableau
+  de bord, te mentionne (donc te notifie), et ouvre et merge les PR, que tu peux alors approuver. Seuls tes commentaires donnent des ordres. Un tableau
+  de bord en panne s'affiche maintenant dans la vue Plan.
 - **Modèle et effort par défaut** : `modele` et `effort` dans `[agent]` pour les fiches, `effort_bureau`
   dans `[projet]` pour le bureau (à côté de `modele_bureau`). L'en-tête d'une fiche l'emporte.
 - **Préparation des worktrees** (`[worktrees]` de `koudmen.toml`, lu dans la branche de base) :
@@ -40,6 +43,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 - **Limite d'usage** : une session bureau arrêtée par la limite d'usage est relancée à l'heure de
   reprise quand le pilote est en marche, comme une session de fiche. Elle restait arrêtée.
+- Après un redémarrage du daemon, un agent qui attend la réponse à sa question n'est plus relancé par
+  « Continue » : il tranchait seul.
+- Un plugin de langage proposé par Claude Code n'est plus pris pour une question : l'agent continue
+  pendant ce temps.
 - Une PR qui **renomme** un fichier protégé (`koudmen.toml`, `.github/`…) attend maintenant ta
   validation, comme celle qui le modifie : le pilote ne voyait que le nouveau nom.
 - Une fiche faite mais à valider, dont d'autres dépendent, est maintenant demandée par le pilote : il

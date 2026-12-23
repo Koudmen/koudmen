@@ -623,6 +623,10 @@ pub fn trust_prompt(screen: &str) -> Option<String> {
 /// esc to cancel » ; Gemini CLI : « (Use Enter to select) ».
 pub fn pending_choice(screen: &str) -> Option<String> {
     let l = compact(screen);
+    // Plugin de langage proposé par Claude Code : l'agent continue, et l'encart s'en va seul.
+    if l.contains("lsprecommendations") {
+        return None;
+    }
     ["entertoconfirm", "useentertoselect"]
         .iter()
         .any(|k| l.contains(k))
@@ -829,6 +833,10 @@ pas du json"#;
         );
         assert!(pending_choice("enter to confirm · esc to cancel").is_some());
         assert_eq!(pending_choice("Press enter to continue"), None);
+        // Claude Code 2.1.356, pendant que l'agent travaille.
+        let lsp = "Install this LSP plugin?\n❯ 1. Not now\n4. Disable all LSP recommendations\n\
+                   Enter to confirm · Esc to cancel";
+        assert_eq!(pending_choice(lsp), None);
         // Gemini CLI 0.74.1, choix de la méthode de connexion.
         assert!(
             pending_choice(

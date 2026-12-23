@@ -1,5 +1,6 @@
 //! Issue « tableau de bord », commentaires et releases, par le CLI `gh`. `{owner}/{repo}` est
-//! remplacé par `gh` d'après le dépôt du dossier courant.
+//! remplacé par `gh` d'après le dépôt du dossier courant. `account` : compte qui écrit, sinon le
+//! compte actif de `gh`.
 
 use std::ffi::OsStr;
 use std::io;
@@ -7,7 +8,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::{gh, number_from_url};
+use crate::{gh, gh_as, number_from_url};
 
 /// Compte connecté à `gh`.
 pub fn login(dir: &Path, path: &OsStr) -> io::Result<String> {
@@ -15,41 +16,68 @@ pub fn login(dir: &Path, path: &OsStr) -> io::Result<String> {
 }
 
 /// Crée l'issue et l'épingle (l'épinglage peut échouer : trois issues épinglées au plus).
-pub fn create(dir: &Path, path: &OsStr, title: &str, body: &str) -> io::Result<(u64, String)> {
-    let out = gh(
+pub fn create(
+    dir: &Path,
+    path: &OsStr,
+    account: Option<&str>,
+    title: &str,
+    body: &str,
+) -> io::Result<(u64, String)> {
+    let out = gh_as(
         dir,
         path,
+        account,
         &["issue", "create", "--title", title, "--body", body],
     )?;
     let url = out.lines().last().unwrap_or_default().to_owned();
     let number = number_from_url(&url)
         .ok_or_else(|| io::Error::other(format!("URL d'issue inattendue : {url}")))?;
-    let _ = gh(dir, path, &["issue", "pin", &number.to_string()]);
+    let _ = gh_as(dir, path, account, &["issue", "pin", &number.to_string()]);
     Ok((number, url))
 }
 
-pub fn edit(dir: &Path, path: &OsStr, number: u64, body: &str) -> io::Result<()> {
-    gh(
+pub fn edit(
+    dir: &Path,
+    path: &OsStr,
+    account: Option<&str>,
+    number: u64,
+    body: &str,
+) -> io::Result<()> {
+    gh_as(
         dir,
         path,
+        account,
         &["issue", "edit", &number.to_string(), "--body", body],
     )
     .map(drop)
 }
 
-pub fn comment(dir: &Path, path: &OsStr, number: u64, body: &str) -> io::Result<()> {
-    gh(
+pub fn comment(
+    dir: &Path,
+    path: &OsStr,
+    account: Option<&str>,
+    number: u64,
+    body: &str,
+) -> io::Result<()> {
+    gh_as(
         dir,
         path,
+        account,
         &["issue", "comment", &number.to_string(), "--body", body],
     )
     .map(drop)
 }
 
 /// Accuse réception d'un commentaire par un pouce levé.
-pub fn thumbs_up(dir: &Path, path: &OsStr, comment: u64) -> io::Result<()> {
+pub fn thumbs_up(dir: &Path, path: &OsStr, account: Option<&str>, comment: u64) -> io::Result<()> {
     let url = format!("repos/{{owner}}/{{repo}}/issues/comments/{comment}/reactions");
-    gh(dir, path, &["api", &url, "-f", "content=+1", "--silent"]).map(drop)
+    gh_as(
+        dir,
+        path,
+        account,
+        &["api", &url, "-f", "content=+1", "--silent"],
+    )
+    .map(drop)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

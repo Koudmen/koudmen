@@ -1,8 +1,9 @@
 //! Tableau de bord à distance (1.8) : une issue GitHub par projet piloté, tenue à jour, dont les
 //! commentaires donnent des ordres. Textes et commandes dans `koudmen_orchestrator::tableau`.
 //!
-//! Koudmen écrit avec ton compte `gh` : ses messages portent une marque, et seuls les
-//! commentaires de ce compte, non modifiés, sont suivis.
+//! Koudmen écrit avec ton compte `gh`, ou avec un compte dédié (`[pilote].compte`) pour
+//! que GitHub te notifie. Ses messages portent une marque, et seuls les commentaires de ton
+//! compte, non modifiés, sont suivis.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -32,6 +33,17 @@ pub(super) struct Tableau {
     since: String,
     /// Questions et jalons déjà annoncés, tant qu'ils attendent.
     announced: Vec<String>,
+}
+
+/// Relevés en échec de suite avant de te le dire : une coupure réseau passe seule.
+const FAILURES: u32 = 3;
+
+/// Message pour toi : le compte dédié te mentionne, ce qui déclenche la notification.
+fn addressed(text: &str, to: Option<&str>) -> String {
+    match (to, text.strip_prefix(MARK)) {
+        (Some(login), Some(rest)) => format!("{MARK}\n@{login}{rest}"),
+        _ => text.to_owned(),
+    }
 }
 
 /// `gh` hors du fil asynchrone.
@@ -65,8 +77,17 @@ impl Daemon {
                     if !wanted || !(state.on || state.tableau.is_some()) {
                         continue;
                     }
-                    if let Err(e) = d.tableau_step(&p.id, p.path.clone(), &p.name).await {
-                        tracing::warn!(project = %p.id, "tableau de bord : {e}");
+                    let step = d.tableau_step(&p.id, p.path.clone(), &p.name).await;
+                    let mut failed = lock(&d.pilots.tableau_failed);
+                    match step {
+                        Ok(()) => {
+                            failed.remove(&p.id);
+                        }
+                        Err(e) => {
+                            tracing::warn!(project = %p.id, "tableau de bord : {e}");
+                            let n = failed.get(&p.id).map_or(0, |(n, _)| *n);
+                            failed.insert(p.id.clone(), (n + 1, e));
+                        }
                     }
                 }
             }
@@ -82,14 +103,29 @@ impl Daemon {
         let Some(plan) = self.plan_of(project) else {
             return Ok(());
         };
+        let account = self.gh_account(project);
+        // Ton compte : celui qui est actif dans `gh`, et jamais le compte dédié.
+        let me = |dir: PathBuf, account: Option<String>| {
+            gh(move |path| {
+                let login = issues::login(&dir, path)?;
+                if account.is_some_and(|a| a.eq_ignore_ascii_case(&login)) {
+                    return Err(std::io::Error::other(format!(
+                        "le compte actif de gh est « {login} », le compte dédié : reviens au tien \
+                         par `gh auth switch`"
+                    )));
+                }
+                Ok(login)
+            })
+        };
         let mut t = match self.pilot_state(project).tableau {
             Some(t) => t,
             None => {
                 let (dir, title) = (repo.clone(), format!("Tableau de bord Koudmen : {name}"));
                 let body = tableau::body(&plan, &self.fiche_prs(project));
+                let login = me(repo.clone(), account.clone()).await?;
+                let by = account.clone();
                 let t = gh(move |path| {
-                    let login = issues::login(&dir, path)?;
-                    let (number, url) = issues::create(&dir, path, &title, &body)?;
+                    let (number, url) = issues::create(&dir, path, by.as_deref(), &title, &body)?;
                     Ok(Tableau {
                         number,
                         url,
@@ -103,6 +139,16 @@ impl Daemon {
                 t
             }
         };
+
+        // Issue créée quand le compte dédié était actif : ses commentaires ne sont pas des ordres.
+        if account
+            .as_ref()
+            .is_some_and(|a| a.eq_ignore_ascii_case(&t.login))
+        {
+            t.login = me(repo.clone(), account.clone()).await?;
+            self.save_tableau(project, &t).await;
+        }
+        let to = account.is_some().then(|| t.login.clone());
 
         let (dir, number, since) = (repo.clone(), t.number, t.since.clone());
         let comments = gh(move |path| issues::comments(&dir, path, number, &since)).await?;
@@ -125,10 +171,13 @@ impl Daemon {
             } else {
                 self.obey(project, command).await
             };
-            let (dir, id) = (repo.clone(), c.id);
+            let (dir, id, by, to) = (repo.clone(), c.id, account.clone(), to.clone());
             let answered = gh(move |path| match done {
-                Ok(()) => issues::thumbs_up(&dir, path, id),
-                Err(e) => issues::comment(&dir, path, number, &format!("{MARK}\n{e}")),
+                Ok(()) => issues::thumbs_up(&dir, path, by.as_deref(), id),
+                Err(e) => {
+                    let text = addressed(&format!("{MARK}\n{e}"), to.as_deref());
+                    issues::comment(&dir, path, by.as_deref(), number, &text)
+                }
             })
             .await;
             if let Err(e) = answered {
@@ -150,8 +199,12 @@ impl Daemon {
             if t.announced.contains(&key) {
                 continue;
             }
-            let dir = repo.clone();
-            gh(move |path| issues::comment(&dir, path, number, &text)).await?;
+            let (dir, by, text) = (
+                repo.clone(),
+                account.clone(),
+                addressed(&text, to.as_deref()),
+            );
+            gh(move |path| issues::comment(&dir, path, by.as_deref(), number, &text)).await?;
             t.announced.push(key);
             self.save_tableau(project, &t).await;
         }
@@ -161,10 +214,21 @@ impl Daemon {
         let body = tableau::body(&plan, &self.fiche_prs(project));
         if lock(&self.pilots.shown).get(project) != Some(&body) {
             let (dir, text) = (repo, body.clone());
-            gh(move |path| issues::edit(&dir, path, number, &text)).await?;
+            gh(move |path| issues::edit(&dir, path, account.as_deref(), number, &text)).await?;
             lock(&self.pilots.shown).insert(project.to_owned(), body);
         }
         Ok(())
+    }
+
+    /// Le tableau de bord ne s'écrit plus : à te dire ici, puisqu'il ne peut pas le dire.
+    pub(super) fn tableau_problem(&self, project: &str) -> Option<PilotQuestion> {
+        let failed = lock(&self.pilots.tableau_failed);
+        let (n, why) = failed.get(project)?;
+        (*n >= FAILURES).then(|| PilotQuestion {
+            fiche: "tableau".into(),
+            text: format!("Tableau de bord en panne : {why}"),
+            ..Default::default()
+        })
     }
 
     async fn save_tableau(&self, project: &str, t: &Tableau) {
@@ -237,6 +301,14 @@ pub(super) fn open_question<'a>(plan: &'a Plan, fiche: Option<&str>) -> Result<&
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dedicated_account_mentions_you() {
+        let text = format!("{MARK}\nJalon à valider");
+        assert_eq!(addressed(&text, None), text);
+        let sent = addressed(&text, Some("moi"));
+        assert_eq!(sent, format!("{MARK}\n@moi\nJalon à valider"));
+    }
 
     #[test]
     fn free_text_needs_a_single_question() {

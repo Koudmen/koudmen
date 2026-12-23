@@ -703,3 +703,39 @@
 
 - `[agent].modele`, `[agent].effort` et `[projet].effort_bureau`. Les fiches d'app-erp ont toutes un
   modèle et aucune un effort : il suffira de `effort = "medium"`.
+
+## 2026-12-23 — 1.9, point 6 : compte dédié
+
+- Décision de Jessie : second compte gardé par `gh`. D'autres utiliseront GitLab ou Azure DevOps : le
+  réglage est un nom de compte, et ce qui est propre à `gh` reste dans `koudmen-scm`.
+- `gh auth login` rend actif le compte ajouté : Koudmen refuse de prendre le compte dédié pour le tien.
+- Pas encore vu une vraie notification sur un téléphone.
+
+## 2026-12-23 — 1.9 : répétition de l'essai sur app-erp
+
+- Copie locale d'app-erp, daemon isolé, faux agent (`sleep`), aucun accès à GitHub. Vu : fiches lues,
+  deux fiches sensibles déjà `faite` demandées avant leurs dépendantes, validation, fiche suivante
+  lancée dans `app-erp-atelier`, question commitée, bureau lancé seul dans `app-erp-bureau`.
+- Défaut trouvé : `[worktrees].preparation` tournait aussi pour le bureau. Corrigé (PR #79).
+- Essai réel, **pas encore fait**, après accord de Jessie et pilote actuel en pause : `atelier` mergé
+  et propre ; `koudmen.toml` sur `main` avec `validation = "publication"`, `fiches_par_jour = 3`,
+  `bureau_par_jour = 3`, `seuil_fiches = 0`, `fixes = true`, sans `preparation` ; daemon isolé ;
+  trois fiches, dont une sensible. Si aucune ne bloque d'elle-même, demander à l'agent d'écrire une
+  vraie question. Avant de relancer l'ancien pilote : `main` local avancé sur `origin/main`.
+
+## 2026-12-23 — 1.9, point 6 : le compte dédié ouvre et merge aussi les PR
+
+- Remarque de Jessie pendant l'essai : avec un seul compte, on valide ses propres PR. Le réglage devient
+  `[pilote].compte` et couvre les PR. Une application GitHub « Koudmen » (badge bot) serait plus propre
+  pour d'autres utilisateurs ; elle demande une clé privée et une installation par organisation.
+
+## 2026-12-23 — 1.9 : essai réel sur app-erp
+
+- Vrai Claude Code, vrai GitHub, pilote d'app-erp en pause, daemon isolé. M00-L03-07b : faite en quatre
+  minutes, CI verte, PR mergée seule. `/valider` lu sur le tableau de bord. M00-L02-26d4a : blocage
+  demandé à l'agent, qui a trouvé une contradiction réelle dans sa fiche ; le bureau a tranché d'après
+  `docs/`, sa PR a été mergée seule, la réponse est revenue à l'agent avec son code non commité intact.
+- Défauts trouvés et corrigés : après un redémarrage du daemon, un agent bloqué recevait « Continue » et
+  tranchait seul ; un encart de Claude Code (plugin de langage) passait pour une question ; le motif
+  affiché demandait de commiter le brouillon d'une fiche qui attend sa réponse.
+- `koudmen.toml` changé sur GitHub n'est vu qu'au `git fetch` suivant (cinq minutes au plus).

@@ -1484,6 +1484,36 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
+/// Daemon des tests du pilote, avec les faux `gh` et `claude` de `root`.
+fn pilot_daemon(root: &Path, data: PathBuf) -> Daemon {
+    let bin = root.join("bin");
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let addr = TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .expect("port")
+        .to_string();
+    let child = Command::new(env!("CARGO_BIN_EXE_koudmend"))
+        .args(["--addr", &addr])
+        .env("KOUDMEN_DATA_DIR", &data)
+        .env("PATH", &path)
+        .env("KOUDMEN_TABLEAU_SECS", "1")
+        .env("KOUDMEN_PR_SECS", "2")
+        .stderr(log_file(&data))
+        .spawn()
+        .expect("koudmend");
+    let d = Daemon { child, addr, data };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !d.data.join("token").exists() || TcpStream::connect(&d.addr).is_err() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    d
+}
+
 /// Dépôt, fiches (`id`, jalon, dépendance, lignes d'en-tête en plus), faux GitHub, faux Claude
 /// Code et daemon d'un test du pilote. Renvoie aussi le dossier des traces, puis le dépôt.
 fn pilot_world(
@@ -1502,8 +1532,10 @@ fn pilot_world(
         &r##"#!/bin/bash
 root='@R@'; o="$root/origin.git"
 echo "$*" | head -1 >> "$root/gh.log"
+[ -n "$GH_TOKEN" ] && { [ "$GH_TOKEN" = jeton-secret ] || exit 1; echo "$*" | head -1 >> "$root/robot.log"; }
 case "$1 $2" in
   "api user") echo moi ;;
+  "auth token") [ "$4" = robot ] && echo jeton-secret || exit 1 ;;
   "api repos/"*reactions) echo "$2" >> "$root/pouces.log" ;;
   "api repos/"*) cat "$root/comments.json" 2>/dev/null || echo '[]' ;;
   "issue create") echo "https://github.com/o/r/issues/9" ;;
@@ -1639,31 +1671,7 @@ done
 
     let data = std::env::temp_dir().join(format!("koudmen-it-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data);
-    let path = format!(
-        "{}:{}",
-        bin.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
-    let addr = TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .expect("port")
-        .to_string();
-    let child = Command::new(env!("CARGO_BIN_EXE_koudmend"))
-        .args(["--addr", &addr])
-        .env("KOUDMEN_DATA_DIR", &data)
-        .env("PATH", &path)
-        .env("KOUDMEN_TABLEAU_SECS", "1")
-        .env("KOUDMEN_PR_SECS", "2")
-        .stderr(log_file(&data))
-        .spawn()
-        .expect("koudmend");
-    let d = Daemon { child, addr, data };
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !d.data.join("token").exists() || TcpStream::connect(&d.addr).is_err() {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    (d, root, repo)
+    (pilot_daemon(&root, data), root, repo)
 }
 
 /// Worktree fixe : A, sensible, attend sa validation et laisse la place à B. Sa CI casse alors
@@ -1807,6 +1815,92 @@ fn fixed_worktree_serves_one_fiche_after_another() {
     assert!(trees.contains("repo-bureau"), "{trees}");
 }
 
+/// Le daemon redémarre pendant qu'un agent attend la réponse à sa question : il attend toujours,
+/// et personne ne lui dit de continuer sans elle.
+#[test]
+fn blocked_agent_still_waits_after_a_restart() {
+    let (d, root, repo) = pilot_world(
+        "coupure",
+        "[pilote]\nseuil_fiches = 0\nbureau_par_jour = 0\n",
+        &[("C", "M1", "", "")],
+    );
+    let mut cmd = d.connect();
+    let project_id = add_project(&mut cmd, &repo);
+    let on = Request::Pilot {
+        project_id: project_id.clone(),
+        action: koudmen_proto::PilotAction::On,
+    };
+    assert!(matches!(call(&mut cmd, &on), Response::Plan { .. }));
+    let asked = |d: &Daemon| {
+        let mut cmd = d.connect();
+        let deadline = Instant::now() + Duration::from_secs(45);
+        loop {
+            let r = Request::ListFiches {
+                project_id: project_id.clone(),
+                refresh: false,
+            };
+            let Response::Plan { plan } = call(&mut cmd, &r) else {
+                panic!("plan");
+            };
+            let mut q = plan.pilot.questions.iter();
+            if q.any(|q| q.fiche == "C" && q.text.contains("Quel format de date ?")) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{:#?}", plan.pilot);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    asked(&d);
+    let d = pilot_daemon(&root, d.terminate());
+    asked(&d);
+    // Une consigne serait tapée une fois l'agent prêt (1,5 s sans sortie).
+    std::thread::sleep(Duration::from_secs(4));
+    let told = std::fs::read_to_string(root.join("messages.log")).unwrap_or_default();
+    assert!(!told.contains("Continue"), "{told}");
+}
+
+/// Compte dédié inconnu de `gh` : le pilote le dit, et n'écrit jamais avec le compte de
+/// l'utilisateur, ni sur le tableau de bord ni pour ouvrir une PR.
+#[test]
+fn unknown_account_never_falls_back() {
+    let (d, root, repo) = pilot_world(
+        "compte",
+        "[pilote]\nseuil_fiches = 0\ntableau = true\ncompte = \"absent\"\n",
+        &[("A", "M1", "", "")],
+    );
+    let mut cmd = d.connect();
+    let project_id = add_project(&mut cmd, &repo);
+    let on = Request::Pilot {
+        project_id: project_id.clone(),
+        action: koudmen_proto::PilotAction::On,
+    };
+    assert!(matches!(call(&mut cmd, &on), Response::Plan { .. }));
+    let deadline = Instant::now() + Duration::from_secs(45);
+    loop {
+        let r = Request::ListFiches {
+            project_id: project_id.clone(),
+            refresh: false,
+        };
+        let Response::Plan { plan } = call(&mut cmd, &r) else {
+            panic!("plan");
+        };
+        let said = |fiche: &str| {
+            let mut q = plan.pilot.questions.iter();
+            q.any(|q| q.fiche == fiche && q.text.contains("« absent »"))
+        };
+        if said("tableau") && said("A") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{:#?}", plan.pilot);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let calls = std::fs::read_to_string(root.join("gh.log")).expect("gh.log");
+    assert!(
+        !calls.contains("issue ") && !calls.contains("pr create"),
+        "{calls}"
+    );
+}
+
 /// Mode pilote, de bout en bout : quatre fiches s'enchaînent sans clic. A est sensible : sa PR
 /// attend la validation, et B avec elle ; l'agent de B s'arrête avant la fin et est relancé ; C
 /// pose une question ; D casse la CI et la corrige.
@@ -1817,7 +1911,7 @@ fn pilot_chains_the_fiches() {
     use koudmen_proto::{PilotAction, PilotStatus, Plan};
     let (d, root, repo) = pilot_world(
         "pilote",
-        "[projet]\nfusion = \"merge\"\neffort_bureau = \"high\"\n\n[agent]\ncommandes = [\"make *\"]\nmodele = \"haiku\"\neffort = \"low\"\n\n[pilote]\ntableau = true\nseuil_fiches = 1\n",
+        "[projet]\nfusion = \"merge\"\neffort_bureau = \"high\"\n\n[agent]\ncommandes = [\"make *\"]\nmodele = \"haiku\"\neffort = \"low\"\n\n[pilote]\ntableau = true\ncompte = \"robot\"\nseuil_fiches = 1\n",
         &[
             ("A", "M1", "", "sensible: oui\n"),
             ("B", "M1", "A", "effort: medium\n"),
@@ -2003,6 +2097,27 @@ fn pilot_chains_the_fiches() {
         assert!(main.contains(f), "{main}");
     }
     assert!(!main.contains("casse.txt"));
+    // Le compte dédié écrit le tableau de bord et les PR, te mentionne, et son jeton ne fuit pas.
+    let writes = |l: &&str| {
+        l.starts_with("issue ")
+            || l.contains("/reactions")
+            || l.starts_with("pr create")
+            || l.starts_with("pr merge")
+    };
+    let calls = log("gh.log");
+    let robot = log("robot.log");
+    assert!(robot.lines().all(|l| writes(&l)), "{robot}");
+    assert_eq!(
+        robot.lines().count(),
+        calls.lines().filter(writes).count(),
+        "{calls}"
+    );
+    assert!(
+        announced.contains("@moi\n**C** : Date courte ou ISO"),
+        "{announced}"
+    );
+    let daemon = std::fs::read_to_string(d.data.join("koudmend.log")).expect("journal");
+    assert!(!calls.contains("jeton-secret") && !daemon.contains("jeton-secret"));
     // Permissions de l'agent : modifications acceptées, commandes du projet, jamais de push.
     let args = log("claude.log");
     assert!(args.contains("--permission-mode acceptEdits"), "{args}");
