@@ -710,3 +710,15 @@
   réglage est un nom de compte, et ce qui est propre à `gh` reste dans `koudmen-scm`.
 - `gh auth login` rend actif le compte ajouté : Koudmen refuse de prendre le compte dédié pour le tien.
 - Pas encore vu une vraie notification sur un téléphone.
+
+## 2026-12-23 — 1.9 : répétition de l'essai sur app-erp
+
+- Copie locale d'app-erp, daemon isolé, faux agent (`sleep`), aucun accès à GitHub. Vu : fiches lues,
+  deux fiches sensibles déjà `faite` demandées avant leurs dépendantes, validation, fiche suivante
+  lancée dans `app-erp-atelier`, question commitée, bureau lancé seul dans `app-erp-bureau`.
+- Défaut trouvé : `[worktrees].preparation` tournait aussi pour le bureau. Corrigé (PR #79).
+- Essai réel, **pas encore fait**, après accord de Jessie et pilote actuel en pause : `atelier` mergé
+  et propre ; `koudmen.toml` sur `main` avec `validation = "publication"`, `fiches_par_jour = 3`,
+  `bureau_par_jour = 3`, `seuil_fiches = 0`, `fixes = true`, sans `preparation` ; daemon isolé ;
+  trois fiches, dont une sensible. Si aucune ne bloque d'elle-même, demander à l'agent d'écrire une
+  vraie question. Avant de relancer l'ancien pilote : `main` local avancé sur `origin/main`.
