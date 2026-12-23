@@ -246,10 +246,7 @@ impl Services {
                     ));
                 }
                 if tokio::time::Instant::now() > deadline {
-                    let _ = nix::sys::signal::kill(
-                        nix::unistd::Pid::from_raw(pid as i32),
-                        nix::sys::signal::Signal::SIGTERM,
-                    );
+                    self.stop(id, &svc.image, pid);
                     return Err(format!(
                         "{name} ne répond pas sur le port {port} après 90 s"
                     ));
@@ -317,6 +314,21 @@ impl Services {
         self.images.pull(reference).await
     }
 
+    #[cfg(target_os = "macos")]
+    fn stop(&self, id: &str, image: &str, _: u32) {
+        self.engine.stop(id, image);
+    }
+
+    /// SIGTERM au lanceur, qui le transmet au conteneur.
+    #[cfg(not(target_os = "macos"))]
+    fn stop(&self, _: &str, _: &str, _pid: u32) {
+        #[cfg(unix)]
+        let _ = nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(_pid as i32),
+            nix::sys::signal::Signal::SIGTERM,
+        );
+    }
+
     /// La session ne se sert plus de ses services : ceux qui n'ont plus d'utilisateur s'arrêtent.
     pub fn release(&self, session: &str) {
         let mut running = lock(&self.running);
@@ -324,18 +336,12 @@ impl Services {
         for (id, r) in running.iter_mut() {
             r.users.retain(|u| u != session);
             if r.users.is_empty() {
-                stop.push((id.clone(), r.pid));
+                stop.push((id.clone(), r.info.image.clone(), r.pid));
             }
         }
-        for (id, pid) in stop {
+        for (id, image, pid) in stop {
             running.remove(&id);
-            #[cfg(not(unix))]
-            let _ = pid;
-            #[cfg(unix)]
-            let _ = nix::sys::signal::kill(
-                nix::unistd::Pid::from_raw(pid as i32),
-                nix::sys::signal::Signal::SIGTERM,
-            );
+            self.stop(&id, &image, pid);
             tracing::info!(%id, "service arrêté");
         }
     }

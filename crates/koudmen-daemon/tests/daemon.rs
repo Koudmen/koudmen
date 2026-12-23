@@ -1125,6 +1125,11 @@ fn services_start_before_the_agent_and_stop_with_it() {
     );
     let mut cmd = d.connect();
     let mut events = subscribe(&d);
+    // Premier tirage de l'image et, sur Mac, installation du moteur d'Apple.
+    events
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(180)))
+        .expect("délai");
     let project = add_project(&mut cmd, &repo);
     let s = create(&mut cmd, &project, "Avec Redis");
     assert_eq!(s.state, SessionState::Preparing);
@@ -1250,6 +1255,20 @@ fn postgres_per_session() {
         assert!(pgdata.exists(), "{}", pgdata.display());
     }
 
+    // Sur Mac, un client authentifié encore connecté ne doit pas retenir la base.
+    #[cfg(target_os = "macos")]
+    let _client = {
+        let mut c = TcpStream::connect(("127.0.0.1", port)).expect("client");
+        let params = b"user\0postgres\0database\0api\0\0";
+        let mut hello = ((params.len() + 8) as i32).to_be_bytes().to_vec();
+        hello.extend(196_608i32.to_be_bytes()); // protocole 3.0
+        hello.extend(params);
+        c.write_all(&hello).expect("salut");
+        let mut kind = [0u8; 1];
+        c.read_exact(&mut kind).expect("réponse");
+        assert_eq!(&kind, b"R", "PostgreSQL répond sur le port publié");
+        c
+    };
     // `systemctl --user restart koudmend` envoie SIGTERM : aucune base ne doit rester.
     d.terminate();
     let deadline = Instant::now() + Duration::from_secs(20);

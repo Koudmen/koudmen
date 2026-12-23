@@ -83,6 +83,14 @@ pub fn data_path(image: &str) -> Option<&'static str> {
     }
 }
 
+/// Signal d'arrêt : sur SIGTERM, PostgreSQL attend que ses clients partent.
+pub fn stop_signal(image: &str) -> &'static str {
+    match image_name(image) {
+        "postgres" => "SIGINT",
+        _ => "SIGTERM",
+    }
+}
+
 /// Variables du service : celles de `koudmen.toml`, et le mot de passe que PostgreSQL exige.
 pub fn service_env(service: &Service) -> Vec<String> {
     let mut env: Vec<String> = service

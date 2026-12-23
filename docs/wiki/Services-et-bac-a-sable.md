@@ -19,7 +19,7 @@ Tout se déclare dans un `koudmen.toml` **versionné à la racine du dépôt**.
 Rien à installer. Au premier service, Koudmen télécharge le
 [moteur de conteneurs d'Apple](https://github.com/apple/container) (environ 170 Mo), vérifie son
 empreinte et le range dans son dossier de données, sans mot de passe administrateur. Le moteur
-télécharge ensuite un noyau Linux. S'il est déjà installé sur ton Mac, Koudmen se sert de celui-là.
+télécharge ensuite un noyau Linux. Compte environ 500 Mo de disque pour le moteur, plus les images. S'il est déjà installé sur ton Mac, Koudmen se sert de celui-là.
 
 Chaque service tourne dans sa propre petite machine virtuelle (1 Go de mémoire au plus), et n'est
 publié que sur `127.0.0.1`. Le moteur reste en veille quand les services sont arrêtés ; il s'arrête

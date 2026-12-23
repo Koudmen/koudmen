@@ -71,7 +71,8 @@ async fn output(cmd: &mut Command, what: &str) -> Result<Vec<u8>, String> {
 pub struct Engine {
     dir: PathBuf,
     /// Une préparation à la fois : deux sessions peuvent demander leur premier service ensemble.
-    ready: tokio::sync::Mutex<Option<PathBuf>>,
+    preparing: tokio::sync::Mutex<()>,
+    cli: std::sync::OnceLock<PathBuf>,
 }
 
 impl Engine {
@@ -79,15 +80,16 @@ impl Engine {
     pub fn new(dir: PathBuf) -> Self {
         Self {
             dir,
-            ready: tokio::sync::Mutex::new(None),
+            preparing: tokio::sync::Mutex::new(()),
+            cli: std::sync::OnceLock::new(),
         }
     }
 
     /// Chemin de `container`, installé et démarré si besoin.
     pub async fn ready(&self) -> Result<PathBuf, String> {
-        let mut ready = self.ready.lock().await;
-        let cli = match ready.clone() {
-            Some(cli) => cli,
+        let _guard = self.preparing.lock().await;
+        let cli = match self.cli.get() {
+            Some(cli) => cli.clone(),
             None => self.find_or_install().await?,
         };
         // Vérifié à chaque fois : le moteur ne redémarre pas seul avec le Mac.
@@ -104,8 +106,25 @@ impl Engine {
             }
             output(&mut start, "démarrage du moteur de conteneurs d'Apple").await?;
         }
-        *ready = Some(cli.clone());
-        Ok(cli)
+        Ok(self.cli.get_or_init(|| cli).clone())
+    }
+
+    /// Demande l'arrêt du conteneur, sans l'attendre. Le moteur le tue après 10 s : un SIGTERM au
+    /// lanceur laisserait PostgreSQL, et sa machine virtuelle, attendre ses derniers clients.
+    pub fn stop(&self, id: &str, image: &str) {
+        let Some(cli) = self.cli.get() else { return };
+        let child = std::process::Command::new(cli)
+            .args(["stop", "--time", "10", "--signal"])
+            .args([service::stop_signal(image), id])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        match child {
+            // Le processus finit seul même si le daemon s'arrête ; le fil évite un zombie.
+            Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+            Err(e) => tracing::warn!("arrêt de {id} : {e}"),
+        }
     }
 
     async fn find_or_install(&self) -> Result<PathBuf, String> {
@@ -137,8 +156,13 @@ impl Engine {
     ) -> Result<(PathBuf, Run), String> {
         let cli = self.ready().await?;
         let what = format!("tirage de {}", svc.image);
+        // Sans plateforme, le moteur garde l'image de toutes les architectures (gigaoctets).
+        let platform = ["--platform", "linux/arm64"];
         output(
-            Command::new(&cli).args(["image", "pull", "--progress", "none", &svc.image]),
+            Command::new(&cli)
+                .args(["image", "pull", "--progress", "none"])
+                .args(platform)
+                .arg(&svc.image),
             &what,
         )
         .await?;

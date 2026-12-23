@@ -751,3 +751,8 @@
   et `container system start` accepte `--install-root` et `--app-root`.
 - Laissé de côté : le bac à sable de l'agent sur Mac, qui demande un `claude` et un `koudmend` pour
   Linux arm64 et une connexion à part (celle du Mac est dans le trousseau, que Koudmen ne lit pas).
+- Essai réel (M1 Pro, macOS 27.2.1, `container` 1.8.0) : moteur téléchargé et démarré par Koudmen, deux
+  PostgreSQL et un Redis, données gardées d'un lancement à l'autre, arrêt avec le daemon. Premier service
+  prêt en moins de 40 s, téléchargements compris ; un PostgreSQL occupe environ 500 Mo de mémoire.
+- Défauts trouvés et corrigés : le moteur tirait l'image pour huit architectures (4 Go au lieu de 0,7) ;
+  PostgreSQL ne s'arrêtait pas tant qu'un client restait connecté.
