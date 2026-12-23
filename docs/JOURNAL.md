@@ -684,3 +684,8 @@
 - Vu en CI : le jalon s'annonçait « à valider » pendant qu'une décision était ouverte, ou juste après
   sa réponse. Une décision ouverte retient maintenant son jalon, et un pas du pilote garde le même
   état du bureau du début à la fin.
+
+## 2026-12-23 — 1.9, point 3 : reprise du bureau
+
+- `note_quota` ignorait toute session sans fiche. Le bureau suit maintenant le même chemin que les
+  fiches ; le test de bout en bout lui fait atteindre la limite pendant qu'il traite une décision.

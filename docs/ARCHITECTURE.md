@@ -414,6 +414,8 @@ Réalisé dans la 1.8, avec ces précisions :
   par le pilote, CI verte, chemins permis, aucun garde-fou affaibli. La comparaison se fait entre le
   point de départ de la branche et sa tête, avec le format de la branche de base. Une session bureau à
   laquelle tu écris redevient la tienne : sa PR t'attend.
+- **Limite d'usage** : la session bureau, lancée par toi ou par le pilote, attend l'heure de reprise et
+  repart comme une session de fiche (`quota_wait`). Tant qu'elle attend, rien d'autre n'est lancé.
 - **Limite connue** : rien ne détecte une fiche que le bureau aurait dû marquer `sensible` et qui ne l'est
   pas ; sa consigne le lui demande.
 

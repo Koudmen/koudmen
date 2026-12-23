@@ -212,6 +212,18 @@ fn reset_time(reset: Reset, from: chrono::DateTime<Local>) -> Option<u64> {
     u64::try_from(at(date)?.timestamp()).ok()
 }
 
+/// Fin de la limite d'usage annoncée à l'instant `since`.
+fn quota_end(notice: &str, since: u64) -> u64 {
+    let from = i64::try_from(since)
+        .ok()
+        .and_then(|s| Local.timestamp_opt(s, 0).single())
+        .unwrap_or_else(Local::now);
+    koudmen_agents::quota_reset(notice)
+        .and_then(|r| reset_time(r, from))
+        // Une minute de marge : les horloges diffèrent.
+        .map_or(since + QUOTA_RETRY_SECS, |t| t + 60)
+}
+
 /// Ce que devient une session de fiche pour le pilote.
 enum Situation {
     /// L'agent ou la CI avance.
@@ -290,17 +302,13 @@ impl Daemon {
     pub(super) fn note_quota(&self, session_id: &str, notice: &str) {
         let piloted = self
             .record(session_id)
-            .is_ok_and(|r| r.summary.fiche.is_some() && self.piloted(&r.summary));
+            .is_ok_and(|r| self.piloted(&r.summary));
         if !piloted || koudmen_agents::is_quota_warning(notice) {
             return;
         }
-        let at = koudmen_agents::quota_reset(notice)
-            .and_then(|r| reset_time(r, Local::now()))
-            // Une minute de marge : les horloges diffèrent.
-            .map_or(now() + QUOTA_RETRY_SECS, |t| t + 60);
         lock(&self.pilots.run)
             .quota
-            .insert(session_id.to_owned(), at);
+            .insert(session_id.to_owned(), quota_end(notice, now()));
     }
 
     /// Permissions de l'agent d'une session de fiche, d'après `[agent]` de la branche de base :
@@ -359,7 +367,8 @@ impl Daemon {
                 })
                 .await;
                 // Repart d'une situation neuve : ce qui avait échoué est retenté.
-                let ids = self.fiche_sessions(project_id);
+                let mut ids = self.fiche_sessions(project_id);
+                ids.extend(self.bureau_session(&plan, &self.pilot_state(project_id)));
                 let mut run = lock(&self.pilots.run);
                 run.error.remove(project_id);
                 for s in ids {
@@ -374,7 +383,8 @@ impl Daemon {
                     s.milestone = None;
                 })
                 .await;
-                let ids = self.fiche_sessions(project_id);
+                let mut ids = self.fiche_sessions(project_id);
+                ids.extend(self.bureau_session(&plan, &self.pilot_state(project_id)));
                 let mut run = lock(&self.pilots.run);
                 for s in ids {
                     run.quota.remove(&s.id);
@@ -873,8 +883,18 @@ impl Daemon {
                 ..Default::default()
             });
         }
-        let (bureau_busy, question) = self.bureau_step(project_id, &plan, &config, &state).await;
-        questions.extend(question);
+        // Le bureau attend aussi la fin d'une limite d'usage, qu'il soit lancé par toi ou non.
+        let waiting = self
+            .bureau_session(&plan, &state)
+            .and_then(|s| self.quota_wait(&s, state.paused));
+        let bureau_busy = if let Some(at) = waiting {
+            resume_at = Some(resume_at.map_or(at, |r| r.max(at)));
+            state.bureau.is_some()
+        } else {
+            let (busy, question) = self.bureau_step(project_id, &plan, &config, &state).await;
+            questions.extend(question);
+            busy
+        };
         let mut needs = self
             .bureau_needs(&plan, &config, &state, &blocked, &mut questions)
             .await;
@@ -1125,7 +1145,26 @@ impl Daemon {
 
     /// Session arrêtée par une limite d'usage : heure de reprise, ou relance si elle est passée.
     fn quota_wait(self: &Arc<Self>, s: &SessionSummary, paused: bool) -> Option<u64> {
-        let at = *lock(&self.pilots.run).quota.get(&s.id)?;
+        // Annoncée à l'instant, ou avant que le pilote soit lancé : l'heure n'est pas encore notée.
+        let announced = s
+            .attention
+            .as_deref()
+            .filter(|a| {
+                s.state == SessionState::WaitingForUser && !koudmen_agents::is_quota_warning(a)
+            })
+            .and_then(koudmen_agents::quota_notice)
+            .map(|n| quota_end(&n, s.updated_at));
+        let at = {
+            let mut run = lock(&self.pilots.run);
+            match (run.quota.get(&s.id).copied(), announced) {
+                (Some(at), _) => at,
+                (None, Some(at)) if !run.busy.contains(&s.id) => {
+                    run.quota.insert(s.id.clone(), at);
+                    at
+                }
+                _ => return None,
+            }
+        };
         if s.state != SessionState::WaitingForUser {
             // L'agent est reparti (par toi, ou de lui-même).
             lock(&self.pilots.run).quota.remove(&s.id);
@@ -1820,6 +1859,15 @@ impl Daemon {
         });
     }
 
+    /// Session bureau du projet : celle du pilote, sinon la dernière que tu as lancée.
+    fn bureau_session(&self, plan: &Plan, state: &PilotState) -> Option<SessionSummary> {
+        let id = match &state.bureau {
+            Some(b) => &b.session,
+            None => plan.planning_session.as_ref()?,
+        };
+        self.record(id).ok().map(|r| r.summary)
+    }
+
     /// Fait avancer la session bureau : sa PR, son merge, son bilan. Renvoie si le bureau lancé
     /// par le pilote est occupé, et ce que la session attend de toi.
     async fn bureau_step(
@@ -1829,17 +1877,15 @@ impl Daemon {
         config: &BoxConfig,
         state: &PilotState,
     ) -> (bool, Option<PilotQuestion>) {
-        let id = match (&state.bureau, &plan.planning_session) {
-            (Some(b), _) => &b.session,
-            (None, Some(id)) => id,
-            _ => return (false, None),
-        };
-        let Ok(s) = self.record(id).map(|r| r.summary) else {
-            // Session retirée.
+        let Some(s) = self.bureau_session(plan, state) else {
+            // Aucune, ou session retirée.
             self.update_pilot(project_id, |s| s.bureau = None).await;
             return (false, None);
         };
         let alone = state.bureau.is_some();
+        if lock(&self.pilots.run).busy.contains(&s.id) {
+            return (alone, None);
+        }
         let attention = s.attention.clone().unwrap_or_default();
         let ask = |text: String, can_validate| {
             let q = PilotQuestion {
@@ -1906,7 +1952,7 @@ impl Daemon {
             // Mergée : le bilan attend que le plan soit relu avec elle.
             SessionState::Done if alone => {
                 let (d, project) = (self.clone(), project_id.to_owned());
-                self.act(&format!("bilan {id}"), String::new(), async move {
+                self.act(&format!("bilan {}", s.id), String::new(), async move {
                     let after = d.read_plan(&project, true).await.map(|p| p.fiches.len());
                     d.update_pilot(&project, |s| {
                         let Some(b) = s.bureau.take() else { return };
