@@ -823,6 +823,33 @@ fn service_active() -> bool {
             .is_ok_and(|s| s.success())
 }
 
+/// Nom du service launchd de koudmend sur Mac.
+#[cfg(unix)]
+const LAUNCHD_LABEL: &str = "io.github.koudmen.koudmend";
+
+/// Service launchd de koudmend sur Mac, s'il tourne : sa cible pour `launchctl`, et son pid.
+#[cfg(unix)]
+fn launchd_service() -> Option<(String, i32)> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let target = format!("gui/{}/{LAUNCHD_LABEL}", nix::unistd::getuid());
+    let out = std::process::Command::new("launchctl")
+        .args(["print", &target])
+        .output()
+        .ok()?;
+    let pid = launchd_pid(&String::from_utf8_lossy(&out.stdout))?;
+    Some((target, pid))
+}
+
+/// Pid d'après `launchctl print` : la ligne « pid = 123 », absente d'un service arrêté.
+#[cfg(unix)]
+fn launchd_pid(print: &str) -> Option<i32> {
+    print
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("pid = ")?.parse().ok())
+}
+
 /// Service systemd utilisateur : koudmend démarre avec la session (et, avec `loginctl
 /// enable-linger`, au démarrage de la machine, pour un serveur joint par SSH).
 fn service(install: bool) -> Result<(), String> {
@@ -974,6 +1001,25 @@ fn restart(addr: &str) -> Result<(), String> {
         if !ok {
             return Err("systemctl --user restart koudmend a échoué".into());
         }
+    } else if let Some((target, old)) = launchd_service()
+        && running_daemon(addr)?.is_some_and(|(pid, _)| pid == old)
+    {
+        // Par launchd : relancé à la main, il perdrait son service (redémarrage, anti-veille).
+        let ok = std::process::Command::new("launchctl")
+            .args(["kickstart", "-k", &target])
+            .status()
+            .map_err(|e| format!("launchctl : {e}"))?
+            .success();
+        if !ok {
+            return Err(format!("launchctl kickstart -k {target} a échoué"));
+        }
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while running_daemon(addr)?.is_none_or(|(pid, _)| pid == old) {
+            if Instant::now() > deadline {
+                return Err(format!("l'ancien koudmend (pid {old}) ne s'arrête pas"));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
     } else {
         let mut args = vec!["--addr".to_owned(), addr.to_owned()];
         if let Some((pid, old)) = running_daemon(addr)? {
@@ -1066,6 +1112,14 @@ fn update(check: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn pid_read_from_launchctl_print() {
+        let running = "gui/501/x = {\n\tstate = running\n\truns = 5\n\tpid = 47271\n}";
+        assert_eq!(launchd_pid(running), Some(47271));
+        assert_eq!(launchd_pid("gui/501/x = {\n\tstate = not running\n}"), None);
+    }
 
     #[cfg(unix)]
     #[test]

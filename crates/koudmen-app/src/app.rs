@@ -279,23 +279,43 @@ impl Koudmen {
     // ---- Connexion au daemon ----
 
     /// Abonnement aux événements, sur un thread : reconnexion chaque seconde si besoin.
-    /// Cherche une version plus récente (au lancement), sans gêner si GitHub est injoignable.
+    /// Cherche une version plus récente, au lancement puis toutes les heures : Koudmen reste ouvert
+    /// en arrière-plan. Ne gêne pas si GitHub est injoignable.
     fn check_update(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let found = cx
-                .background_executor()
-                .spawn(async { koudmen_update::latest() })
-                .await;
-            if let Ok(release) = found
-                && koudmen_update::is_newer(&release, env!("CARGO_PKG_VERSION"))
-            {
-                let _ = this.update(cx, |this, cx| {
-                    this.update = Some(release);
-                    cx.notify();
+            loop {
+                let found = cx
+                    .background_executor()
+                    .spawn(async { koudmen_update::latest() })
+                    .await
+                    .ok()
+                    .filter(|r| koudmen_update::is_newer(r, env!("CARGO_PKG_VERSION")));
+                let alive = this.update(cx, |this, cx| {
+                    if found.is_some() {
+                        this.update = found;
+                        cx.notify();
+                    }
                 });
+                if alive.is_err() {
+                    return;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_secs(3600))
+                    .await;
             }
         })
         .detach();
+    }
+
+    /// Version du daemon connecté, si elle est antérieure à celle de l'interface : le protocole
+    /// ne change pas à chaque version, l'ancien daemon resterait en place sans rien dire.
+    fn old_daemon(&self) -> Option<&str> {
+        match &self.conn {
+            ConnState::Connected { version, .. } => {
+                koudmen_update::is_older(version, env!("CARGO_PKG_VERSION")).then_some(version)
+            }
+            _ => None,
+        }
     }
 
     fn install_update(&mut self, cx: &mut Context<Self>) {
@@ -350,6 +370,11 @@ impl Koudmen {
             let _ = this.update(cx, |this, cx| {
                 this.upgrading = false;
                 this.upgrade_error = result.err().map(|e| e.to_string());
+                if let Some(e) = &this.upgrade_error
+                    && matches!(this.conn, ConnState::Connected { .. })
+                {
+                    this.notice = Some(format!("koudmend : {e}"));
+                }
                 cx.notify();
             });
         })
@@ -4648,6 +4673,36 @@ impl Koudmen {
                         }),
                 )
             })
+            // La mise à jour de l'interface d'abord : elle apporte le daemon à lancer.
+            .when_some(
+                self.old_daemon().filter(|_| self.update.is_none()),
+                |d, version| {
+                    let running = self
+                        .sessions
+                        .iter()
+                        .filter(|s| s.state == SessionState::Running)
+                        .count();
+                    d.child(
+                        div()
+                            .id("old-daemon")
+                            .ml_auto()
+                            .text_color(rgb(ACCENT))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| this.upgrade_daemon(cx)))
+                            .child(if self.upgrading {
+                                "Redémarrage de koudmend…".to_owned()
+                            } else if running > 0 {
+                                format!(
+                                    "↻ koudmend {version} est ancien : redémarrer (interrompt \
+                                     {running} agent{})",
+                                    if running > 1 { "s" } else { "" }
+                                )
+                            } else {
+                                format!("↻ koudmend {version} est ancien : redémarrer")
+                            }),
+                    )
+                },
+            )
     }
 
     fn render_form(&self, form: &Form, cx: &mut Context<Self>) -> impl IntoElement {

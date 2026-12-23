@@ -94,7 +94,7 @@ fn writer() -> TerminalWriter {
 fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
     let mut k = Koudmen::empty("127.0.0.1:47321".into(), window, cx);
     k.conn = ConnState::Connected {
-        version: "0.6.0".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
         max_sessions: 4,
         containers: true,
         host: "WSL2 · noyau 6.6.87".into(),
@@ -567,6 +567,11 @@ fn snapshots() {
         k.view = View::Containers;
         if let ConnState::Connected { host, .. } = &mut k.conn {
             *host = "macOS 27.2".into();
+        }
+    });
+    capture("11-daemon-ancien", |k, _, _| {
+        if let ConnState::Connected { version, .. } = &mut k.conn {
+            *version = "1.10.0".into();
         }
     });
     capture("6-commentaire", |k, window, cx| {
