@@ -75,9 +75,27 @@ pub struct Pilote {
     /// Tient une issue GitHub « tableau de bord », et obéit à tes commentaires.
     #[serde(default)]
     pub tableau: bool,
+    /// Le bureau est lancé quand il reste moins de fiches à faire que ce seuil (0 : jamais).
+    #[serde(default = "Pilote::default_seuil")]
+    pub seuil_fiches: usize,
+    /// Sessions bureau lancées par le pilote, au plus, par jour (0 : aucune).
+    #[serde(default = "Pilote::default_bureau")]
+    pub bureau_par_jour: u32,
+    /// Merge seul la PR « Plan » du bureau lancé par le pilote, si elle n'affaiblit rien.
+    #[serde(default = "Pilote::default_plan_auto")]
+    pub plan_auto: bool,
 }
 
 impl Pilote {
+    fn default_seuil() -> usize {
+        2
+    }
+    fn default_bureau() -> u32 {
+        10
+    }
+    fn default_plan_auto() -> bool {
+        true
+    }
     fn default_parallelisme() -> usize {
         1
     }
@@ -95,6 +113,9 @@ impl Default for Pilote {
             essais_par_fiche: Self::default_essais(),
             test: None,
             tableau: false,
+            seuil_fiches: Self::default_seuil(),
+            bureau_par_jour: Self::default_bureau(),
+            plan_auto: Self::default_plan_auto(),
         }
     }
 }
@@ -120,6 +141,9 @@ pub struct Projet {
     pub plan: String,
     #[serde(default = "Projet::default_fiches")]
     pub fiches: String,
+    /// Autres fichiers ou dossiers que le bureau peut écrire (registres, décisions).
+    #[serde(default)]
+    pub chemins_bureau: Vec<String>,
     /// Modèle de la session bureau (le plus fort par défaut).
     #[serde(default)]
     pub modele_bureau: Option<String>,
@@ -154,6 +178,7 @@ impl Default for Projet {
             sources: Self::default_sources(),
             plan: Self::default_plan(),
             fiches: Self::default_fiches(),
+            chemins_bureau: Vec::new(),
             modele_bureau: None,
             validation: Default::default(),
             fusion: Default::default(),
@@ -342,6 +367,10 @@ tokens_par_jour = 5_000_000
             "essais par défaut"
         );
         assert_eq!(c.pilote.tokens_par_jour, Some(5_000_000));
+        let p = &c.pilote;
+        assert!(p.plan_auto && p.seuil_fiches == 2 && p.bureau_par_jour == 10);
+        let c = parse("[pilote]\nplan_auto = false\nbureau_par_jour = 0\n").expect("réglé");
+        assert!(!c.pilote.plan_auto && c.pilote.bureau_par_jour == 0);
         assert_eq!(Pilote::default(), parse("").expect("vide").pilote);
         assert!(parse("[agent]\npermission_mode = \"yolo\"").is_err());
         assert!(parse("[pilote]\nparallelisme = 0").is_err());

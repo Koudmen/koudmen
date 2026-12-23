@@ -646,7 +646,9 @@ async fn respond(request: Request, daemon: &Arc<Daemon>) -> Response {
             cols,
             rows,
         } => reply(
-            daemon.start_planning(&project_id, note, cols, rows).await,
+            daemon
+                .start_planning(&project_id, note, None, cols, rows)
+                .await,
             |session| Response::SessionCreated {
                 session: Box::new(session),
             },

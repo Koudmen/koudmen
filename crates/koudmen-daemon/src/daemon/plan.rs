@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use koudmen_box::config::{BoxConfig, Projet};
 use koudmen_git::tree;
-use koudmen_orchestrator::fiches::{self, BureauContext, Link};
+use koudmen_orchestrator::fiches::{self, BureauContext, Link, Need};
 use koudmen_proto::{Event, FREE_PROJECT, Fiche, FicheState, Plan, SessionSummary};
 
 use super::{AgentChoice, Daemon, Extra, Result, err};
@@ -19,7 +19,7 @@ use crate::pty::{lock, now};
 /// Dernière lecture du plan d'un projet : de quoi recalculer les états sans relire le dépôt.
 pub(super) struct PlanCache {
     pub(super) plan: Plan,
-    files: Vec<(String, String)>,
+    pub(super) files: Vec<(String, String)>,
     /// `koudmen.toml` de la branche de base.
     pub(super) config: BoxConfig,
 }
@@ -374,17 +374,19 @@ impl Daemon {
                 dest.display()
             ));
         }
-        if plan && let Err(e) = self.start_planning(&project.id, None, 120, 40).await {
+        if plan && let Err(e) = self.start_planning(&project.id, None, None, 120, 40).await {
             tracing::warn!(id = %project.id, "session bureau : {e}");
         }
         Ok(project)
     }
 
-    /// Lance la session bureau du projet (une seule à la fois).
+    /// Lance la session bureau du projet (une seule à la fois). `need` : ce que le pilote lui
+    /// demande ; elle travaille alors sans toi.
     pub async fn start_planning(
         self: &Arc<Self>,
         project_id: &str,
         note: Option<String>,
+        need: Option<&Need>,
         cols: u16,
         rows: u16,
     ) -> Result<SessionSummary> {
@@ -412,12 +414,22 @@ impl Daemon {
             .filter(|s| project.path.join(s).exists())
             .cloned()
             .collect();
+        let note = need
+            .map(|n| {
+                n.note(&plan.source, |id| {
+                    plan.fiche(id).map(|f| f.path.clone()).unwrap_or_default()
+                })
+            })
+            .or(note);
+        let title = need.map_or_else(|| "Plan".to_owned(), Need::title);
         let prompt = fiches::bureau_prompt(&BureauContext {
             sources: &sources,
             plan: &projet.plan,
             dir: &projet.fiches,
             existing: &plan.fiches,
             note: note.as_deref(),
+            alone: need.is_some(),
+            paths: &projet.chemins_bureau,
         });
         // Le plus fort des modèles de Claude Code, sauf réglage ; un autre agent garde le sien.
         let model = projet
@@ -437,7 +449,7 @@ impl Daemon {
         let s = self
             .create_session_with(
                 project_id,
-                "Plan",
+                &title,
                 Some(prompt),
                 None,
                 choice,

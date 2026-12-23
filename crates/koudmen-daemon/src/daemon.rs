@@ -29,6 +29,8 @@ pub type Result<T> = std::result::Result<T, String>;
 
 /// Refus d'ouvrir une PR quand l'agent a laissé du travail hors de ses commits.
 const NOT_COMMITTED: &str = "Des modifications ne sont pas commitées";
+/// Refus d'ouvrir une PR vide.
+const NO_COMMIT: &str = "Aucun commit par rapport à";
 
 /// Motifs d'arrêt dus au daemon, pas à l'utilisateur ni à l'agent.
 const INTERRUPTED: &str = "Interrompue : koudmend s'est arrêté. Reprends-la.";
@@ -2089,7 +2091,7 @@ impl Daemon {
                 let range = format!("{against}..HEAD");
                 if koudmen_git::git(&wt, &["rev-list", "--count", &range])? == "0" {
                     return Err(std::io::Error::other(format!(
-                        "Aucun commit par rapport à {against} : rien à proposer."
+                        "{NO_COMMIT} {against} : rien à proposer."
                     )));
                 }
                 let commits = koudmen_git::git(&wt, &["log", "--reverse", "--format=%B", &range])?;
@@ -3047,13 +3049,13 @@ mod tests {
 
         // Session bureau : une seule à la fois ; le lien survit à la relecture du dépôt.
         let b = d
-            .start_planning(&p.id, Some("ajoute un export".into()), 80, 24)
+            .start_planning(&p.id, Some("ajoute un export".into()), None, 80, 24)
             .await
             .expect("bureau");
         assert!(b.planning);
         assert!(b.prompt.unwrap_or_default().contains("ajoute un export"));
         let again = d
-            .start_planning(&p.id, None, 80, 24)
+            .start_planning(&p.id, None, None, 80, 24)
             .await
             .expect_err("déjà ouverte");
         assert!(again.contains(&b.id), "{again}");

@@ -536,6 +536,8 @@ pub enum PilotAction {
     },
     /// Demande des corrections : la session bureau en fait de nouvelles fiches.
     Correct { text: String },
+    /// Répond à la question d'une fiche : à son agent, ou au bureau pour une décision.
+    Answer { fiche: String, text: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -568,6 +570,9 @@ pub struct PilotQuestion {
     /// `PilotAction::Validate` y répond (la PR est alors mergée) ; sinon, réponds à l'agent.
     #[serde(default)]
     pub can_validate: bool,
+    /// Décision que le bureau te laisse : `PilotAction::Answer` y répond, sans session.
+    #[serde(default)]
+    pub decision: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

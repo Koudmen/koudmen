@@ -268,6 +268,7 @@ mod tests {
             fiche: "M2-03".into(),
             text: "Quel format ?".into(),
             can_validate: false,
+            decision: false,
         });
         let alert = pilot_alert(&before, &p).expect("alerte");
         assert_eq!(alert.0, "M2-03 a une question");

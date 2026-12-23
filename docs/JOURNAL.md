@@ -669,3 +669,18 @@
 - Deux défauts voisins corrigés : le pilote ne demandait pas la validation d'une fiche faite dont
   d'autres dépendent, et valider un jalon validait aussi les fiches retenues d'un autre jalon.
 - `pilot_chains_the_fiches` : A est sensible, retenue, puis validée par commentaire.
+
+## 2026-12-23 — 1.9, point 2 : bureau automatique
+
+- Décisions de Jessie : la PR « Plan » du bureau lancé par le pilote est mergée seule par défaut,
+  avec un réglage pour l'éviter ; la question d'une fiche bloquée passe par la consigne du bureau.
+- Modèle : `debloquer()`, `publier()` et `traiter_reponses()` du superviseur d'app-erp. Comme là-bas, le
+  stock compte toutes les fiches à faire, pas seulement celles dont les dépendances sont prêtes.
+- Trouvé en chemin : `changed_files` suivait les renommages, donc une PR qui renommait
+  `koudmen.toml` n'était pas retenue. Corrigé.
+- `pilot_chains_the_fiches` : C est bloquée, le bureau échoue une fois, puis laisse la décision ; la
+  réponse par commentaire repasse par lui, arrive dans la branche de C avec son code commencé, et une
+  PR du bureau qui sort du plan est retenue. Toujours avec un faux agent et un faux GitHub.
+- Vu en CI : le jalon s'annonçait « à valider » pendant qu'une décision était ouverte, ou juste après
+  sa réponse. Une décision ouverte retient maintenant son jalon, et un pas du pilote garde le même
+  état du bureau du début à la fin.

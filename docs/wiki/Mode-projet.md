@@ -184,6 +184,9 @@ tokens_par_jour = 5_000_000             # sans compter les lectures de cache
 essais_par_fiche = 3                    # corrections demandées à l'agent avant de t'appeler
 test = "npm test"                       # lancé par Koudmen avant d'ouvrir la PR
 tableau = true                          # 1.8 : tableau de bord sur GitHub (étape 7)
+seuil_fiches = 2                        # 1.9 : moins de fiches à faire, le bureau en écrit (0 : jamais)
+bureau_par_jour = 10                    # 1.9 : sessions bureau lancées par le pilote (0 : aucune)
+plan_auto = true                        # 1.9 : merge seul la PR « Plan » de ces sessions
 ```
 
 Ces réglages sont lus dans la **branche de base** : un agent ne peut pas les changer depuis sa
@@ -206,7 +209,8 @@ Il t'attend, et te le dit par une notification et dans la vue Plan :
 
 - à la dernière fiche d'un jalon, et sur une fiche marquée `arret: true` ou `sensible: oui` ;
 - sur une fiche déjà faite mais pas validée, quand d'autres l'attendent ;
-- quand un agent pose une question (fiche passée à `bloquee`) : « Répondre » ouvre sa session ;
+- quand une fiche demande une décision que le bureau ne peut pas prendre (voir plus bas) ;
+- quand un agent pose une question que le bureau n'a pas su traiter : « Répondre » ouvre sa session ;
 - quand une fiche a épuisé ses essais, ou quand le dépôt exige une approbation (`CODEOWNERS`) ;
 - quand une PR touche à ce qui protège le pilote : `koudmen.toml`, `.github/`, `.claude/`,
   `CODEOWNERS` ;
@@ -227,6 +231,36 @@ koudmend pilot pause                 # « on » pour reprendre, « off » pour a
 `test` est ignoré avec un bac à sable : Koudmen le lancerait hors du bac, avec du code écrit par
 l'agent. La CI décide alors.
 
+### Le bureau automatique — 1.9
+
+Le pilote lance lui-même la session bureau, une à la fois et à côté des fiches en cours :
+
+- **quand un agent est bloqué** (fiche passée à `bloquee`) : le bureau reçoit sa question et le nom de
+  sa branche, tranche d'après tes sources et écrit la réponse dans la fiche. Koudmen amène ensuite cette
+  réponse dans la branche de l'agent et relance la même session : le code commencé est gardé ;
+- **quand il reste moins de `seuil_fiches` fiches à faire** (prêtes ou en attente de leurs
+  dépendances) : il écrit les suivantes, dans l'ordre du plan. S'il n'a rien à publier, le pilote
+  attend que le plan avance avant de lui redemander.
+
+Personne n'est devant son terminal : une décision qui te revient passe la fiche à `en_attente`, avec les
+options et une recommandation. Réponds par « Répondre… » dans la vue Plan, `/repondre <fiche> <texte>`
+sur le tableau de bord, ou `koudmend pilot repondre <fiche> "<texte>"`. Le bureau reporte ta réponse, et
+l'agent repart.
+
+La PR « Plan » de ces sessions est mergée seule si la CI est verte et si elle :
+
+- ne touche que le plan, les fiches et les chemins que tu ajoutes, par exemple
+  `chemins_bureau = ["docs/decisions"]` dans `[projet]` ;
+- ne retire ni `sensible`, ni un point d'arrêt, ni une dépendance que tu dois encore valider ;
+- ne passe aucune fiche à `faite`, `relue` ou `validee`, et n'en retire aucune déjà faite.
+
+Sinon, elle t'attend (`koudmend pilot valider plan`). Avec `plan_auto = false`, elle t'attend toujours.
+Sans CI, aussi : rien ne l'a vérifiée.
+
+Contre les boucles : au plus `bureau_par_jour` lancements par jour, et deux essais pour la même question
+ou pour de nouvelles fiches ; ensuite, la question te revient. « Piloter » ou « Reprendre » remet les
+essais à zéro. Ta propre réponse passe toujours, même le plafond atteint.
+
 ## 6. Valider les jalons — 1.7
 
 À la fin d'un jalon, la vue Plan montre ses PR, leurs tokens et les questions en suspens. La
@@ -235,7 +269,7 @@ voir ([Premiers pas](Premiers-pas)). Puis :
 
 - **Valider** : la PR est mergée et le jalon suivant démarre (`koudmend pilot valider`) ;
 - **Corriger…** : décris ce qui ne va pas ; le bureau en fait de nouvelles fiches dans une PR
-  « Plan », à valider aussi (`koudmend pilot corriger "l'export oublie les archivés"`) ;
+  « Plan », mergée comme ci-dessus si le pilote est en marche (`koudmend pilot corriger "l'export oublie les archivés"`) ;
 - **Pause** ou **Arrêter** : tu reprends la main.
 
 Avec `validation = "chaque-fiche"`, chaque PR t'attend ; avec `"publication"`, seules les fiches
@@ -253,7 +287,7 @@ l'application GitHub :
 | `/pause`, `/reprise`, `/stop` | Met le pilote en pause, le relance, l'arrête |
 | `/valider`, `/valider <jalon ou fiche>` | Valide ce qui attend (la PR est mergée) |
 | `/corriger <texte>` | Demande des corrections (nouvelles fiches, PR « Plan ») |
-| texte libre | Réponse à la question en attente |
+| texte libre | Réponse à la question ou à la décision en attente |
 | `/repondre <fiche> <texte>` | Réponse à une question précise, s'il y en a plusieurs |
 
 Les commentaires sont relevés chaque minute. Un 👍 dit que l'ordre est suivi ; sinon Koudmen répond

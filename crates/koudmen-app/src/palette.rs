@@ -38,6 +38,8 @@ pub enum Action {
     Pilot(String, PilotAction),
     /// Décrire des corrections au bureau (nouvelles fiches).
     CorrectPlan(String),
+    /// Répondre à une décision que le bureau te laisse : projet, fiche.
+    AnswerFiche(String, String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

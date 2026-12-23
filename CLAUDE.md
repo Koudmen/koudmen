@@ -97,6 +97,12 @@ Protocole v11, sur une seule adresse TCP locale. Chaque connexion commence par
   autre compte ou modifiés sont ignorés. Fiche `publication:` : point d'arrêt d'office, tag calculé
   au lancement (`PilotState.versions`), release créée seulement si la fiche est dans les fiches
   **validées** de l'état du pilote.
+- **Bureau automatique, 1.9** (`pilot.rs`, « Bureau » ; `fiches::{Need, weakened, bureau_writes}`) : le
+  pilote lance `start_planning` avec un `Need` (réponse à une décision, question d'une fiche bloquée,
+  stock sous `seuil_fiches`), marqué dans `PilotState.bureau`. Essais comptés par objet
+  (`PilotState.tries`, deux au plus), plafond `bureau_par_jour`. Sa PR est mergée seule (`plan_auto`)
+  si `merge_plan` n'y trouve rien. La réponse arrive dans la branche bloquée par
+  `sync::merge_base_into`. Une décision (`PilotQuestion.decision`) se répond par `PilotAction::Answer`.
 - **Push par le daemon** (`koudmen_git::sync`) : au début de `refresh_pr`, si l'agent est au repos et
   que sa tête locale n'est pas celle de la PR, fetch, merge des commits distants, push sans force.
   Les consignes aux agents disent de commiter sans pousser.

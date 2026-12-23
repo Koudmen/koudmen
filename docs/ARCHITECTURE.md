@@ -395,6 +395,28 @@ Réalisé dans la 1.8, avec ces précisions :
 - La fiche de publication est à point d'arrêt d'office ; la release n'est créée que si la fiche est
   validée dans Koudmen ou par `/valider`, pas par un simple merge.
 
+#### 1.9 — Remplacer le pilote d'app-erp
+
+- **Fiches sensibles** : voir la 1.7, retenues dans tous les modes.
+- **Bureau automatique** (`pilot.rs`, « Bureau » ; règles dans `koudmen_orchestrator::fiches` : `Need`,
+  `weakened`, `bureau_writes`, `stock`). Trois demandes, dans cet ordre : ta réponse à une décision, la
+  question d'une fiche bloquée, le stock de fiches sous `seuil_fiches`. La session est marquée dans
+  `PilotState.bureau` avant son lancement, car ses permissions en dépendent ; un tour sans commit la
+  termine. Les essais sont comptés au lancement, par objet : la même question reposée est le même
+  objet, une nouvelle question en est un autre, et le plafond du jour borne le reste.
+- **Aller-retour d'une question** : elle est écrite dans la branche de la fiche, que le bureau ne voit pas
+  puisqu'il part de la base. Koudmen la met dans sa consigne avec le nom de la branche, lisible car les
+  worktrees partagent le dépôt local. La réponse est repérée dans Git (la base a changé la fiche depuis
+  le départ de la branche) : une fiche corrigée à la main débloque donc aussi l'agent. Koudmen fusionne
+  la base dans la branche en prenant sa version de la fiche ; en cas de conflit ailleurs, l'agent fait
+  la fusion.
+- **PR « Plan » mergée seule** (`[pilote].plan_auto`, oui par défaut) : seulement pour une session lancée
+  par le pilote, CI verte, chemins permis, aucun garde-fou affaibli. La comparaison se fait entre le
+  point de départ de la branche et sa tête, avec le format de la branche de base. Une session bureau à
+  laquelle tu écris redevient la tienne : sa PR t'attend.
+- **Limite connue** : rien ne détecte une fiche que le bureau aurait dû marquer `sensible` et qui ne l'est
+  pas ; sa consigne le lui demande.
+
 #### Règles qui tiennent
 
 - Les workers restent interactifs dans leur PTY (quota de l'abonnement) ; seuls le découpage et le
