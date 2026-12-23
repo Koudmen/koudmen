@@ -742,6 +742,14 @@
 - Compte dédié : PR 141 ouverte par lui, retenue (sensible), notification reçue sur le téléphone de
   Jessie, `/valider` sur le tableau de bord, puis PR mergée par le compte dédié 50 secondes plus tard.
 
+## 2026-12-23 — Ateliers parallèles
+
+- Jessie veut paralléliser app-erp comme avec son atelier iOS. Une seconde pile Docker ne tient pas sur
+  son Mac : le tri se fait donc par l'en-tête des fiches (`couche`, `pile`), avec un dossier par atelier.
+- La fiche suivante n'attend plus la CI de la précédente : c'était le plus gros temps mort de l'essai.
+- Défaut trouvé par le nouveau test : deux merges au même moment, le second refusé puis retenté dix
+  minutes plus tard. Un verrou les met en file.
+
 ## 2026-12-23 — Services de dev sur Mac, sans Docker
 
 - Demande de Jessie : lancer Koudmen sur Windows, Linux et macOS sans installer Docker. Linux et WSL2 n'en

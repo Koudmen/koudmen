@@ -99,6 +99,19 @@ impl Daemon {
         (links, planning)
     }
 
+    /// Atelier nommé (`[worktrees.ateliers]`) qui prend la fiche ; sinon, l'atelier principal.
+    pub(super) fn atelier_of(&self, project_id: &str, fiche: &str) -> Option<String> {
+        let plans = lock(&self.plans);
+        let c = plans.get(project_id)?;
+        let path = &c.plan.fiche(fiche)?.path;
+        let (_, text) = c.files.iter().find(|(p, _)| p == path)?;
+        let ateliers = &c.config.worktrees.ateliers;
+        ateliers
+            .iter()
+            .find(|(_, a)| fiches::header_matches(text, &a.si, &a.sauf))
+            .map(|(name, _)| name.clone())
+    }
+
     fn compute(&self, project_id: &str, c: &mut PlanCache) {
         let (links, planning) = self.plan_links(project_id);
         let validated = self.pilots.validated_fiches(project_id);

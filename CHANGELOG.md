@@ -11,6 +11,19 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
   puce Apple (macOS 26 ou plus) par le moteur de conteneurs d'Apple, que Koudmen télécharge et vérifie au
   premier service. Les autres Mac gardent un message clair. Le bac à sable de l'agent reste réservé à
   Linux et WSL2.
+- **Ateliers parallèles** : avec `[worktrees].fixes`, `[worktrees.ateliers.<nom>]` ajoute un worktree
+  fixe `<dépôt>-atelier-<nom>` pour les fiches dont l'en-tête correspond (`si`, `sauf`). Une fiche iOS
+  avance ainsi à côté d'une fiche backend, chacune dans son dossier.
+
+### Changé
+
+- Avec `[worktrees].fixes`, la fiche suivante démarre dès que la PR de la précédente est en CI, sans
+  attendre son merge. Si la CI échoue, l'agent revient dans son atelier avant toute fiche neuve.
+
+### Corrigé
+
+- Deux PR prêtes en même temps sont mergées l'une après l'autre : GitHub pouvait refuser la seconde,
+  retentée seulement dix minutes plus tard.
 
 ## [1.9.0] — 2026-12-23
 

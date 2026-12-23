@@ -148,6 +148,8 @@ pub(super) struct Pilots {
     pub(super) tableau_failed: std::sync::Mutex<HashMap<String, (u32, String)>>,
     /// Un seul changement d'occupant d'un worktree fixe à la fois.
     pub(super) slots: tokio::sync::Mutex<()>,
+    /// Un merge à la fois : GitHub refuse le second quand la base vient de bouger.
+    merges: tokio::sync::Mutex<()>,
 }
 
 impl Pilots {
@@ -159,6 +161,7 @@ impl Pilots {
         Self {
             states: std::sync::Mutex::new(states),
             slots: Default::default(),
+            merges: Default::default(),
             tableau_failed: Default::default(),
             run: Default::default(),
             shown: Default::default(),
@@ -814,6 +817,10 @@ impl Daemon {
         lock(&self.pilots.run).busy.insert(id.to_owned())
     }
 
+    pub(super) fn is_busy(&self, id: &str) -> bool {
+        lock(&self.pilots.run).busy.contains(id)
+    }
+
     pub(super) fn clear_busy(&self, id: &str) {
         lock(&self.pilots.run).busy.remove(id);
     }
@@ -856,9 +863,9 @@ impl Daemon {
         };
         self.update_pilot(project_id, |s| s.roll(today())).await;
         let mut config = self.base_config(project_id).unwrap_or_default();
-        let atelier = config.worktrees.fixes.then(|| self.slot(project_id, false));
-        if atelier.is_some() {
-            config.pilote.parallelisme = 1; // Un seul worktree pour les fiches.
+        let fixes = config.worktrees.fixes;
+        if fixes {
+            config.pilote.parallelisme = usize::MAX; // Les worktrees fixes sont la limite.
         }
         if !state.paused && now() > plan.read_at + PLAN_REFRESH_SECS {
             let (d, id) = (self.clone(), project_id.to_owned());
@@ -874,8 +881,10 @@ impl Daemon {
         }
 
         let mut active = 0;
+        // Worktrees où un agent travaille ou s'apprête à revenir.
+        let mut taken: HashSet<PathBuf> = HashSet::new();
         // Une session mise de côté a des corrections à faire : elle passe avant une fiche neuve.
-        let mut returning = false;
+        let mut returning: HashSet<PathBuf> = HashSet::new();
         let mut questions = unpublished;
         if config.pilote.tableau {
             questions.extend(self.tableau_problem(project_id));
@@ -897,9 +906,15 @@ impl Daemon {
                 Some(Situation::Active)
                     if s.state == SessionState::NeedsFix && worktree::is_parked(&s.worktree) =>
                 {
-                    returning = true;
+                    returning.extend(self.home(&s));
                 }
-                Some(Situation::Active) => active += 1,
+                Some(Situation::Active) => {
+                    active += 1;
+                    // En CI sans rien à faire, elle laissera la place.
+                    if s.state != SessionState::PrOpen || self.is_busy(&s.id) {
+                        taken.extend(self.home(&s));
+                    }
+                }
                 Some(Situation::Held { .. })
                     if s.state == SessionState::WaitingForUser
                         && lock(&self.pilots.run).blocked.contains_key(&s.id) =>
@@ -951,13 +966,16 @@ impl Daemon {
             .any(|n| matches!(n, Need::Blocked { .. } | Need::Answer { .. }));
         if !state.paused && resume_at.is_none() {
             for (s, fiche) in blocked {
+                let Ok(home) = self.home(&s) else { continue };
                 if active < config.pilote.parallelisme
+                    && !taken.contains(&home)
                     && fiche.missing.is_empty()
                     && self.reachable(&s).await.is_ok()
                     && self.answered(&s, fiche, &plan, &config).await
                 {
                     self.resume_blocked(&s, fiche, &plan);
                     active += 1;
+                    taken.insert(home);
                 }
             }
         }
@@ -1016,28 +1034,20 @@ impl Daemon {
             }
         }
         let mut detail = lock(&self.pilots.run).error.get(project_id).cloned();
-        // Worktree occupé ou pas propre : aucune fiche ne part, et le pilote dit pourquoi.
-        let mut place = !returning;
-        if let Some(slot) = &atelier
-            && place
-            && active == 0
-            && !ready.is_empty()
+        if !state.paused
+            && resume_at.is_none()
+            && capped.is_none()
+            && (fixes || returning.is_empty())
         {
-            let free = match slot {
-                Ok(slot) => self.slot_ready(slot, "").await,
-                Err(e) => Err(e.clone()),
-            };
-            if let Err(e) = free {
-                place = false;
-                detail = Some(e);
-            }
-        }
-        if !state.paused && resume_at.is_none() && capped.is_none() && place {
             let per_day = caps
                 .fiches_par_jour
                 .map_or(usize::MAX, |m| (m - today.fiches_today) as usize);
-            let free = caps.parallelisme.saturating_sub(active).min(per_day);
-            for id in ready.iter().take(free) {
+            let mut free = caps.parallelisme.saturating_sub(active).min(per_day);
+            let mut occupied = None;
+            for id in &ready {
+                if free == 0 {
+                    break;
+                }
                 if self.live_count() >= self.max_sessions() {
                     detail = Some(format!(
                         "limite de {} sessions actives atteinte",
@@ -1054,6 +1064,25 @@ impl Daemon {
                 if recent {
                     continue;
                 }
+                if fixes {
+                    let named = self.atelier_of(project_id, id);
+                    let slot = match self.slot(project_id, false, named.as_deref()) {
+                        Ok(slot) => slot,
+                        Err(e) => {
+                            occupied = Some(e);
+                            break;
+                        }
+                    };
+                    if returning.contains(&slot) || !taken.insert(slot.clone()) {
+                        continue;
+                    }
+                    // Occupé ou pas propre : aucune fiche n'y part, et le pilote dit pourquoi.
+                    if let Err(e) = self.slot_ready(&slot, "").await {
+                        occupied = Some(e);
+                        continue;
+                    }
+                }
+                free -= 1;
                 match self.start_fiche(project_id, id, 120, 40).await {
                     Ok(s) => {
                         tracing::info!(project = %project_id, fiche = %id, session = %s.id, "pilote : fiche lancée");
@@ -1070,6 +1099,9 @@ impl Daemon {
                         detail = Some(text);
                     }
                 }
+            }
+            if active == 0 && occupied.is_some() {
+                detail = occupied;
             }
         }
 
@@ -1144,7 +1176,7 @@ impl Daemon {
         } else if resume_at.is_some() {
             PilotStatus::Quota
         } else if active > 0
-            || returning
+            || !returning.is_empty()
             || bureau.is_some() && (unblocking || !to_validate && questions.is_empty())
         {
             PilotStatus::Running
@@ -1636,6 +1668,7 @@ impl Daemon {
                 }
                 return;
             }
+            let _one = d.pilots.merges.lock().await;
             if let Err(e) = d.merge(&id, method, Some(pr.head)).await {
                 d.hold(&id, format!("{title}, merge refusé : {e}"), false);
             }

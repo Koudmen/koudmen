@@ -422,6 +422,12 @@ Réalisé dans la 1.8, avec ces précisions :
   branche déplacée dans `.koudmen-worktrees/retenues/<slug>`, où sa PR reste suivie et mergeable. Une
   correction la ramène d'abord, parce que Claude Code ne reprend une conversation que depuis son
   dossier d'origine. Du travail non commité n'est jamais déplacé ni recouvert : le pilote attend.
+- **Ateliers** (1.10, `[worktrees.ateliers]`) : d'autres worktrees fixes, choisis par l'en-tête de la
+  fiche dans la branche de base (`atelier_of`, `fiches::header_matches`). La limite n'est plus un nombre
+  de fiches mais la place : `pilot_step` note les worktrees pris (`taken`) ou attendus par une
+  correction (`returning`). Une session en CI libère le sien une fois ses commits poussés et sa
+  relecture finie. Son atelier d'origine est retenu par le dossier d'attente
+  (`retenues-<nom>/<slug>`), sans rien ajouter à la base. Les merges passent un par un.
 - **Modèle et effort** : en-tête de la fiche, sinon `[agent]` de la branche de base (pour l'agent du
   projet seulement), sinon réglage de l'agent. Bureau : `modele_bureau`, `effort_bureau`.
 - **Compte dédié** (`[pilote].compte`, `koudmen_scm::gh_as`) : le jeton est demandé à

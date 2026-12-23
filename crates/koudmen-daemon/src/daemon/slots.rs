@@ -1,6 +1,6 @@
 //! Worktrees fixes (`[worktrees].fixes`) : un par acteur, à côté du dépôt (`<dépôt>-atelier`,
-//! `<dépôt>-bureau`), réutilisé d'une session à l'autre et jamais supprimé. Une session qui
-//! attend ta validation laisse la place : elle est mise de côté dans un worktree ordinaire, sans
+//! `<dépôt>-bureau`, `<dépôt>-atelier-<nom>`), réutilisé d'une session à l'autre et jamais supprimé.
+//! Une session qui attend la CI ou ta validation laisse la place : elle est mise de côté dans un worktree ordinaire, sans
 //! agent, et revient dans le sien si l'agent doit y retravailler (Claude Code ne reprend une
 //! conversation que depuis le dossier où elle a commencé).
 
@@ -11,9 +11,9 @@ use std::time::Duration;
 use koudmen_agents::TURN_NOTICE;
 use koudmen_box::config::Worktrees;
 use koudmen_git::worktree;
-use koudmen_proto::{FREE_PROJECT, SessionState, SessionSummary};
+use koudmen_proto::{FREE_PROJECT, ReviewStatus, SessionState, SessionSummary};
 
-use super::{Daemon, Result, err};
+use super::{Daemon, PR_CHECK, Result, err};
 use crate::pty::lock;
 
 impl Daemon {
@@ -28,15 +28,47 @@ impl Daemon {
         self.base_config(project_id).unwrap_or_default().worktrees
     }
 
-    /// Worktree fixe des sessions bureau (`planning`) ou de fiche du projet.
-    pub(super) fn slot(&self, project_id: &str, planning: bool) -> Result<PathBuf> {
+    /// Worktree fixe des sessions bureau (`planning`) ou de fiche du projet, dans l'atelier `named`.
+    pub(super) fn slot(
+        &self,
+        project_id: &str,
+        planning: bool,
+        named: Option<&str>,
+    ) -> Result<PathBuf> {
         let repo = self
             .projects()
             .into_iter()
             .find(|p| p.id == project_id)
             .ok_or_else(|| format!("projet inconnu : {project_id}"))?
             .path;
-        worktree::fixed_path(&repo, if planning { "bureau" } else { "atelier" }).map_err(err)
+        let actor = match named {
+            _ if planning => "bureau".to_owned(),
+            Some(name) => format!("atelier-{name}"),
+            None => "atelier".to_owned(),
+        };
+        worktree::fixed_path(&repo, &actor).map_err(err)
+    }
+
+    /// Worktree où travaille l'agent de la session, même mise de côté.
+    pub(super) fn home(&self, s: &SessionSummary) -> Result<PathBuf> {
+        match worktree::parked_from(&s.worktree) {
+            Some(from) => {
+                let named = Some(from).filter(|f| !f.is_empty());
+                self.slot(&s.project_id, s.planning, named)
+            }
+            None => Ok(s.worktree.clone()),
+        }
+    }
+
+    /// PR en CI, plus rien à faire pour l'agent : s'il faut corriger, il reviendra.
+    fn in_ci(&self, s: &SessionSummary) -> bool {
+        s.state == SessionState::PrOpen
+            && s.pr.is_some()
+            // Un relevé en cours pousse les commits, et le relecteur lit ce dossier.
+            && s.attention.as_deref() != Some(PR_CHECK)
+            && s.review
+                .as_ref()
+                .is_none_or(|r| r.status != ReviewStatus::Running)
     }
 
     fn occupant(&self, slot: &Path, except: &str) -> Option<SessionSummary> {
@@ -48,27 +80,41 @@ impl Daemon {
     /// Le worktree fixe peut-il accueillir une autre session que `except` ?
     pub(super) async fn slot_ready(&self, slot: &Path, except: &str) -> Result<()> {
         let occupant = self.occupant(slot, except);
-        if let Some(s) = &occupant
-            && !(s.state.is_terminal() || self.waits_for_you(s))
-        {
-            return Err(format!(
+        let busy = |s: &SessionSummary| {
+            format!(
                 "Le worktree {} est occupé par la session {}.",
                 slot.display(),
                 s.id
-            ));
+            )
+        };
+        let mut pushed = None;
+        if let Some(s) = &occupant {
+            let ci = self.in_ci(s);
+            if self.is_busy(&s.id) || !(s.state.is_terminal() || self.waits_for_you(s) || ci) {
+                return Err(busy(s));
+            }
+            // En CI, elle ne part qu'une fois tous ses commits sur GitHub.
+            pushed = s.pr.as_ref().filter(|_| ci).map(|p| p.head.clone());
         }
         let dir = slot.to_owned();
-        tokio::task::spawn_blocking(move || worktree::ensure_clean(&dir))
-            .await
-            .map_err(err)?
-            .map_err(|e| match occupant {
-                // Rien à faire pour toi : ce brouillon attend la suite de sa propre session.
-                Some(s) => format!(
-                    "La session {} garde la place : son travail n'est pas commité.",
-                    s.id
-                ),
-                None => err(e),
-            })
+        let (clean, head) = tokio::task::spawn_blocking(move || {
+            (worktree::ensure_clean(&dir), koudmen_git::sync::head(&dir))
+        })
+        .await
+        .map_err(err)?;
+        if let (Some(s), Some(pushed)) = (&occupant, pushed)
+            && head.ok() != Some(pushed)
+        {
+            return Err(busy(s));
+        }
+        clean.map_err(|e| match occupant {
+            // Rien à faire pour toi : ce brouillon attend la suite de sa propre session.
+            Some(s) => format!(
+                "La session {} garde la place : son travail n'est pas commité.",
+                s.id
+            ),
+            None => err(e),
+        })
     }
 
     /// Met de côté la session qui occupe le worktree fixe, si elle n'y travaille plus.
@@ -129,7 +175,7 @@ impl Daemon {
             return Ok(());
         }
         let _one = self.pilots.slots.lock().await;
-        let slot = self.slot(&s.project_id, s.planning)?;
+        let slot = self.home(&s)?;
         self.free_slot(&slot, id).await?;
         self.kill_shells(id);
         let repo = self.project(&s.project_id).await?.path;
@@ -147,8 +193,7 @@ impl Daemon {
             return Ok(());
         }
         self.check_capacity()?;
-        let slot = self.slot(&s.project_id, s.planning)?;
-        self.slot_ready(&slot, &s.id).await
+        self.slot_ready(&self.home(s)?, &s.id).await
     }
 
     /// Écrit à l'agent, après l'avoir ramené dans son worktree s'il était mis de côté.
@@ -211,7 +256,7 @@ impl Daemon {
                 .set_state(&s.id, SessionState::WaitingForUser, why)
                 .await;
         }
-        let why = Some("Relevé de la PR…".to_owned());
+        let why = Some(PR_CHECK.to_owned());
         self.set_state(&s.id, SessionState::PrOpen, why).await;
         if let Err(e) = self.refresh_pr(&s.id).await {
             tracing::warn!(id = %s.id, "relevé de la PR : {e}");

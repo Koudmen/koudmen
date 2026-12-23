@@ -28,6 +28,8 @@ mod tableau;
 
 pub type Result<T> = std::result::Result<T, String>;
 
+/// Fin de tour avec une PR : Koudmen pousse les commits et relit son état.
+const PR_CHECK: &str = "Relevé de la PR…";
 /// Refus d'ouvrir une PR quand l'agent a laissé du travail hors de ses commits.
 const NOT_COMMITTED: &str = "Des modifications ne sont pas commitées";
 /// Refus d'ouvrir une PR vide.
@@ -748,10 +750,17 @@ impl Daemon {
         let b = extra.start.clone().unwrap_or_else(|| base.clone());
         let free = project.id == FREE_PROJECT;
         let trees = self.worktree_config(project_id).await;
+        let mut prepare = true;
         // Pris jusqu'à ce que la session soit enregistrée : deux ne se partagent pas la place.
         let _one = self.pilots.slots.lock().await;
         let slot = if trees.fixes && (extra.fiche.is_some() || extra.planning) {
-            let slot = self.slot(project_id, extra.planning)?;
+            let named = extra
+                .fiche
+                .as_deref()
+                .and_then(|f| self.atelier_of(project_id, f));
+            // La préparation vise l'atelier principal : une pile n'a qu'un dossier.
+            prepare &= named.is_none();
+            let slot = self.slot(project_id, extra.planning, named.as_deref())?;
             self.free_slot(&slot, "").await?;
             Some(slot)
         } else {
@@ -810,7 +819,10 @@ impl Daemon {
         // Jamais pour le bureau, qui n'écrit que des fiches ; ni, avec `fixes`, hors du worktree
         // de l'atelier : une pile au nom fixe s'attacherait à un autre dossier.
         let command = trees.preparation.filter(|c| {
-            !c.trim().is_empty() && !extra.planning && (!trees.fixes || extra.fiche.is_some())
+            prepare
+                && !c.trim().is_empty()
+                && !extra.planning
+                && (!trees.fixes || extra.fiche.is_some())
         });
         let preparing =
             !box_config.services.is_empty() || box_config.sandbox.is_some() || command.is_some();
@@ -1608,7 +1620,7 @@ impl Daemon {
         let turn_over = event == "Stop"
             || event == "Notification" && message.is_some_and(koudmen_agents::is_idle_notice);
         if turn_over && has_pr {
-            self.set_state(id, SessionState::PrOpen, Some("Relevé de la PR…".into()))
+            self.set_state(id, SessionState::PrOpen, Some(PR_CHECK.into()))
                 .await;
             let (d, id) = (self.clone(), id.to_owned());
             tokio::spawn(async move {
