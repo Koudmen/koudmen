@@ -1817,10 +1817,10 @@ fn pilot_chains_the_fiches() {
     use koudmen_proto::{PilotAction, PilotStatus, Plan};
     let (d, root, repo) = pilot_world(
         "pilote",
-        "[projet]\nfusion = \"merge\"\n\n[agent]\ncommandes = [\"make *\"]\n\n[pilote]\ntableau = true\nseuil_fiches = 1\n",
+        "[projet]\nfusion = \"merge\"\neffort_bureau = \"high\"\n\n[agent]\ncommandes = [\"make *\"]\nmodele = \"haiku\"\neffort = \"low\"\n\n[pilote]\ntableau = true\nseuil_fiches = 1\n",
         &[
             ("A", "M1", "", "sensible: oui\n"),
-            ("B", "M1", "A", ""),
+            ("B", "M1", "A", "effort: medium\n"),
             ("C", "M1", "B", ""),
             ("D", "M2", "C", "publication: oui\n"),
         ],
@@ -2007,6 +2007,14 @@ fn pilot_chains_the_fiches() {
     let args = log("claude.log");
     assert!(args.contains("--permission-mode acceptEdits"), "{args}");
     assert!(args.contains("Bash(make *)") && args.contains("Bash(git push *)"));
+    // Modèle et effort : ceux du projet, sauf si la fiche en demande d'autres.
+    for wanted in [
+        "--model haiku --effort low",
+        "--model haiku --effort medium",
+        "--model opus --effort high",
+    ] {
+        assert!(args.contains(wanted), "{wanted} : {args}");
+    }
     let messages = log("messages.log");
     for m in [
         "Personne n'est devant",

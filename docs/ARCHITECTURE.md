@@ -422,6 +422,8 @@ Réalisé dans la 1.8, avec ces précisions :
   branche déplacée dans `.koudmen-worktrees/retenues/<slug>`, où sa PR reste suivie et mergeable. Une
   correction la ramène d'abord, parce que Claude Code ne reprend une conversation que depuis son
   dossier d'origine. Du travail non commité n'est jamais déplacé ni recouvert : le pilote attend.
+- **Modèle et effort** : en-tête de la fiche, sinon `[agent]` de la branche de base (pour l'agent du
+  projet seulement), sinon réglage de l'agent. Bureau : `modele_bureau`, `effort_bureau`.
 - **Limite connue** : rien ne détecte une fiche que le bureau aurait dû marquer `sensible` et qui ne l'est
   pas ; sa consigne le lui demande.
 

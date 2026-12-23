@@ -698,3 +698,8 @@
   session. Il pousse maintenant la branche nommée et refuse un worktree qui en a changé.
 - Test `fixed_worktree_serves_one_fiche_after_another` : PR retenue, fiche suivante dans le même
   dossier, CI cassée pendant l'attente, retour, validation. Pas encore essayé avec Docker.
+
+## 2026-12-23 — 1.9, point 5 : modèle et effort
+
+- `[agent].modele`, `[agent].effort` et `[projet].effort_bureau`. Les fiches d'app-erp ont toutes un
+  modèle et aucune un effort : il suffira de `effort = "medium"`.
