@@ -5,6 +5,11 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+## [1.11.0] — 2026-12-23
+
+Les services de dev d'un projet tournent sur Mac sans Docker, et les mises à jour remplacent bien
+l'ancien daemon.
+
 ### Ajouté
 
 - **Services de dev sur Mac, sans Docker** : PostgreSQL, Redis… de `koudmen.toml` tournent sur les Mac à
