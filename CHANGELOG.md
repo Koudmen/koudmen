@@ -12,6 +12,12 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
   premier service. Les autres Mac gardent un message clair. Le bac à sable de l'agent reste réservé à
   Linux et WSL2.
 
+### Corrigé
+
+- Un daemon lancé par l'application pouvait ignorer la demande d'arrêt : après une mise à jour,
+  l'ancien restait en place. Il l'accepte toujours, et `koudmend restart` force l'arrêt d'un ancien
+  daemon qui ne répond pas après 20 secondes.
+
 ## [1.10.0] — 2026-12-23
 
 Mode projet, 1.10 : plusieurs fiches de front, chacune dans son atelier, sans attendre la CI.
