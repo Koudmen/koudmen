@@ -1,11 +1,31 @@
 # Services et bac à sable
 
-**Linux et WSL2 seulement.** Koudmen lance des conteneurs OCI rootless lui-même (bibliothèque du
-runtime youki), sans Docker. Sous macOS, ces réglages sont ignorés avec un message.
+Koudmen lance lui-même des conteneurs OCI, **sans Docker** :
+
+| Système | Services de dev | Bac à sable de l'agent |
+| --- | --- | --- |
+| Linux, Windows (WSL2) | oui, rootless (bibliothèque du runtime youki) | oui |
+| Mac à puce Apple, macOS 26 ou plus | oui (à partir de la 1.11), par le moteur de conteneurs d'Apple | pas encore |
+| Mac Intel, ou macOS plus ancien | non | non |
+
+Là où un réglage n'est pas pris en charge, il est ignoré avec un message, et l'agent démarre.
 
 Tout se déclare dans un `koudmen.toml` **versionné à la racine du dépôt**.
 
 ## Prérequis
+
+### Mac
+
+Rien à installer. Au premier service, Koudmen télécharge le
+[moteur de conteneurs d'Apple](https://github.com/apple/container) (environ 170 Mo), vérifie son
+empreinte et le range dans son dossier de données, sans mot de passe administrateur. Le moteur
+télécharge ensuite un noyau Linux. Compte environ 500 Mo de disque pour le moteur, plus les images. S'il est déjà installé sur ton Mac, Koudmen se sert de celui-là.
+
+Chaque service tourne dans sa propre petite machine virtuelle (1 Go de mémoire au plus), et n'est
+publié que sur `127.0.0.1`. Le moteur reste en veille quand les services sont arrêtés ; il s'arrête
+avec le Mac.
+
+### Linux et WSL2
 
 ```sh
 sudo apt install uidmap
@@ -43,12 +63,12 @@ scope = "projet"     # un seul Redis partagé par toutes les sessions du projet
 La session démarre en « Préparation » : images tirées (en cache sous
 `<data_dir>/box/images`), services lancés et attendus sur leur port. L'agent part ensuite avec
 `DATABASE_URL`, `REDIS_URL` et `<NOM>_PORT`. Les terminaux de la session reçoivent les mêmes
-variables. Les données vivent dans `<data_dir>/box/volumes/` ; les services s'arrêtent quand la
+variables. Les données vivent dans `<data_dir>/box/volumes/` (sur Mac, dans un volume du moteur) ; les services s'arrêtent quand la
 session se termine.
 
 ## Bac à sable de l'agent
 
-Pour que l'agent ne voie que son worktree :
+**Linux et WSL2 seulement.** Pour que l'agent ne voie que son worktree :
 
 ```toml
 [sandbox]
@@ -66,5 +86,6 @@ Les terminaux « Terminal N » de la session, eux, restent sur l'hôte.
 
 ## Limites actuelles
 
-- Réseau de l'hôte (pas encore de réseau isolé par `pasta`) ; pas de seccomp.
-- Couches d'image aplaties, sans overlay.
+- Linux et WSL2 : réseau de l'hôte (pas encore de réseau isolé par `pasta`), pas de seccomp, couches
+  d'image aplaties, sans overlay.
+- Mac : pas de bac à sable pour l'agent. Il lui faut un `claude` pour Linux et sa propre connexion.

@@ -2927,6 +2927,8 @@ impl Koudmen {
             } => (*containers, host.clone()),
             _ => (false, "daemon injoignable".to_owned()),
         };
+        // Le daemon peut tourner sur une autre machine que l'interface : c'est son hôte qui compte.
+        let mac = host.starts_with("macOS");
         // Un conteneur partagé apparaît dans plusieurs sessions : une ligne par conteneur.
         let mut services: Vec<(&ServiceInfo, String)> = Vec::new();
         for s in &self.sessions {
@@ -3133,22 +3135,39 @@ impl Koudmen {
                     .gap_3()
                     .child(tile(
                         "Runtime",
-                        if supported {
-                            "libcontainer · rootless".into()
-                        } else {
-                            "indisponible ici".into()
+                        match (supported, mac) {
+                            (false, _) => "indisponible ici".into(),
+                            (true, true) => "moteur d'Apple".into(),
+                            (true, false) => "libcontainer · rootless".into(),
                         },
-                        if supported {
-                            "cgroups v2 · utilisateur non root"
-                        } else {
-                            "Linux et WSL2 seulement"
+                        match (supported, mac) {
+                            (false, true) => "puce Apple et macOS 26 ou plus requis",
+                            (false, false) => "Linux, WSL2 et macOS seulement",
+                            (true, true) => "une petite machine virtuelle par service",
+                            (true, false) => "cgroups v2 · utilisateur non root",
                         },
                     ))
-                    .child(tile("Hôte", host, "uid subordonnés (newuidmap)"))
+                    .child(tile(
+                        "Hôte",
+                        host,
+                        if mac {
+                            "bac à sable de l'agent : pas encore"
+                        } else {
+                            "uid subordonnés (newuidmap)"
+                        },
+                    ))
                     .child(tile(
                         "Réseau",
-                        "hôte · un port libre par service".into(),
-                        "isolation réseau à venir",
+                        if mac {
+                            "isolé · un port publié par service".into()
+                        } else {
+                            "hôte · un port libre par service".into()
+                        },
+                        if mac {
+                            "publié sur 127.0.0.1 seulement"
+                        } else {
+                            "isolation réseau à venir"
+                        },
                     ))
                     .child(tile(
                         "En marche",

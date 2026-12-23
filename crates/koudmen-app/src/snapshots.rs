@@ -563,6 +563,12 @@ fn snapshots() {
         k.open_switch_agent("devis-export".into(), window, cx);
     });
     capture("9-conteneurs", |k, _, _| k.view = View::Containers);
+    capture("9-conteneurs-mac", |k, _, _| {
+        k.view = View::Containers;
+        if let ConnState::Connected { host, .. } = &mut k.conn {
+            *host = "macOS 27.2".into();
+        }
+    });
     capture("6-commentaire", |k, window, cx| {
         k.view = View::Session;
         k.open_comment(

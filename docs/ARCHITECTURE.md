@@ -84,7 +84,7 @@ image = "redis:7"
 
 - **Linux** : natif.
 - **Windows** : le daemon tourne dans WSL2, qui fournit le noyau Linux ; l’interface Windows lui parle en TCP local. C’est déjà là que vivent tes projets, donc aucun aller-retour de fichiers.
-- **macOS** : pas de noyau Linux ; v1 sans conteneurs, v2 via une VM légère (framework Virtualization d’Apple).
+- **macOS** : pas de noyau Linux ; services de dev par le moteur de conteneurs d’Apple (`container`, une VM légère par conteneur), téléchargé au premier service ; puce Apple et macOS 26 requis. Bac à sable de l’agent : pas encore (il faut un `claude` et un `koudmend` pour Linux, et la connexion de Claude Code est dans le trousseau du Mac).
 
 ### Limites assumées
 

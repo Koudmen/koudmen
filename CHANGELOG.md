@@ -5,6 +5,13 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+### Ajouté
+
+- **Services de dev sur Mac, sans Docker** : PostgreSQL, Redis… de `koudmen.toml` tournent sur les Mac à
+  puce Apple (macOS 26 ou plus) par le moteur de conteneurs d'Apple, que Koudmen télécharge et vérifie au
+  premier service. Les autres Mac gardent un message clair. Le bac à sable de l'agent reste réservé à
+  Linux et WSL2.
+
 ### Corrigé
 
 - Un daemon lancé par l'application pouvait ignorer la demande d'arrêt : après une mise à jour,

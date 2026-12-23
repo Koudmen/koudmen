@@ -158,7 +158,7 @@ impl Daemon {
                 Ok(text) => match koudmen_box::config::parse(&text) {
                     Ok(c) => {
                         if c.agent.permission_mode.as_deref() == Some("bypassPermissions")
-                            && (c.sandbox.is_none() || !koudmen_box::supported())
+                            && (c.sandbox.is_none() || !koudmen_box::sandbox_supported())
                         {
                             warnings.push(
                                 "[agent] bypassPermissions demande un bac à sable (Linux ou \
