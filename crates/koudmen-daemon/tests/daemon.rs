@@ -1753,6 +1753,18 @@ done
         ("C", "Date courte ou ISO ? Je recommande ISO.", false)
     );
     assert!(merged(3), "PR du plan pas mergée");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !std::fs::read_to_string(root.join("annonces.log"))
+        .is_ok_and(|t| t.contains("Je recommande ISO."))
+    {
+        assert!(Instant::now() < deadline, "décision pas annoncée");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // Plusieurs pas du pilote plus tard, le jalon n'est toujours pas proposé à la validation.
+    std::thread::sleep(Duration::from_secs(5));
+    let plan = wait("décision ouverte", &|_| true);
+    assert_eq!(plan.pilot.awaiting, None, "{:?}", plan.pilot);
+    assert_eq!(plan.pilot.status, PilotStatus::Question);
     let bureaus = |what: &str| {
         std::fs::read_to_string(root.join("claude.log"))
             .unwrap_or_default()

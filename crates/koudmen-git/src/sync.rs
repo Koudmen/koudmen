@@ -131,6 +131,7 @@ mod tests {
         let repo = temp_repo("reponse");
         git(&repo, &["config", "user.name", "t"]).expect("nom");
         git(&repo, &["config", "user.email", "t@t"]).expect("email");
+        git(&repo, &["config", "core.autocrlf", "false"]).expect("fins de ligne");
         let write = |f: &str, t: &str| std::fs::write(repo.join(f), t).expect("écriture");
         let read = |f: &str| std::fs::read_to_string(repo.join(f)).expect("lecture");
         let save = |m: &str| {

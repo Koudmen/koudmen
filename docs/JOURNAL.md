@@ -681,3 +681,6 @@
 - `pilot_chains_the_fiches` : C est bloquée, le bureau échoue une fois, puis laisse la décision ; la
   réponse par commentaire repasse par lui, arrive dans la branche de C avec son code commencé, et une
   PR du bureau qui sort du plan est retenue. Toujours avec un faux agent et un faux GitHub.
+- Vu en CI : le jalon s'annonçait « à valider » pendant qu'une décision était ouverte, ou juste après
+  sa réponse. Une décision ouverte retient maintenant son jalon, et un pas du pilote garde le même
+  état du bureau du début à la fin.

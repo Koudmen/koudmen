@@ -876,17 +876,12 @@ impl Daemon {
         let (bureau_busy, question) = self.bureau_step(project_id, &plan, &config, &state).await;
         questions.extend(question);
         let mut needs = self
-            .bureau_needs(&plan, &config, &blocked, &mut questions)
+            .bureau_needs(&plan, &config, &state, &blocked, &mut questions)
             .await;
         // Une question que le bureau traite, ou va traiter : ce n'est pas encore à toi.
         let unblocking = needs
             .iter()
-            .chain(
-                self.pilot_state(project_id)
-                    .bureau
-                    .as_ref()
-                    .map(|b| &b.need),
-            )
+            .chain(state.bureau.as_ref().map(|b| &b.need))
             .any(|n| matches!(n, Need::Blocked { .. } | Need::Answer { .. }));
         if !state.paused && resume_at.is_none() {
             for (s, fiche) in blocked {
@@ -1014,9 +1009,17 @@ impl Daemon {
         }
 
         // Jalon à valider : rien d'autre n'avance, et tout ce qui reste attend ta validation.
+        // Sauf une décision ouverte : le jalon n'est pas fini tant que tu n'as pas répondu.
+        let undecided = |name: &str| {
+            questions
+                .iter()
+                .filter(|q| q.decision)
+                .filter_map(|q| plan.fiche(&q.fiche))
+                .any(|f| pilote::milestone_of(f) == name)
+        };
         let mut awaiting = None;
         match &step.gate {
-            Gate::Milestone { name, detail: d } if !unblocking => {
+            Gate::Milestone { name, detail: d } if !unblocking && !undecided(name) => {
                 awaiting = Some(name.clone());
                 detail = Some(d.clone());
             }
@@ -1539,10 +1542,12 @@ impl Daemon {
         self: &Arc<Self>,
         plan: &Plan,
         config: &BoxConfig,
+        // Lu avant `plan` : un bureau absent d'ici a déjà son résultat dans le plan. Relu
+        // maintenant, il pourrait avoir fini entre-temps, et sa question reviendrait vers toi.
+        state: &PilotState,
         blocked: &[(SessionSummary, &Fiche)],
         questions: &mut Vec<PilotQuestion>,
     ) -> Vec<Need> {
-        let state = self.pilot_state(&plan.project_id);
         let caps = &config.pilote;
         let format = config.projet.clone().unwrap_or_default().format;
         let working = state.bureau.as_ref().map(|b| b.need.object());
