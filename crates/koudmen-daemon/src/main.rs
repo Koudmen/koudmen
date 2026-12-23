@@ -164,6 +164,14 @@ fn main() -> std::process::ExitCode {
         Mode::Cli(args) => return cli::run(args),
         Mode::Serve(config) => config,
     };
+    // Lancé par une application de bureau, le daemon peut hériter de signaux bloqués : il ne
+    // s'arrêterait plus, et une mise à jour laisserait l'ancien en place.
+    #[cfg(unix)]
+    {
+        use nix::sys::signal::{SigSet, Signal};
+        let stop: SigSet = [Signal::SIGTERM, Signal::SIGINT].into_iter().collect();
+        let _ = stop.thread_unblock();
+    }
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .init();

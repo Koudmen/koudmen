@@ -978,8 +978,13 @@ fn restart(addr: &str) -> Result<(), String> {
         let mut args = vec!["--addr".to_owned(), addr.to_owned()];
         if let Some((pid, old)) = running_daemon(addr)? {
             args = old;
-            kill(nix::unistd::Pid::from_raw(pid), Signal::SIGTERM).map_err(err)?;
-            if !wait_listening(addr, false)? {
+            let old = nix::unistd::Pid::from_raw(pid);
+            kill(old, Signal::SIGTERM).map_err(err)?;
+            // Jusqu'à la 1.10, un daemon lancé par l'application pouvait ignorer SIGTERM. Ses
+            // sessions sont en base : elles reprennent comme après une coupure.
+            if !wait_listening(addr, false)?
+                && (kill(old, Signal::SIGKILL).is_err() || !wait_listening(addr, false)?)
+            {
                 return Err(format!("l'ancien koudmend (pid {pid}) ne s'arrête pas"));
             }
         } else if listening(addr)? {
