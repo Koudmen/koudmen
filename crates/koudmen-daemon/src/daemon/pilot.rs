@@ -1354,6 +1354,12 @@ impl Daemon {
             }
             return;
         }
+        // Il attend la réponse à sa question : lui dire de continuer le ferait trancher seul.
+        if let Some((Status::Blocked | Status::AwaitingDecision, _)) =
+            self.committed_fiche(id).await
+        {
+            return;
+        }
         let generation = lock(&self.sessions).get(id).map(|e| e.generation);
         if let Some(g) = generation {
             self.type_prompt_when_ready(id, g, CONTINUE).await;
