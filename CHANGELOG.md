@@ -5,6 +5,21 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+## [1.11.1] — 2026-12-23
+
+Les mises à jour vont jusqu'au bout : l'ancien daemon est signalé et se remplace d'un clic.
+
+### Ajouté
+
+- Koudmen cherche une nouvelle version toutes les heures, et plus seulement à son lancement.
+
+### Corrigé
+
+- Après une mise à jour, l'ancien koudmend pouvait rester en place sans rien signaler. La barre d'état
+  propose de le redémarrer dès que sa version est plus ancienne que celle de Koudmen.
+- Sur Mac, `koudmend restart` passe par le service launchd `io.github.koudmen.koudmend` quand il existe,
+  au lieu de lancer un daemon hors du service.
+
 ## [1.11.0] — 2026-12-23
 
 Les services de dev d'un projet tournent sur Mac sans Docker, et les mises à jour remplacent bien

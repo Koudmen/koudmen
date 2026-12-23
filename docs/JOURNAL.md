@@ -764,3 +764,13 @@
   prêt en moins de 40 s, téléchargements compris ; un PostgreSQL occupe environ 500 Mo de mémoire.
 - Défauts trouvés et corrigés : le moteur tirait l'image pour huit architectures (4 Go au lieu de 0,7) ;
   PostgreSQL ne s'arrêtait pas tant qu'un client restait connecté.
+
+## 2026-12-23 — L'ancien daemon après une mise à jour
+
+- Jessie installe la 1.11.0 et Koudmen semble rester en 1.10 : l'interface est à jour, le daemon non. Elle
+  ne proposait de le redémarrer que si le protocole changeait, ce qui n'arrive pas à chaque version.
+- Choix : comparer les versions et le signaler dans la barre d'état, sans redémarrer d'office, car cela
+  interrompt les agents.
+- `koudmend restart` sortait le daemon de son service launchd. Il passe maintenant par `launchctl
+  kickstart -k`. Essai réel avec un service à part : même service, nouveau processus, anti-veille gardé.
+- Laissé de côté : installer ce service depuis Koudmen (`koudmend service install` reste réservé à Linux).

@@ -77,6 +77,14 @@ pub fn is_newer(release: &Release, current: &str) -> bool {
     semver::Version::parse(current).is_ok_and(|c| release.version > c)
 }
 
+/// `version` est antérieure à `current` ; une version illisible ne l'est pas.
+pub fn is_older(version: &str, current: &str) -> bool {
+    matches!(
+        (semver::Version::parse(version), semver::Version::parse(current)),
+        (Ok(v), Ok(c)) if v < c
+    )
+}
+
 /// Fichier de la release pour cette plateforme (installeur de l'interface), s'il y en a un.
 pub fn app_asset(release: &Release) -> Option<&(String, String)> {
     let suffix = if cfg!(windows) {
@@ -159,6 +167,10 @@ mod tests {
         assert!(!is_newer(&r, "2.0.0"));
         assert!(app_asset(&r).is_some_and(|(n, _)| n.contains("1.2.0")));
         assert!(parse_release("{}").is_err());
+        assert!(is_older("1.9.0", "1.10.0"));
+        assert!(!is_older("1.10.0", "1.10.0"));
+        assert!(!is_older("1.11.0", "1.10.0"));
+        assert!(!is_older("?", "1.10.0"));
     }
 
     #[test]
