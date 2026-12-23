@@ -54,6 +54,8 @@ par le bureau. La publication d'une version par Koudmen n'a, elle, été testée
   reprise quand le pilote est en marche, comme une session de fiche. Elle restait arrêtée.
 - Après un redémarrage du daemon, un agent qui attend la réponse à sa question n'est plus relancé par
   « Continue » : il tranchait seul.
+- Un agent relancé par le pilote et qui finit dans la même seconde n'attend plus dix minutes avant que
+  sa PR soit ouverte.
 - Un plugin de langage proposé par Claude Code n'est plus pris pour une question : l'agent continue
   pendant ce temps.
 - Une PR qui **renomme** un fichier protégé (`koudmen.toml`, `.github/`…) attend maintenant ta

@@ -1448,6 +1448,9 @@ impl Daemon {
             self.hold(id, format!("{why} (après {} relances)", s.fixes), false);
         } else if let Err(e) = self.tell(id, text).await {
             self.hold(id, format!("{why} ; relance impossible : {e}"), false);
+        } else {
+            // Un tour se reconnaît à sa seconde de fin : le prochain peut finir dans la même.
+            lock(&self.pilots.run).tried.remove(id);
         }
     }
 
