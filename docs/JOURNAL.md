@@ -728,3 +728,14 @@
 - Remarque de Jessie pendant l'essai : avec un seul compte, on valide ses propres PR. Le réglage devient
   `[pilote].compte` et couvre les PR. Une application GitHub « Koudmen » (badge bot) serait plus propre
   pour d'autres utilisateurs ; elle demande une clé privée et une installation par organisation.
+
+## 2026-12-23 — 1.9 : essai réel sur app-erp
+
+- Vrai Claude Code, vrai GitHub, pilote d'app-erp en pause, daemon isolé. M00-L03-07b : faite en quatre
+  minutes, CI verte, PR mergée seule. `/valider` lu sur le tableau de bord. M00-L02-26d4a : blocage
+  demandé à l'agent, qui a trouvé une contradiction réelle dans sa fiche ; le bureau a tranché d'après
+  `docs/`, sa PR a été mergée seule, la réponse est revenue à l'agent avec son code non commité intact.
+- Défauts trouvés et corrigés : après un redémarrage du daemon, un agent bloqué recevait « Continue » et
+  tranchait seul ; un encart de Claude Code (plugin de langage) passait pour une question ; le motif
+  affiché demandait de commiter le brouillon d'une fiche qui attend sa réponse.
+- `koudmen.toml` changé sur GitHub n'est vu qu'au `git fetch` suivant (cinq minutes au plus).
