@@ -1434,7 +1434,7 @@ impl Daemon {
         // Bac à sable de l'agent : son image doit être là avant le lancement.
         let mut sandbox = None;
         if let Some(sbx) = box_config.sandbox {
-            if koudmen_box::supported() {
+            if koudmen_box::sandbox_supported() {
                 let why = format!("Préparation du bac à sable ({})…", sbx.image);
                 self.set_state(id, SessionState::Preparing, Some(why)).await;
                 match self.services.image(&sbx.image).await {
@@ -1451,10 +1451,7 @@ impl Daemon {
                     }
                 }
             } else {
-                note = Some(
-                    "Bac à sable ignoré : conteneurs disponibles sous Linux et WSL2 seulement"
-                        .into(),
-                );
+                note = Some("Bac à sable ignoré : Linux et WSL2 seulement".into());
             }
         }
         if let Some(e) = lock(&self.sessions).get_mut(id) {

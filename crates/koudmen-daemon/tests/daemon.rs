@@ -1093,8 +1093,8 @@ fn orchestrator_plans_and_schedules_tasks() {
 }
 
 /// Vrais conteneurs : `cargo test -p koudmen-daemon --test daemon services -- --ignored`
-/// (Linux, réseau, uidmap et plages subordonnées, cgroup délégué).
-#[cfg(target_os = "linux")]
+/// (réseau ; sous Linux : uidmap, plages subordonnées, cgroup délégué ; sur Mac : puce Apple, macOS 26).
+#[cfg(unix)]
 #[test]
 #[ignore = "conteneurs réels"]
 fn services_start_before_the_agent_and_stop_with_it() {
@@ -1125,6 +1125,11 @@ fn services_start_before_the_agent_and_stop_with_it() {
     );
     let mut cmd = d.connect();
     let mut events = subscribe(&d);
+    // Premier tirage de l'image et, sur Mac, installation du moteur d'Apple.
+    events
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(180)))
+        .expect("délai");
     let project = add_project(&mut cmd, &repo);
     let s = create(&mut cmd, &project, "Avec Redis");
     assert_eq!(s.state, SessionState::Preparing);
@@ -1174,7 +1179,7 @@ fn services_start_before_the_agent_and_stop_with_it() {
 }
 
 /// PostgreSQL isolé par session (critère de la v1) : même parcours qu'avec Redis.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[test]
 #[ignore = "conteneurs réels"]
 fn postgres_per_session() {
@@ -1239,14 +1244,31 @@ fn postgres_per_session() {
     );
     // Le serveur accepte une connexion (le protocole lui-même est l'affaire de l'agent).
     TcpStream::connect(("127.0.0.1", port)).expect("PostgreSQL");
-    // Les données appartiennent à l'utilisateur de l'hôte.
-    let pgdata = d
-        .data
-        .join("box/volumes")
-        .join(&pa.container)
-        .join("PG_VERSION");
-    assert!(pgdata.exists(), "{}", pgdata.display());
+    // Les données appartiennent à l'utilisateur de l'hôte (sur Mac : dans un volume du moteur).
+    #[cfg(target_os = "linux")]
+    {
+        let pgdata = d
+            .data
+            .join("box/volumes")
+            .join(&pa.container)
+            .join("PG_VERSION");
+        assert!(pgdata.exists(), "{}", pgdata.display());
+    }
 
+    // Sur Mac, un client authentifié encore connecté ne doit pas retenir la base.
+    #[cfg(target_os = "macos")]
+    let _client = {
+        let mut c = TcpStream::connect(("127.0.0.1", port)).expect("client");
+        let params = b"user\0postgres\0database\0api\0\0";
+        let mut hello = ((params.len() + 8) as i32).to_be_bytes().to_vec();
+        hello.extend(196_608i32.to_be_bytes()); // protocole 3.0
+        hello.extend(params);
+        c.write_all(&hello).expect("salut");
+        let mut kind = [0u8; 1];
+        c.read_exact(&mut kind).expect("réponse");
+        assert_eq!(&kind, b"R", "PostgreSQL répond sur le port publié");
+        c
+    };
     // `systemctl --user restart koudmend` envoie SIGTERM : aucune base ne doit rester.
     d.terminate();
     let deadline = Instant::now() + Duration::from_secs(20);

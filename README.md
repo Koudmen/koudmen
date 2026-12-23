@@ -27,7 +27,7 @@ Télécharge le paquet de ton système sur [koudmen.github.io](https://koudmen.g
 
 **macOS** : ouvre le `.dmg` (`aarch64` pour Apple Silicon, `x64` pour Intel), glisse Koudmen dans Applications, puis clic droit › Ouvrir la première fois (application non signée). Le daemon démarre tout seul.
 
-**Services de dev (Linux et WSL2)** : déclare-les dans un `koudmen.toml` versionné à la racine
+**Services de dev (Linux, WSL2 et Mac à puce Apple sous macOS 26 ou plus)** : déclare-les dans un `koudmen.toml` versionné à la racine
 du dépôt ; chaque session aura sa base, sans Docker :
 
 ```toml
@@ -83,7 +83,7 @@ Guides détaillés, dépannage et FAQ : [wiki](https://github.com/Koudmen/koudme
 - Un **agent orchestrateur** découpe un objectif en tâches et lance un worker par tâche, dans la limite du parallélisme choisi.
 - Un **tableau Kanban** dont les colonnes suivent l'état réel : en cours, attend ton action, à corriger, en revue, prêt à merger.
 - Des **terminaux intégrés**, et un diff avec commentaires renvoyés au worker.
-- Des **conteneurs OCI rootless** (bibliothèque du runtime youki) : PostgreSQL, Redis… par worktree, et l'agent dans un bac à sable qui ne voit que son worktree, sans Docker (Linux et WSL2).
+- Des **conteneurs OCI rootless** (bibliothèque du runtime youki) : PostgreSQL, Redis… par worktree, et l'agent dans un bac à sable qui ne voit que son worktree, sans Docker (Linux et WSL2). Sur les Mac à puce Apple (macOS 26 ou plus), les services tournent par le moteur de conteneurs d'Apple.
 - La **boucle CI/PR** : échecs de CI, commentaires de revue et conflits renvoyés au worker propriétaire de la branche.
 - Le **suivi des tokens** par session et l'alerte quand le quota de l'abonnement est atteint.
 
