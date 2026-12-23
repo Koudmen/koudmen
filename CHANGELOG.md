@@ -5,6 +5,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+## [1.11.1] — 2026-12-23
+
+Les mises à jour vont jusqu'au bout : l'ancien daemon est signalé et se remplace d'un clic.
+
 ### Ajouté
 
 - Koudmen cherche une nouvelle version toutes les heures, et plus seulement à son lancement.
