@@ -231,6 +231,34 @@ koudmend pilot pause                 # « on » pour reprendre, « off » pour a
 `test` est ignoré avec un bac à sable : Koudmen le lancerait hors du bac, avec du code écrit par
 l'agent. La CI décide alors.
 
+### Préparer les worktrees — 1.9
+
+Un worktree neuf n'a pas les fichiers ignorés par Git (`.env`, certificats de développement).
+Facultatif, dans `koudmen.toml` :
+
+```toml
+[worktrees]
+copier = [".env", "docker/.pki"]        # fichiers ou dossiers ignorés par Git
+preparation = "./dev up"                # lancée avant l'agent d'une nouvelle session
+fixes = true                            # un worktree par acteur, réutilisé
+```
+
+- **`copier`** : copiés depuis le dépôt principal, seulement s'ils manquent. Un chemin que Git
+  n'ignore pas est refusé : un agent pourrait le commiter.
+- **`preparation`** : lancée hors du bac à sable, sur la branche de base, avant que l'agent écrive
+  quoi que ce soit. Si elle échoue, la session s'arrête et montre la fin de sa sortie. Jamais pour le
+  bureau, qui n'écrit que des fiches ; avec `fixes`, seulement pour les sessions de fiche.
+- **`fixes`** : les fiches travaillent toutes dans `<dépôt>-atelier` et le bureau dans
+  `<dépôt>-bureau`, à côté du dépôt. Ces dossiers ne sont jamais supprimés : une pile Docker qui les
+  monte, les dépendances installées et les `.env` restent en place. Un worktree de ce nom qui existe
+  déjà est repris, s'il n'a pas de travail non commité.
+
+Avec `fixes`, une seule fiche avance à la fois (`parallelisme` est ignoré). Une fiche dont la PR
+attend ta validation laisse la place à la suivante ; si son agent doit y retravailler, il revient
+dans le worktree fixe dès qu'il est libre, avant toute fiche neuve. Les fichiers ignorés par Git
+passent d'une fiche à l'autre, avec ce qu'un agent a pu y écrire, `.claude/settings.local.json`
+compris. Les sessions hors fiches gardent leur propre worktree.
+
 ### Le bureau automatique — 1.9
 
 Le pilote lance lui-même la session bureau, une à la fois et à côté des fiches en cours :

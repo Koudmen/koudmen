@@ -23,6 +23,7 @@ use koudmen_proto::{ServiceInfo, ServiceState};
 
 mod pilot;
 mod plan;
+mod slots;
 mod tableau;
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -567,7 +568,9 @@ impl Daemon {
     fn live_count(&self) -> usize {
         lock(&self.sessions)
             .values()
-            .filter(|e| !e.record.summary.state.is_terminal())
+            .map(|e| &e.record.summary)
+            // Mise de côté, une session n'a plus d'agent.
+            .filter(|s| !s.state.is_terminal() && !worktree::is_parked(&s.worktree))
             .count()
     }
 
@@ -744,6 +747,16 @@ impl Daemon {
             .unwrap_or_else(|| project.base_branch.clone());
         let b = extra.start.clone().unwrap_or_else(|| base.clone());
         let free = project.id == FREE_PROJECT;
+        let trees = self.worktree_config(project_id).await;
+        // Pris jusqu'à ce que la session soit enregistrée : deux ne se partagent pas la place.
+        let _one = self.pilots.slots.lock().await;
+        let slot = if trees.fixes && (extra.fiche.is_some() || extra.planning) {
+            let slot = self.slot(project_id, extra.planning)?;
+            self.free_slot(&slot, "").await?;
+            Some(slot)
+        } else {
+            None
+        };
         let wt = tokio::task::spawn_blocking(move || {
             if free {
                 // Hors projet : un dossier vide, sans Git.
@@ -763,14 +776,29 @@ impl Daemon {
                     path,
                 });
             }
-            worktree::create(&repo, &b, &t, |slug| ids.iter().any(|id| id == slug))
+            let taken = |slug: &str| ids.iter().any(|id| id == slug);
+            match slot {
+                Some(slot) => worktree::take(&repo, &slot, &b, &t, taken),
+                None => worktree::create(&repo, &b, &t, taken),
+            }
         })
         .await
         .map_err(err)?
         .map_err(err)?;
 
-        // Services de dev déclarés dans koudmen.toml : préparés avant l'agent, en tâche de fond.
-        let box_config = match koudmen_box::config::load(&wt.path) {
+        // Fichiers ignorés par Git à copier, et services de dev déclarés dans koudmen.toml :
+        // préparés avant l'agent, en tâche de fond.
+        let (repo, dir, list) = (project.path.clone(), wt.path.clone(), trees.copier);
+        let ready = tokio::task::spawn_blocking(move || {
+            let missing = worktree::copy_ignored(&repo, &dir, &list).map_err(err)?;
+            if !missing.is_empty() {
+                tracing::warn!("[worktrees].copier, absents : {}", missing.join(", "));
+            }
+            koudmen_box::config::load(&dir)
+        })
+        .await
+        .map_err(err)?;
+        let box_config = match ready {
             Ok(c) => c.unwrap_or_default(),
             Err(e) => {
                 if let Err(err) = worktree::discard(&project.path, &wt) {
@@ -779,7 +807,13 @@ impl Daemon {
                 return Err(e);
             }
         };
-        let preparing = !box_config.services.is_empty() || box_config.sandbox.is_some();
+        // Jamais pour le bureau, qui n'écrit que des fiches ; ni, avec `fixes`, hors du worktree
+        // de l'atelier : une pile au nom fixe s'attacherait à un autre dossier.
+        let command = trees.preparation.filter(|c| {
+            !c.trim().is_empty() && !extra.planning && (!trees.fixes || extra.fiche.is_some())
+        });
+        let preparing =
+            !box_config.services.is_empty() || box_config.sandbox.is_some() || command.is_some();
         let at = now();
         let record = SessionRecord {
             summary: SessionSummary {
@@ -848,8 +882,15 @@ impl Daemon {
         if preparing {
             self.publish_session(&id);
             let (d, sid) = (self.clone(), id.clone());
-            tokio::spawn(async move { d.prepare_and_launch(&sid, false, cols, rows).await });
-            tracing::info!(%id, "session créée, services en préparation");
+            tokio::spawn(async move {
+                if let Some(command) = command
+                    && !d.prepare_worktree(&sid, &command).await
+                {
+                    return;
+                }
+                d.prepare_and_launch(&sid, false, cols, rows).await
+            });
+            tracing::info!(%id, "session créée, en préparation");
             return self.record(&id).map(|r| r.summary);
         }
         if let Err(e) = self.launch(&id, adapter.as_ref(), &program, false, cols, rows) {
@@ -864,6 +905,18 @@ impl Daemon {
         });
         tracing::info!(%id, path = %wt.path.display(), "session créée");
         Ok(record.summary)
+    }
+
+    /// Commande de préparation du projet, dans un worktree neuf : l'agent n'y a encore rien écrit.
+    async fn prepare_worktree(&self, id: &str, command: &str) -> bool {
+        let why = Some(format!("Préparation : {command}"));
+        self.set_state(id, SessionState::Preparing, why).await;
+        let Err(output) = self.run_command(id, command).await else {
+            return true;
+        };
+        let why = format!("La préparation du worktree (`{command}`) a échoué :\n{output}");
+        self.set_state(id, SessionState::Failed, Some(why)).await;
+        false
     }
 
     /// Lance (ou relance) l'agent de la session dans son worktree.
@@ -1212,6 +1265,10 @@ impl Daemon {
         cols: u16,
         rows: u16,
     ) -> Result<SessionSummary> {
+        if self.record(id)?.summary.state.can_resume() {
+            self.check_capacity()?;
+            self.bring_back(id).await?;
+        }
         let (record, project_agent) = {
             let sessions = lock(&self.sessions);
             let entry = sessions
@@ -1488,8 +1545,8 @@ impl Daemon {
             // Dossier hors projet : retiré s'il est vide, gardé sinon (rien ne s'y perd).
             let _ = std::fs::remove_dir(&summary.worktree);
         } else if let Some(repo) = repo {
-            let path = summary.worktree.clone();
-            tokio::task::spawn_blocking(move || worktree::remove(&repo, &path))
+            let (path, branch) = (summary.worktree.clone(), summary.branch.clone());
+            tokio::task::spawn_blocking(move || worktree::remove(&repo, &path, &branch))
                 .await
                 .map_err(err)?
                 .map_err(|e| {
@@ -2282,13 +2339,21 @@ impl Daemon {
                 .await;
             return Ok(());
         }
+        // Mise de côté, et son worktree sert encore : la consigne partira à un prochain relevé.
+        if decision.message.is_some()
+            && let Err(e) = self.reachable(&s).await
+        {
+            let why = format!("{} ; en attente : {e}", decision.attention);
+            self.set_state(id, decision.state, Some(why)).await;
+            return Ok(());
+        }
         if let Some(e) = lock(&self.sessions).get_mut(id) {
             e.evaluated = Some(pr.clone());
         }
         // Le worker repart : la session redevient « En cours » au prochain hook.
         if let Some(message) = &decision.message
             && self.take_fix(&s).await
-            && let Err(e) = self.send_message(id, message).await
+            && let Err(e) = self.tell(id, message).await
         {
             tracing::warn!(%id, "message au worker : {e}");
         }
@@ -2422,10 +2487,16 @@ impl Daemon {
                     "Le relecteur de Koudmen demande des corrections sur ta PR. Corrige, \
                      vérifie et commite, sans pousser (Koudmen pousse à la fin de ton tour) :\n{text}"
                 );
+                // Mise de côté : son worktree se libère quand l'autre session a fini.
+                while let Ok(s) = d.record(&id).map(|r| r.summary)
+                    && d.reachable(&s).await.is_err()
+                {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
                 let record = d.record(&id).map(|r| r.summary);
                 if let Ok(s) = record
                     && d.take_fix(&s).await
-                    && let Err(e) = d.send_message(&id, &message).await
+                    && let Err(e) = d.tell(&id, &message).await
                 {
                     tracing::warn!(%id, "message au worker : {e}");
                 }
@@ -2463,7 +2534,7 @@ impl Daemon {
         let Some(repo) = repo else { return };
         let (path, branch) = (s.worktree.clone(), s.branch.clone());
         let cleaned = tokio::task::spawn_blocking(move || {
-            worktree::remove(&repo, &path)?;
+            worktree::remove(&repo, &path, &branch)?;
             koudmen_git::git(&repo, &["branch", "-D", &branch])?;
             // La branche distante reste si le dépôt ne la supprime pas seul. Déjà supprimée :
             // sans effet.

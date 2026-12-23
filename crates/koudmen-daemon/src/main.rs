@@ -232,7 +232,10 @@ async fn serve(config: Config) -> Result<(), String> {
         .await
         .map_err(|e| format!("écoute sur {addr} : {e}"))?;
     daemon.watch_idle();
-    daemon.watch_prs(std::time::Duration::from_secs(60));
+    // Réglable pour les tests seulement.
+    let every = std::env::var("KOUDMEN_PR_SECS").ok();
+    let every = every.and_then(|s| s.parse().ok()).unwrap_or(60);
+    daemon.watch_prs(std::time::Duration::from_secs(every));
     daemon.load_plans();
     daemon.watch_pilots();
     daemon.watch_tableaux();

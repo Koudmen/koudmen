@@ -34,6 +34,30 @@ pub struct BoxConfig {
     /// Mode pilote (`[pilote]`) : parallélisme et plafonds.
     #[serde(default)]
     pub pilote: Pilote,
+    /// Préparation des worktrees (`[worktrees]`).
+    #[serde(default)]
+    pub worktrees: Worktrees,
+}
+
+/// `[worktrees]` : où travaillent les sessions, et ce qu'il leur faut avant de commencer.
+///
+/// ```toml
+/// [worktrees]
+/// fixes = true                      # un worktree par acteur, réutilisé
+/// copier = [".env", "docker/.pki"]  # fichiers ignorés par Git, copiés s'ils manquent
+/// preparation = "./dev up"
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Worktrees {
+    /// Un worktree fixe pour les fiches, un pour le bureau : une fiche à la fois.
+    #[serde(default)]
+    pub fixes: bool,
+    /// Fichiers ou dossiers ignorés par Git, copiés depuis le dépôt principal s'ils manquent.
+    #[serde(default)]
+    pub copier: Vec<String>,
+    /// Commande lancée dans le worktree avant l'agent d'une nouvelle session.
+    #[serde(default)]
+    pub preparation: Option<String>,
 }
 
 /// `[agent]` : ce que l'agent d'une fiche peut faire sans demander.

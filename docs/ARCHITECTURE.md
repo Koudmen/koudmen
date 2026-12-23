@@ -416,6 +416,12 @@ Réalisé dans la 1.8, avec ces précisions :
   laquelle tu écris redevient la tienne : sa PR t'attend.
 - **Limite d'usage** : la session bureau, lancée par toi ou par le pilote, attend l'heure de reprise et
   repart comme une session de fiche (`quota_wait`). Tant qu'elle attend, rien d'autre n'est lancé.
+- **Worktrees** (`[worktrees]`, `src/daemon/slots.rs`) : avec `fixes`, un worktree par acteur
+  (`<dépôt>-atelier`, `<dépôt>-bureau`), jamais supprimé : une pile Docker au nom fixe peut le monter.
+  Une session qui t'attend (PR retenue, question d'une fiche bloquée) libère la place : agent arrêté,
+  branche déplacée dans `.koudmen-worktrees/retenues/<slug>`, où sa PR reste suivie et mergeable. Une
+  correction la ramène d'abord, parce que Claude Code ne reprend une conversation que depuis son
+  dossier d'origine. Du travail non commité n'est jamais déplacé ni recouvert : le pilote attend.
 - **Limite connue** : rien ne détecte une fiche que le bureau aurait dû marquer `sensible` et qui ne l'est
   pas ; sa consigne le lui demande.
 

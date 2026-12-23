@@ -689,3 +689,12 @@
 
 - `note_quota` ignorait toute session sans fiche. Le bureau suit maintenant le même chemin que les
   fiches ; le test de bout en bout lui fait atteindre la limite pendant qu'il traite une décision.
+
+## 2026-12-23 — 1.9, point 4 : worktrees
+
+- Choix de Jessie : le dépôt principal et, autour, un worktree par acteur, réutilisé. Mêmes noms que
+  dans app-erp (`app-erp-atelier` existe déjà, avec sa pile Docker et ses certificats).
+- `sync` poussait `HEAD` : dans un worktree partagé, cela aurait pu être la branche d'une autre
+  session. Il pousse maintenant la branche nommée et refuse un worktree qui en a changé.
+- Test `fixed_worktree_serves_one_fiche_after_another` : PR retenue, fiche suivante dans le même
+  dossier, CI cassée pendant l'attente, retour, validation. Pas encore essayé avec Docker.

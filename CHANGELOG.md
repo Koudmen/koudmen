@@ -15,6 +15,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - **Décisions** : ce que le bureau ne peut pas trancher passe `en_attente` et t'est demandé. Réponds
   par « Répondre… » dans la vue Plan, `/repondre` sur le tableau de bord ou `koudmend pilot repondre` :
   le bureau reporte ta décision dans le plan.
+- **Préparation des worktrees** (`[worktrees]` de `koudmen.toml`, lu dans la branche de base) :
+  `copier` (fichiers ignorés par Git, comme `.env`), `preparation` (commande lancée avant l'agent) et
+  `fixes` (un worktree réutilisé pour les fiches, un pour le bureau, à côté du dépôt). Une PR qui
+  attend ta validation laisse la place à la fiche suivante.
 
 ### Changé
 

@@ -103,6 +103,10 @@ Protocole v11, sur une seule adresse TCP locale. Chaque connexion commence par
   (`PilotState.tries`, deux au plus), plafond `bureau_par_jour`. Sa PR est mergée seule (`plan_auto`)
   si `merge_plan` n'y trouve rien. La réponse arrive dans la branche bloquée par
   `sync::merge_base_into`. Une décision (`PilotQuestion.decision`) se répond par `PilotAction::Answer`.
+- **Worktrees, 1.9** (`[worktrees]`, `src/daemon/slots.rs`, `koudmen_git::worktree::{take, park,
+  unpark, copy_ignored}`) : fichiers copiés et commande de préparation avant l'agent ; `fixes` : un
+  worktree par acteur, une fiche à la fois. Une session mise de côté (`is_parked`) n'a pas d'agent :
+  lui écrire par `tell`, qui la ramène, jamais par `send_message`.
 - **Push par le daemon** (`koudmen_git::sync`) : au début de `refresh_pr`, si l'agent est au repos et
   que sa tête locale n'est pas celle de la PR, fetch, merge des commits distants, push sans force.
   Les consignes aux agents disent de commiter sans pousser.
