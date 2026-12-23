@@ -233,9 +233,8 @@ Paquets (cargo-packager, config dans `crates/koudmen-app/Cargo.toml`) : `koudmen
 tourne dans WSL2 (archive `koudmend-x86_64-unknown-linux-gnu.tar.gz`).
 
 À venir, d'après `docs/ARCHITECTURE.md` (ne pas implémenter avant l'étape concernée) :
-mode projet (1.6 bureau publiée ; 1.7 pilote et 1.8 tableau de bord et publication publiées,
-pas encore essayées avec le vrai `claude` ni un vrai GitHub : essai sur app-erp à faire quand Jessie
-le demande) ;
+mode projet (1.6 bureau publiée ; 1.7 pilote, 1.8 tableau de bord et publication, 1.9 bureau
+automatique ; essayées sur app-erp avec le vrai `claude` et le vrai GitHub, sauf la publication) ;
 réseau isolé par `pasta` (sortie restreinte du bac à sable), `koudmen-scm` (`octocrab`,
 Azure DevOps), agent relecteur avant PR. Le document nomme la crate
 du daemon `koudmend` ; ici c'est `koudmen-daemon`, binaire `koudmend`.

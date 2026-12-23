@@ -5,6 +5,15 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+## [1.9.0] — 2026-12-23
+
+Mode projet, 1.9 : le pilote débloque les agents avec le bureau, retient les fiches sensibles et parle
+sur GitHub avec son propre compte.
+
+**À savoir** : le pilote a tourné pour la première fois avec le vrai Claude Code et le vrai GitHub, sur
+un projet réel : fiches enchaînées, fiche sensible retenue puis validée depuis GitHub, blocage tranché
+par le bureau. La publication d'une version par Koudmen n'a, elle, été testée qu'avec un faux GitHub.
+
 ### Ajouté
 
 - **Bureau automatique** : le pilote lance seul la session bureau quand l'agent d'une fiche est bloqué,
@@ -16,8 +25,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
   par « Répondre… » dans la vue Plan, `/repondre` sur le tableau de bord ou `koudmend pilot repondre` :
   le bureau reporte ta décision dans le plan.
 - **Compte GitHub dédié** : `[pilote].compte` nomme un second compte, connu de `gh`, qui écrit le tableau
-  de bord, te mentionne (donc te notifie), et ouvre et merge les PR, que tu peux alors approuver. Seuls tes commentaires donnent des ordres. Un tableau
-  de bord en panne s'affiche maintenant dans la vue Plan.
+  de bord, te mentionne (donc te notifie), et ouvre et merge les PR, que tu peux alors approuver. Seuls
+  tes commentaires donnent des ordres. Un tableau de bord en panne s'affiche maintenant dans la vue Plan.
 - **Modèle et effort par défaut** : `modele` et `effort` dans `[agent]` pour les fiches, `effort_bureau`
   dans `[projet]` pour le bureau (à côté de `modele_bureau`). L'en-tête d'une fiche l'emporte.
 - **Préparation des worktrees** (`[worktrees]` de `koudmen.toml`, lu dans la branche de base) :
@@ -45,6 +54,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
   reprise quand le pilote est en marche, comme une session de fiche. Elle restait arrêtée.
 - Après un redémarrage du daemon, un agent qui attend la réponse à sa question n'est plus relancé par
   « Continue » : il tranchait seul.
+- Un agent relancé par le pilote et qui finit dans la même seconde n'attend plus dix minutes avant que
+  sa PR soit ouverte.
 - Un plugin de langage proposé par Claude Code n'est plus pris pour une question : l'agent continue
   pendant ce temps.
 - Une PR qui **renomme** un fichier protégé (`koudmen.toml`, `.github/`…) attend maintenant ta
