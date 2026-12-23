@@ -12,7 +12,7 @@ Le découpage d'objectifs et le relecteur, eux, passent par `claude -p` (crédit
 ## Faut-il Docker ?
 
 Non, sur aucun système. Koudmen lance lui-même ses conteneurs : rootless sous Linux et WSL2, par le
-moteur d'Apple sur les Mac à puce Apple (macOS 26 ou plus). Voir
+moteur d'Apple sur les Mac à puce Apple (macOS 26 ou plus, à partir de la 1.11). Voir
 [Services et bac à sable](Services-et-bac-a-sable).
 
 Si **ton projet** se lance avec `docker compose`, il a toujours besoin de Docker : Koudmen ne le

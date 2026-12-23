@@ -5,7 +5,7 @@ Koudmen lance lui-même des conteneurs OCI, **sans Docker** :
 | Système | Services de dev | Bac à sable de l'agent |
 | --- | --- | --- |
 | Linux, Windows (WSL2) | oui, rootless (bibliothèque du runtime youki) | oui |
-| Mac à puce Apple, macOS 26 ou plus | oui, par le moteur de conteneurs d'Apple | pas encore |
+| Mac à puce Apple, macOS 26 ou plus | oui (à partir de la 1.11), par le moteur de conteneurs d'Apple | pas encore |
 | Mac Intel, ou macOS plus ancien | non | non |
 
 Là où un réglage n'est pas pris en charge, il est ignoré avec un message, et l'agent démarre.

@@ -5,6 +5,13 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+### Ajouté
+
+- **Services de dev sur Mac, sans Docker** : PostgreSQL, Redis… de `koudmen.toml` tournent sur les Mac à
+  puce Apple (macOS 26 ou plus) par le moteur de conteneurs d'Apple, que Koudmen télécharge et vérifie au
+  premier service. Les autres Mac gardent un message clair. Le bac à sable de l'agent reste réservé à
+  Linux et WSL2.
+
 ## [1.10.0] — 2026-12-23
 
 Mode projet, 1.10 : plusieurs fiches de front, chacune dans son atelier, sans attendre la CI.
@@ -14,10 +21,6 @@ GitHub, pas encore sur un projet réel.
 
 ### Ajouté
 
-- **Services de dev sur Mac, sans Docker** : PostgreSQL, Redis… de `koudmen.toml` tournent sur les Mac à
-  puce Apple (macOS 26 ou plus) par le moteur de conteneurs d'Apple, que Koudmen télécharge et vérifie au
-  premier service. Les autres Mac gardent un message clair. Le bac à sable de l'agent reste réservé à
-  Linux et WSL2.
 - **Ateliers parallèles** : avec `[worktrees].fixes`, `[worktrees.ateliers.<nom>]` ajoute un worktree
   fixe `<dépôt>-atelier-<nom>` pour les fiches dont l'en-tête correspond (`si`, `sauf`). Une fiche iOS
   avance ainsi à côté d'une fiche backend, chacune dans son dossier.
