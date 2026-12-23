@@ -46,10 +46,14 @@ pub struct BoxConfig {
 /// fixes = true                      # un worktree par acteur, réutilisé
 /// copier = [".env", "docker/.pki"]  # fichiers ignorés par Git, copiés s'ils manquent
 /// preparation = "./dev up"
+///
+/// [worktrees.ateliers.ios]          # un second worktree fixe, pour ces fiches-là
+/// si = { couche = "ios" }
+/// sauf = { pile = "oui" }
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Worktrees {
-    /// Un worktree fixe pour les fiches, un pour le bureau : une fiche à la fois.
+    /// Un worktree fixe pour les fiches, un pour le bureau : une fiche à la fois dans chacun.
     #[serde(default)]
     pub fixes: bool,
     /// Fichiers ou dossiers ignorés par Git, copiés depuis le dépôt principal s'ils manquent.
@@ -58,6 +62,19 @@ pub struct Worktrees {
     /// Commande lancée dans le worktree avant l'agent d'une nouvelle session.
     #[serde(default)]
     pub preparation: Option<String>,
+    /// Avec `fixes`, d'autres worktrees fixes (`<dépôt>-atelier-<nom>`), une fiche à la fois chacun.
+    #[serde(default)]
+    pub ateliers: BTreeMap<String, Atelier>,
+}
+
+/// `[worktrees.ateliers.<nom>]` : les fiches qu'il prend, d'après leur en-tête.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Atelier {
+    /// Champs de l'en-tête que la fiche doit tous avoir.
+    pub si: BTreeMap<String, String>,
+    /// Un seul de ceux-ci suffit à l'écarter.
+    #[serde(default)]
+    pub sauf: BTreeMap<String, String>,
 }
 
 /// `[agent]` : ce que l'agent d'une fiche peut faire sans demander.
@@ -313,6 +330,24 @@ pub fn parse(text: &str) -> Result<BoxConfig, String> {
             PERMISSION_MODES.join(", ")
         ));
     }
+    for (name, a) in &config.worktrees.ateliers {
+        // Le nom finit dans un chemin.
+        let valid = !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if !valid {
+            return Err(format!("koudmen.toml : nom d'atelier invalide « {name} »"));
+        }
+        if a.si.is_empty() {
+            return Err(format!(
+                "koudmen.toml : [worktrees.ateliers.{name}] sans condition `si`"
+            ));
+        }
+    }
+    if !config.worktrees.ateliers.is_empty() && !config.worktrees.fixes {
+        return Err("koudmen.toml : [worktrees.ateliers] demande `fixes = true`".into());
+    }
     if config.pilote.parallelisme == 0 {
         return Err("koudmen.toml : [pilote].parallelisme vaut au moins 1".into());
     }
@@ -416,6 +451,26 @@ tokens_par_jour = 5_000_000
         assert!(parse("[agent]\npermission_mode = \"yolo\"").is_err());
         assert!(parse("[pilote]\nparallelisme = 0").is_err());
         assert!(parse("[projet]\nvalidation = \"jamais\"").is_err());
+    }
+
+    #[test]
+    fn checks_the_ateliers() {
+        let toml = |head: &str, name: &str, body: &str| {
+            parse(&format!(
+                "[worktrees]\n{head}\n[worktrees.ateliers.{name}]\n{body}\n"
+            ))
+        };
+        let c = toml("fixes = true", "ios", "si = { couche = \"ios\" }").expect("atelier");
+        assert_eq!(c.worktrees.ateliers["ios"].si["couche"], "ios");
+        assert!(
+            toml("", "ios", "si = { couche = \"ios\" }").is_err(),
+            "sans `fixes`"
+        );
+        assert!(
+            toml("fixes = true", "ios", "si = {}").is_err(),
+            "prendrait tout"
+        );
+        assert!(toml("fixes = true", "\"../x\"", "si = { a = \"b\" }").is_err());
     }
 
     #[test]

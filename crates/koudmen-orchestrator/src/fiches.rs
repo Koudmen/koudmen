@@ -285,6 +285,20 @@ pub fn parse(path: &str, dir: &str, text: &str, format: &Format) -> Option<Parse
     })
 }
 
+/// L'en-tête de la fiche a tous les champs de `si`, et aucun de ceux de `sauf`.
+pub fn header_matches(
+    text: &str,
+    si: &BTreeMap<String, String>,
+    sauf: &BTreeMap<String, String>,
+) -> bool {
+    let fm = front_matter(text).unwrap_or_default();
+    let has = |(k, v): (&String, &String)| {
+        fm.first(&[k])
+            .is_some_and(|x| x.trim().eq_ignore_ascii_case(v.trim()))
+    };
+    si.iter().all(has) && !sauf.iter().any(has)
+}
+
 /// Clés par lesquelles une fiche peut être citée dans `depend_de` : son identifiant, et comme
 /// le pilote d'app-erp, son nom de fichier, `lot/fichier`, `lot/NN` et `lot-NN`.
 pub(crate) fn keys(f: &Fiche) -> Vec<String> {
@@ -782,6 +796,16 @@ mod tests {
         list.iter()
             .map(|(p, t)| (p.to_string(), t.clone()))
             .collect()
+    }
+
+    #[test]
+    fn the_header_picks_the_atelier() {
+        let map = |k: &str, v: &str| BTreeMap::from([(k.to_owned(), v.to_owned())]);
+        let ok = |text: &str| header_matches(text, &map("couche", "ios"), &map("pile", "oui"));
+        assert!(ok("---\nid: A\ncouche: iOS # écran\npile: non\n---\n"));
+        assert!(!ok("---\nid: A\ncouche: ios\npile: oui\n---\n"));
+        assert!(!ok("---\nid: A\ncouche: backend\n---\n"));
+        assert!(!ok("couche: ios"), "sans en-tête");
     }
 
     #[test]

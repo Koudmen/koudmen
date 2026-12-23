@@ -5,6 +5,22 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+### Ajouté
+
+- **Ateliers parallèles** : avec `[worktrees].fixes`, `[worktrees.ateliers.<nom>]` ajoute un worktree
+  fixe `<dépôt>-atelier-<nom>` pour les fiches dont l'en-tête correspond (`si`, `sauf`). Une fiche iOS
+  avance ainsi à côté d'une fiche backend, chacune dans son dossier.
+
+### Changé
+
+- Avec `[worktrees].fixes`, la fiche suivante démarre dès que la PR de la précédente est en CI, sans
+  attendre son merge. Si la CI échoue, l'agent revient dans son atelier avant toute fiche neuve.
+
+### Corrigé
+
+- Deux PR prêtes en même temps sont mergées l'une après l'autre : GitHub pouvait refuser la seconde,
+  retentée seulement dix minutes plus tard.
+
 ## [1.9.0] — 2026-12-23
 
 Mode projet, 1.9 : le pilote débloque les agents avec le bureau, retient les fiches sensibles et parle

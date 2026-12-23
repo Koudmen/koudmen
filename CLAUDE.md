@@ -108,7 +108,8 @@ Protocole v11, sur une seule adresse TCP locale. Chaque connexion commence par
   ni dans un journal. Trois relevés en échec de suite : question « tableau » dans la vue Plan.
 - **Worktrees, 1.9** (`[worktrees]`, `src/daemon/slots.rs`, `koudmen_git::worktree::{take, park,
   unpark, copy_ignored}`) : fichiers copiés et commande de préparation avant l'agent ; `fixes` : un
-  worktree par acteur, une fiche à la fois. Une session mise de côté (`is_parked`) n'a pas d'agent :
+  worktree par acteur, une fiche à la fois ; `[worktrees.ateliers.<nom>]` (1.10) en ajoute, choisis par
+  l'en-tête de la fiche (`atelier_of`, `home`). Une session mise de côté (`is_parked`) n'a pas d'agent :
   lui écrire par `tell`, qui la ramène, jamais par `send_message`.
 - **Push par le daemon** (`koudmen_git::sync`) : au début de `refresh_pr`, si l'agent est au repos et
   que sa tête locale n'est pas celle de la PR, fetch, merge des commits distants, push sans force.

@@ -261,11 +261,29 @@ fixes = true                            # un worktree par acteur, réutilisé
   monte, les dépendances installées et les `.env` restent en place. Un worktree de ce nom qui existe
   déjà est repris, s'il n'a pas de travail non commité.
 
-Avec `fixes`, une seule fiche avance à la fois (`parallelisme` est ignoré). Une fiche dont la PR
-attend ta validation laisse la place à la suivante ; si son agent doit y retravailler, il revient
+Avec `fixes`, une seule fiche avance à la fois dans chaque atelier (`parallelisme` est ignoré). Une
+fiche dont la PR est en CI, ou attend ta validation, laisse la place à la suivante ; si son agent doit y retravailler, il revient
 dans le worktree fixe dès qu'il est libre, avant toute fiche neuve. Les fichiers ignorés par Git
 passent d'une fiche à l'autre, avec ce qu'un agent a pu y écrire, `.claude/settings.local.json`
 compris. Les sessions hors fiches gardent leur propre worktree.
+
+Pour mener plusieurs fiches en même temps, ajoute des ateliers (1.10) :
+
+```toml
+[worktrees]
+fixes = true
+
+[worktrees.ateliers.ios]                # dossier <dépôt>-atelier-ios
+si = { couche = "ios" }                 # champs que l'en-tête de la fiche doit tous avoir
+sauf = { pile = "oui" }                 # un seul de ceux-ci suffit à l'écarter
+```
+
+Chaque fiche va dans le premier atelier (par ordre alphabétique) qui lui correspond, sinon dans
+l'atelier principal. Elle y reste jusqu'au bout, même si son en-tête change ensuite : la conversation
+de l'agent ne reprend que là où elle a commencé. `preparation` ne tourne que dans l'atelier principal,
+le seul à qui confier une pile Docker partagée. Sans protection de branche qui exige une PR à jour,
+deux PR vertes chacune de leur côté peuvent se gêner une fois réunies : garde une CI sur la branche de
+base. Au-delà de quatre agents en même temps, augmente `koudmend --max-sessions`.
 
 ### Le bureau automatique — 1.9
 
