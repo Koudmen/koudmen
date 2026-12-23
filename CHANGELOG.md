@@ -5,6 +5,13 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+## [1.10.0] — 2026-12-23
+
+Mode projet, 1.10 : plusieurs fiches de front, chacune dans son atelier, sans attendre la CI.
+
+**À savoir** : les ateliers parallèles ont été testés de bout en bout avec un faux agent et un faux
+GitHub, pas encore sur un projet réel.
+
 ### Ajouté
 
 - **Services de dev sur Mac, sans Docker** : PostgreSQL, Redis… de `koudmen.toml` tournent sur les Mac à
