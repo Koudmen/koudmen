@@ -1,16 +1,16 @@
-//! Services de dev des sessions (koudmen-box) : un conteneur rootless par service, lancé par
-//! `koudmend box-run`, propre à la session ou partagé par le projet.
+//! Services de dev des sessions (koudmen-box) : un conteneur par service, propre à la session ou
+//! partagé par le projet. Lancé par `koudmend box-run` sous Linux, par le moteur d'Apple sur Mac.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use std::time::Duration;
 
 use koudmen_box::config::{Scope, Service};
 use koudmen_box::image::ImageStore;
 use koudmen_proto::ServiceInfo;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use koudmen_proto::ServiceState;
 
 use crate::pty::lock;
@@ -29,14 +29,16 @@ struct Running {
     env: Vec<(String, String)>,
 }
 
-// Hors Linux, rien ne se lance : seuls les champs du suivi servent.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+// Sous Windows, rien ne se lance : seuls les champs du suivi servent.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub struct Services {
     dir: PathBuf,
     images: ImageStore,
     /// `systemd-run --user --scope -p Delegate=yes` disponible : le lanceur y obtient un cgroup
     /// délégué, indispensable aux conteneurs rootless.
     systemd_run: bool,
+    #[cfg(target_os = "macos")]
+    engine: koudmen_box::apple::Engine,
     running: Mutex<HashMap<String, Running>>,
 }
 
@@ -63,9 +65,24 @@ pub fn host_description() -> String {
     match () {
         _ if release.to_lowercase().contains("microsoft") => format!("WSL2 · noyau {version}"),
         _ if cfg!(target_os = "linux") => format!("Linux · noyau {version}"),
-        _ if cfg!(target_os = "macos") => "macOS (conteneurs : Linux et WSL2 seulement)".into(),
-        _ => "conteneurs : Linux et WSL2 seulement".into(),
+        #[cfg(target_os = "macos")]
+        _ => format!("macOS {}", koudmen_box::apple::macos_version()),
+        #[cfg(not(target_os = "macos"))]
+        _ => "conteneurs : Linux, WSL2 et macOS".into(),
     }
+}
+
+/// Le service répond-il sur son port ?
+#[cfg(unix)]
+async fn answers(port: u16) -> bool {
+    #[cfg(target_os = "macos")]
+    return tokio::task::spawn_blocking(move || koudmen_box::apple::answers(port))
+        .await
+        .unwrap_or(false);
+    #[cfg(not(target_os = "macos"))]
+    tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .is_ok()
 }
 
 impl Services {
@@ -84,6 +101,8 @@ impl Services {
         }
         Self {
             images: ImageStore::new(dir.join("images")),
+            #[cfg(target_os = "macos")]
+            engine: koudmen_box::apple::Engine::new(dir.join("apple")),
             dir,
             systemd_run,
             running: Mutex::new(HashMap::new()),
@@ -113,27 +132,36 @@ impl Services {
             });
         }
         if !koudmen_box::supported() {
-            return Err("conteneurs disponibles sous Linux et WSL2 seulement".into());
+            return Err(koudmen_box::UNSUPPORTED.into());
         }
         self.launch(&id, session, name, svc, shared, on_exit).await
     }
 
-    #[cfg(target_os = "linux")]
-    async fn launch(
+    /// Commande qui fait tourner le service jusqu'à sa fin, et variables données à l'agent.
+    #[cfg(target_os = "macos")]
+    async fn command(
         &self,
         id: &str,
-        session: &str,
         name: &str,
         svc: &Service,
-        shared: bool,
-        on_exit: impl FnOnce(String, Option<i32>) + Send + 'static,
-    ) -> Result<Started, String> {
+        port: Option<u16>,
+    ) -> Result<(tokio::process::Command, Vec<(String, String)>), String> {
+        let (cli, run) = self.engine.prepare(id, name, svc, port).await?;
+        let mut cmd = tokio::process::Command::new(cli);
+        cmd.args(run.args);
+        Ok((cmd, run.agent_env))
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn command(
+        &self,
+        id: &str,
+        name: &str,
+        svc: &Service,
+        port: Option<u16>,
+    ) -> Result<(tokio::process::Command, Vec<(String, String)>), String> {
         let image = self.images.pull(&svc.image).await?;
         let host = koudmen_box::runner::host()?;
-        let port = match svc.port {
-            Some(_) => Some(koudmen_box::service::free_port().map_err(|e| e.to_string())?),
-            None => None,
-        };
         let data = self.dir.join("volumes").join(id);
         std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
         let plan = koudmen_box::service::plan(name, svc, &image, &data, &host, port);
@@ -142,10 +170,6 @@ impl Services {
         }
         let bundle = self.dir.join("bundles").join(id);
         koudmen_box::bundle::write(&bundle, &plan.spec).map_err(|e| e.to_string())?;
-        let logs = self.dir.join("logs");
-        std::fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
-        let log_path = logs.join(format!("{id}.log"));
-        let log = std::fs::File::create(&log_path).map_err(|e| e.to_string())?;
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let mut cmd = if self.systemd_run {
             let mut c = tokio::process::Command::new("systemd-run");
@@ -165,8 +189,30 @@ impl Services {
         cmd.arg("box-run")
             .arg(&bundle)
             .arg(id)
-            .arg(self.dir.join("state"))
-            .stdin(std::process::Stdio::null())
+            .arg(self.dir.join("state"));
+        Ok((cmd, plan.agent_env))
+    }
+
+    #[cfg(unix)]
+    async fn launch(
+        &self,
+        id: &str,
+        session: &str,
+        name: &str,
+        svc: &Service,
+        shared: bool,
+        on_exit: impl FnOnce(String, Option<i32>) + Send + 'static,
+    ) -> Result<Started, String> {
+        let port = match svc.port {
+            Some(_) => Some(koudmen_box::service::free_port().map_err(|e| e.to_string())?),
+            None => None,
+        };
+        let (mut cmd, agent_env) = self.command(id, name, svc, port).await?;
+        let logs = self.dir.join("logs");
+        std::fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
+        let log_path = logs.join(format!("{id}.log"));
+        let log = std::fs::File::create(&log_path).map_err(|e| e.to_string())?;
+        cmd.stdin(std::process::Stdio::null())
             .stdout(log.try_clone().map_err(|e| e.to_string())?)
             .stderr(log);
         let mut child = cmd
@@ -187,10 +233,7 @@ impl Services {
         if let Some(port) = port {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
             loop {
-                if tokio::net::TcpStream::connect(("127.0.0.1", port))
-                    .await
-                    .is_ok()
-                {
+                if answers(port).await {
                     break;
                 }
                 if let Ok(Some(status)) = child.try_wait() {
@@ -220,7 +263,7 @@ impl Services {
                 pid,
                 users: vec![session.to_owned()],
                 info: info.clone(),
-                env: plan.agent_env.clone(),
+                env: agent_env.clone(),
             },
         );
         let container = id.to_owned();
@@ -231,11 +274,11 @@ impl Services {
         tracing::info!(%id, ?port, "service démarré");
         Ok(Started {
             info,
-            env: plan.agent_env,
+            env: agent_env,
         })
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     async fn launch(
         &self,
         _: &str,
@@ -245,7 +288,7 @@ impl Services {
         _: bool,
         _: impl FnOnce(String, Option<i32>) + Send + 'static,
     ) -> Result<Started, String> {
-        Err("conteneurs disponibles sous Linux et WSL2 seulement".into())
+        Err(koudmen_box::UNSUPPORTED.into())
     }
 
     /// Commande qui lance `koudmend box-run …` : dans un scope systemd utilisateur délégué quand

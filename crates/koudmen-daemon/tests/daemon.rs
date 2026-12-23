@@ -1093,8 +1093,8 @@ fn orchestrator_plans_and_schedules_tasks() {
 }
 
 /// Vrais conteneurs : `cargo test -p koudmen-daemon --test daemon services -- --ignored`
-/// (Linux, réseau, uidmap et plages subordonnées, cgroup délégué).
-#[cfg(target_os = "linux")]
+/// (réseau ; sous Linux : uidmap, plages subordonnées, cgroup délégué ; sur Mac : puce Apple, macOS 26).
+#[cfg(unix)]
 #[test]
 #[ignore = "conteneurs réels"]
 fn services_start_before_the_agent_and_stop_with_it() {
@@ -1174,7 +1174,7 @@ fn services_start_before_the_agent_and_stop_with_it() {
 }
 
 /// PostgreSQL isolé par session (critère de la v1) : même parcours qu'avec Redis.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[test]
 #[ignore = "conteneurs réels"]
 fn postgres_per_session() {
@@ -1239,13 +1239,16 @@ fn postgres_per_session() {
     );
     // Le serveur accepte une connexion (le protocole lui-même est l'affaire de l'agent).
     TcpStream::connect(("127.0.0.1", port)).expect("PostgreSQL");
-    // Les données appartiennent à l'utilisateur de l'hôte.
-    let pgdata = d
-        .data
-        .join("box/volumes")
-        .join(&pa.container)
-        .join("PG_VERSION");
-    assert!(pgdata.exists(), "{}", pgdata.display());
+    // Les données appartiennent à l'utilisateur de l'hôte (sur Mac : dans un volume du moteur).
+    #[cfg(target_os = "linux")]
+    {
+        let pgdata = d
+            .data
+            .join("box/volumes")
+            .join(&pa.container)
+            .join("PG_VERSION");
+        assert!(pgdata.exists(), "{}", pgdata.display());
+    }
 
     // `systemctl --user restart koudmend` envoie SIGTERM : aucune base ne doit rester.
     d.terminate();

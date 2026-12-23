@@ -248,7 +248,7 @@ pub enum Response {
         daemon_version: String,
         /// Nombre maximal de sessions actives en même temps.
         max_sessions: usize,
-        /// Conteneurs (koudmen-box) disponibles : Linux et WSL2.
+        /// Services de dev (koudmen-box) disponibles : Linux, WSL2, Mac à puce Apple (macOS 26).
         #[serde(default)]
         containers: bool,
         /// Description de l'hôte du daemon (« WSL2 · noyau 6.6 »).

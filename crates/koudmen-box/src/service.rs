@@ -71,6 +71,63 @@ fn get<'a>(env: &'a [String], key: &str) -> Option<&'a str> {
         .find_map(|e| e.strip_prefix(key)?.strip_prefix('='))
 }
 
+pub const POSTGRES_DATA: &str = "/var/lib/postgresql/data";
+
+/// Dossier des données dans le conteneur, pour les images connues.
+pub fn data_path(image: &str) -> Option<&'static str> {
+    match image_name(image) {
+        "postgres" => Some(POSTGRES_DATA),
+        "redis" | "valkey" => Some("/data"),
+        "mysql" | "mariadb" => Some("/var/lib/mysql"),
+        _ => None,
+    }
+}
+
+/// Variables du service : celles de `koudmen.toml`, et le mot de passe que PostgreSQL exige.
+pub fn service_env(service: &Service) -> Vec<String> {
+    let mut env: Vec<String> = service
+        .env
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect();
+    if image_name(&service.image) == "postgres"
+        && get(&env, "POSTGRES_PASSWORD").is_none()
+        && get(&env, "POSTGRES_HOST_AUTH_METHOD").is_none()
+    {
+        env.push("POSTGRES_PASSWORD=dev".into());
+    }
+    env
+}
+
+/// Variables données à l'agent pour joindre le service sur `port` de l'hôte.
+pub fn agent_env(
+    name: &str,
+    image: &str,
+    env: &[String],
+    port: Option<u16>,
+) -> Vec<(String, String)> {
+    let Some(p) = port else { return Vec::new() };
+    let upper = name.to_uppercase().replace('-', "_");
+    let mut out = vec![
+        (format!("{upper}_HOST"), "127.0.0.1".to_owned()),
+        (format!("{upper}_PORT"), p.to_string()),
+    ];
+    match image_name(image) {
+        "postgres" => {
+            let user = get(env, "POSTGRES_USER").unwrap_or("postgres");
+            let password = get(env, "POSTGRES_PASSWORD").unwrap_or("");
+            let db = get(env, "POSTGRES_DB").unwrap_or(user);
+            out.push((
+                "DATABASE_URL".into(),
+                format!("postgresql://{user}:{password}@127.0.0.1:{p}/{db}"),
+            ));
+        }
+        "redis" | "valkey" => out.push(("REDIS_URL".into(), format!("redis://127.0.0.1:{p}"))),
+        _ => {}
+    }
+    out
+}
+
 /// Prépare le lancement du service `name` pour la session (ou le projet) `owner`.
 /// `data` : dossier de l'hôte qui garde les données du service.
 pub fn plan(
@@ -96,55 +153,24 @@ pub fn plan(
         None => [image.config.entrypoint.clone(), image.config.cmd.clone()].concat(),
     };
     let mut env = image.config.env.clone();
-    env.extend(service.env.iter().map(|(k, v)| format!("{k}={v}")));
-    let mut binds = Vec::new();
-    let mut agent_env = Vec::new();
-    let upper = name.to_uppercase().replace('-', "_");
-    if let Some(p) = port {
-        agent_env.push((format!("{upper}_HOST"), "127.0.0.1".to_owned()));
-        agent_env.push((format!("{upper}_PORT"), p.to_string()));
-    }
+    env.extend(service_env(service));
     match (kind, port) {
-        ("postgres", Some(p)) => {
-            env.push(format!("PGPORT={p}"));
-            if get(&env, "POSTGRES_PASSWORD").is_none()
-                && get(&env, "POSTGRES_HOST_AUTH_METHOD").is_none()
-            {
-                env.push("POSTGRES_PASSWORD=dev".into());
-            }
-            binds.push(Bind {
-                source: data.to_path_buf(),
-                destination: "/var/lib/postgresql/data".into(),
-                readonly: false,
-            });
-            let user = get(&env, "POSTGRES_USER").unwrap_or("postgres").to_owned();
-            let password = get(&env, "POSTGRES_PASSWORD").unwrap_or("").to_owned();
-            let db = get(&env, "POSTGRES_DB").unwrap_or(&user).to_owned();
-            agent_env.push((
-                "DATABASE_URL".into(),
-                format!("postgresql://{user}:{password}@127.0.0.1:{p}/{db}"),
-            ));
-        }
-        ("redis" | "valkey", Some(p)) => {
-            args.extend(["--port".into(), p.to_string()]);
-            binds.push(Bind {
-                source: data.to_path_buf(),
-                destination: "/data".into(),
-                readonly: false,
-            });
-            agent_env.push(("REDIS_URL".into(), format!("redis://127.0.0.1:{p}")));
-        }
-        ("mysql" | "mariadb", Some(p)) => {
-            env.push(format!("MYSQL_TCP_PORT={p}"));
-            binds.push(Bind {
-                source: data.to_path_buf(),
-                destination: "/var/lib/mysql".into(),
-                readonly: false,
-            });
-        }
+        ("postgres", Some(p)) => env.push(format!("PGPORT={p}")),
+        ("redis" | "valkey", Some(p)) => args.extend(["--port".into(), p.to_string()]),
+        ("mysql" | "mariadb", Some(p)) => env.push(format!("MYSQL_TCP_PORT={p}")),
         (_, Some(p)) => env.push(format!("PORT={p}")),
         (_, None) => {}
     }
+    let binds = port
+        .and_then(|_| data_path(&service.image))
+        .map(|destination| Bind {
+            source: data.to_path_buf(),
+            destination: destination.into(),
+            readonly: false,
+        })
+        .into_iter()
+        .collect();
+    let agent_env = agent_env(name, &service.image, &env, port);
     Plan {
         spec: RunSpec {
             rootfs: image.rootfs.clone(),

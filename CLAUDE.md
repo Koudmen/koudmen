@@ -124,7 +124,13 @@ Protocole v11, sur une seule adresse TCP locale. Chaque connexion commence par
   `/etc/subuid` (`newuidmap`). Réseau de l'hôte, port libre par service. Le conteneur est placé
   dans un sous-cgroup du lanceur, qui doit être délégué : `systemd-run --user --scope
   -p Delegate=yes` quand systemd est là. Services arrêtés (SIGTERM au lanceur) dès que la session
-  est terminale. Hors Linux : services ignorés avec un message.
+  est terminale. Ailleurs : services ignorés avec un message (`koudmen_box::UNSUPPORTED`).
+- **Services de dev sur Mac** (`koudmen-box/src/apple.rs`, puce Apple et macOS 26) : le CLI `container`
+  d'Apple, celui du Mac s'il y est, sinon l'installeur d'Apple (version et empreinte épinglées ensemble)
+  extrait dans `<data_dir>/box/apple` sans droits administrateur. `container run` au premier plan : le
+  daemon suit et arrête ce processus comme `box-run`. Un seul moteur par utilisateur (service launchd
+  `com.apple.container.apiserver`), qui survit au daemon. Son relais accepte les connexions avant que le
+  service écoute : `apple::answers`. Bac à sable : Linux seulement (`sandbox_supported`).
 - **Bac à sable de l'agent** (`[sandbox] image = "…"`, `mounts = ["src:dst[:ro]"]`) : le PTY
   de la session lance `koudmend box-run`, qui lance l'agent dans le conteneur (il hérite du
   terminal ; SIGWINCH, SIGINT, SIGHUP transmis). Montés : worktree et `.git` du dépôt (même

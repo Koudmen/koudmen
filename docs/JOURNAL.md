@@ -741,3 +741,13 @@
 - `koudmen.toml` changé sur GitHub n'est vu qu'au `git fetch` suivant (cinq minutes au plus).
 - Compte dédié : PR 141 ouverte par lui, retenue (sensible), notification reçue sur le téléphone de
   Jessie, `/valider` sur le tableau de bord, puis PR mergée par le compte dédié 50 secondes plus tard.
+
+## 2026-12-23 — Services de dev sur Mac, sans Docker
+
+- Demande de Jessie : lancer Koudmen sur Windows, Linux et macOS sans installer Docker. Linux et WSL2 n'en
+  avaient déjà pas besoin ; sur Mac, les services étaient ignorés.
+- Choix : le CLI `container` d'Apple plutôt que son paquet Swift (une aide Swift à compiler, signer et
+  livrer, avec noyau et image de démarrage). L'installeur d'Apple s'extrait sans droits administrateur,
+  et `container system start` accepte `--install-root` et `--app-root`.
+- Laissé de côté : le bac à sable de l'agent sur Mac, qui demande un `claude` et un `koudmend` pour
+  Linux arm64 et une connexion à part (celle du Mac est dans le trousseau, que Koudmen ne lit pas).
