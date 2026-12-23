@@ -68,14 +68,16 @@ pub fn number_from_url(url: &str) -> Option<u64> {
 pub fn open(
     dir: &Path,
     path: &OsStr,
+    account: Option<&str>,
     base: &str,
     branch: &str,
     title: &str,
     body: &str,
 ) -> io::Result<(u64, String)> {
-    let url = gh(
+    let url = gh_as(
         dir,
         path,
+        account,
         &[
             "pr", "create", "--base", base, "--head", branch, "--title", title, "--body", body,
         ],
@@ -111,6 +113,7 @@ pub fn view(dir: &Path, path: &OsStr, number: u64) -> io::Result<PullRequest> {
 pub fn merge(
     dir: &Path,
     path: &OsStr,
+    account: Option<&str>,
     number: u64,
     method: MergeMethod,
     head: Option<&str>,
@@ -125,12 +128,23 @@ pub fn merge(
     if let Some(head) = head {
         args.extend(["--match-head-commit", head]);
     }
-    gh(dir, path, &args).map(drop)
+    gh_as(dir, path, account, &args).map(drop)
 }
 
 /// Met la branche de la PR à jour avec sa base (commit de merge, côté GitHub).
-pub fn update_branch(dir: &Path, path: &OsStr, number: u64) -> io::Result<()> {
-    gh(dir, path, &["pr", "update-branch", &number.to_string()]).map(drop)
+pub fn update_branch(
+    dir: &Path,
+    path: &OsStr,
+    account: Option<&str>,
+    number: u64,
+) -> io::Result<()> {
+    gh_as(
+        dir,
+        path,
+        account,
+        &["pr", "update-branch", &number.to_string()],
+    )
+    .map(drop)
 }
 
 /// État de la CI, vérifications en échec, et vérifications annulées : celles-ci n'ont rien jugé

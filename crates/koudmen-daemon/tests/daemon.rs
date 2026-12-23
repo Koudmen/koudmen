@@ -1675,7 +1675,7 @@ fn fixed_worktree_serves_one_fiche_after_another() {
     use koudmen_proto::{PilotAction, Plan};
     let (d, root, repo) = pilot_world(
         "fixe",
-        "[projet]\nfusion = \"merge\"\n\n[pilote]\nseuil_fiches = 0\ntableau = true\ncompte_tableau = \"absent\"\n\n[worktrees]\nfixes = true\n\
+        "[projet]\nfusion = \"merge\"\n\n[pilote]\nseuil_fiches = 0\n\n[worktrees]\nfixes = true\n\
          copier = [\".env\"]\npreparation = \"cat .env >> ../prep.log\"\n",
         &[("A", "M1", "", "sensible: oui\n"), ("B", "M1", "", "")],
     );
@@ -1762,13 +1762,6 @@ fn fixed_worktree_serves_one_fiche_after_another() {
                 .any(|q| q.fiche == "A" && q.can_validate)
     });
     assert!(!merged(1), "PR sensible mergée sans validation");
-    // Compte dédié inconnu de `gh` : le pilote le dit, et n'écrit jamais avec le tien.
-    wait("tableau en panne", &|p, _| {
-        let mut q = p.pilot.questions.iter();
-        q.any(|q| q.fiche == "tableau" && q.text.contains("« absent »"))
-    });
-    let calls = std::fs::read_to_string(root.join("gh.log")).expect("gh.log");
-    assert!(!calls.contains("issue "), "{calls}");
     assert!(matches!(
         pilot(PilotAction::Validate {
             id: Some("A".into())
@@ -1816,6 +1809,48 @@ fn fixed_worktree_serves_one_fiche_after_another() {
     assert!(trees.contains("repo-bureau"), "{trees}");
 }
 
+/// Compte dédié inconnu de `gh` : le pilote le dit, et n'écrit jamais avec le compte de
+/// l'utilisateur, ni sur le tableau de bord ni pour ouvrir une PR.
+#[test]
+fn unknown_account_never_falls_back() {
+    let (d, root, repo) = pilot_world(
+        "compte",
+        "[pilote]\nseuil_fiches = 0\ntableau = true\ncompte = \"absent\"\n",
+        &[("A", "M1", "", "")],
+    );
+    let mut cmd = d.connect();
+    let project_id = add_project(&mut cmd, &repo);
+    let on = Request::Pilot {
+        project_id: project_id.clone(),
+        action: koudmen_proto::PilotAction::On,
+    };
+    assert!(matches!(call(&mut cmd, &on), Response::Plan { .. }));
+    let deadline = Instant::now() + Duration::from_secs(45);
+    loop {
+        let r = Request::ListFiches {
+            project_id: project_id.clone(),
+            refresh: false,
+        };
+        let Response::Plan { plan } = call(&mut cmd, &r) else {
+            panic!("plan");
+        };
+        let said = |fiche: &str| {
+            let mut q = plan.pilot.questions.iter();
+            q.any(|q| q.fiche == fiche && q.text.contains("« absent »"))
+        };
+        if said("tableau") && said("A") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{:#?}", plan.pilot);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let calls = std::fs::read_to_string(root.join("gh.log")).expect("gh.log");
+    assert!(
+        !calls.contains("issue ") && !calls.contains("pr create"),
+        "{calls}"
+    );
+}
+
 /// Mode pilote, de bout en bout : quatre fiches s'enchaînent sans clic. A est sensible : sa PR
 /// attend la validation, et B avec elle ; l'agent de B s'arrête avant la fin et est relancé ; C
 /// pose une question ; D casse la CI et la corrige.
@@ -1826,7 +1861,7 @@ fn pilot_chains_the_fiches() {
     use koudmen_proto::{PilotAction, PilotStatus, Plan};
     let (d, root, repo) = pilot_world(
         "pilote",
-        "[projet]\nfusion = \"merge\"\neffort_bureau = \"high\"\n\n[agent]\ncommandes = [\"make *\"]\nmodele = \"haiku\"\neffort = \"low\"\n\n[pilote]\ntableau = true\ncompte_tableau = \"robot\"\nseuil_fiches = 1\n",
+        "[projet]\nfusion = \"merge\"\neffort_bureau = \"high\"\n\n[agent]\ncommandes = [\"make *\"]\nmodele = \"haiku\"\neffort = \"low\"\n\n[pilote]\ntableau = true\ncompte = \"robot\"\nseuil_fiches = 1\n",
         &[
             ("A", "M1", "", "sensible: oui\n"),
             ("B", "M1", "A", "effort: medium\n"),
@@ -2012,8 +2047,13 @@ fn pilot_chains_the_fiches() {
         assert!(main.contains(f), "{main}");
     }
     assert!(!main.contains("casse.txt"));
-    // Le compte dédié n'écrit que le tableau de bord, te mentionne, et son jeton ne fuit pas.
-    let writes = |l: &&str| l.starts_with("issue ") || l.contains("/reactions");
+    // Le compte dédié écrit le tableau de bord et les PR, te mentionne, et son jeton ne fuit pas.
+    let writes = |l: &&str| {
+        l.starts_with("issue ")
+            || l.contains("/reactions")
+            || l.starts_with("pr create")
+            || l.starts_with("pr merge")
+    };
     let calls = log("gh.log");
     let robot = log("robot.log");
     assert!(robot.lines().all(|l| writes(&l)), "{robot}");

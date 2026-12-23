@@ -2098,6 +2098,14 @@ impl Daemon {
             .collect())
     }
 
+    /// Compte GitHub dédié du projet (`[pilote].compte`), lu dans la branche de base ; sinon, le
+    /// compte actif de `gh`.
+    fn gh_account(&self, project_id: &str) -> Option<String> {
+        self.base_config(project_id)
+            .and_then(|c| c.pilote.compte)
+            .filter(|a| !a.trim().is_empty())
+    }
+
     /// Pousse la branche et ouvre la PR.
     pub async fn open_pr(self: &Arc<Self>, id: &str) -> Result<SessionSummary> {
         let record = self.record(id)?;
@@ -2120,6 +2128,7 @@ impl Daemon {
         );
         let fiche = s.fiche.clone();
         let planning = s.planning;
+        let account = self.gh_account(&s.project_id);
         let (wt, branch, title, b) = (
             s.worktree.clone(),
             s.branch.clone(),
@@ -2161,7 +2170,15 @@ impl Daemon {
                 };
                 let body = pr_body(&commits, fiche.as_deref(), &files, &footer);
                 koudmen_git::git(&wt, &["push", "-u", "origin", &branch])?;
-                koudmen_scm::open(&wt, &pty::agent_path(), &b, &branch, &title, &body)
+                koudmen_scm::open(
+                    &wt,
+                    &pty::agent_path(),
+                    account.as_deref(),
+                    &b,
+                    &branch,
+                    &title,
+                    &body,
+                )
             })
             .await
             .map_err(err)?
@@ -2217,9 +2234,16 @@ impl Daemon {
     ) -> Result<()> {
         let s = self.record(id)?.summary;
         let pr = s.pr.ok_or("La session n'a pas de PR.")?;
-        let wt = s.worktree.clone();
+        let (wt, account) = (s.worktree.clone(), self.gh_account(&s.project_id));
         tokio::task::spawn_blocking(move || {
-            koudmen_scm::merge(&wt, &pty::agent_path(), pr.number, method, head.as_deref())
+            koudmen_scm::merge(
+                &wt,
+                &pty::agent_path(),
+                account.as_deref(),
+                pr.number,
+                method,
+                head.as_deref(),
+            )
         })
         .await
         .map_err(err)?

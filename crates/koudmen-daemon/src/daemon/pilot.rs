@@ -1598,8 +1598,17 @@ impl Daemon {
                 return d.hold(&id, format!("{title}, mais {why}"), true);
             }
             if pr.behind {
+                let account = d
+                    .record(&id)
+                    .ok()
+                    .and_then(|r| d.gh_account(&r.summary.project_id));
                 let updated = tokio::task::spawn_blocking(move || {
-                    koudmen_scm::update_branch(&wt, &pty::agent_path(), pr.number)
+                    koudmen_scm::update_branch(
+                        &wt,
+                        &pty::agent_path(),
+                        account.as_deref(),
+                        pr.number,
+                    )
                 })
                 .await;
                 match updated {

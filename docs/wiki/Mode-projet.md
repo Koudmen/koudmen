@@ -187,7 +187,7 @@ tokens_par_jour = 5_000_000             # sans compter les lectures de cache
 essais_par_fiche = 3                    # corrections demandées à l'agent avant de t'appeler
 test = "npm test"                       # lancé par Koudmen avant d'ouvrir la PR
 tableau = true                          # 1.8 : tableau de bord sur GitHub (étape 7)
-compte_tableau = "mon-pilote"           # 1.9 : compte GitHub qui l'écrit (étape 7)
+compte = "mon-pilote"                   # 1.9 : compte GitHub de Koudmen (étape 7)
 seuil_fiches = 2                        # 1.9 : moins de fiches à faire, le bureau en écrit (0 : jamais)
 bureau_par_jour = 10                    # 1.9 : sessions bureau lancées par le pilote (0 : aucune)
 plan_auto = true                        # 1.9 : merge seul la PR « Plan » de ces sessions
@@ -338,7 +338,10 @@ commentaire modifié après coup.
   agents.
 - La machine qui fait tourner le daemon doit rester allumée.
 
-### Un compte dédié pour être notifié — 1.9
+### Un compte GitHub dédié — 1.9
+
+Sans lui, tout ce que fait Koudmen porte ton nom : GitHub ne te notifie pas, et tu ne peux pas approuver
+ses PR, puisque ce sont les tiennes.
 
 1. Crée un second compte GitHub et invite-le sur le dépôt avec le rôle **Write**.
 2. Sur la machine du daemon, ajoute-le à `gh`, puis **reviens à ton compte**, car `gh` rend actif celui
@@ -349,10 +352,11 @@ commentaire modifié après coup.
    gh auth switch --user <ton-compte>
    ```
 
-3. Dans `koudmen.toml`, sur la branche de base : `compte_tableau = "<le second compte>"` dans `[pilote]`.
+3. Dans `koudmen.toml`, sur la branche de base : `compte = "<le second compte>"` dans `[pilote]`.
 
-Ce compte écrit l'issue et ses commentaires, où il te mentionne. Tout le reste (PR, merges, releases)
-garde ton compte, et seuls tes commentaires donnent des ordres. Son jeton reste dans `gh` : Koudmen le
+Ce compte écrit l'issue et ses commentaires, où il te mentionne ; il ouvre et merge aussi les PR. Les
+commits, les push et les releases gardent ton compte, et seuls tes commentaires donnent des ordres : une
+approbation sur GitHub ne remplace pas `/valider`. Son jeton reste dans `gh` : Koudmen le
 lui demande à chaque écriture et ne l'enregistre nulle part. Si ce compte ne marche plus, le pilote
 l'affiche dans la vue Plan ; il n'écrit jamais avec le tien à la place.
 

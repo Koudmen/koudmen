@@ -722,3 +722,9 @@
   `bureau_par_jour = 3`, `seuil_fiches = 0`, `fixes = true`, sans `preparation` ; daemon isolé ;
   trois fiches, dont une sensible. Si aucune ne bloque d'elle-même, demander à l'agent d'écrire une
   vraie question. Avant de relancer l'ancien pilote : `main` local avancé sur `origin/main`.
+
+## 2026-12-23 — 1.9, point 6 : le compte dédié ouvre et merge aussi les PR
+
+- Remarque de Jessie pendant l'essai : avec un seul compte, on valide ses propres PR. Le réglage devient
+  `[pilote].compte` et couvre les PR. Une application GitHub « Koudmen » (badge bot) serait plus propre
+  pour d'autres utilisateurs ; elle demande une clé privée et une installation par organisation.

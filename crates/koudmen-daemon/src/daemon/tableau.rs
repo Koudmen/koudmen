@@ -1,7 +1,7 @@
 //! Tableau de bord à distance (1.8) : une issue GitHub par projet piloté, tenue à jour, dont les
 //! commentaires donnent des ordres. Textes et commandes dans `koudmen_orchestrator::tableau`.
 //!
-//! Koudmen écrit avec ton compte `gh`, ou avec un compte dédié (`[pilote].compte_tableau`) pour
+//! Koudmen écrit avec ton compte `gh`, ou avec un compte dédié (`[pilote].compte`) pour
 //! que GitHub te notifie. Ses messages portent une marque, et seuls les commentaires de ton
 //! compte, non modifiés, sont suivis.
 
@@ -103,10 +103,7 @@ impl Daemon {
         let Some(plan) = self.plan_of(project) else {
             return Ok(());
         };
-        let account = self
-            .base_config(project)
-            .and_then(|c| c.pilote.compte_tableau)
-            .filter(|a| !a.trim().is_empty());
+        let account = self.gh_account(project);
         // Ton compte : celui qui est actif dans `gh`, et jamais le compte dédié.
         let me = |dir: PathBuf, account: Option<String>| {
             gh(move |path| {
