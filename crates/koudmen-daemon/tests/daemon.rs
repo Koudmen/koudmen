@@ -1771,7 +1771,19 @@ fn fixed_worktree_serves_one_fiche_after_another() {
     });
 
     let read = |p: PathBuf| std::fs::read_to_string(p).unwrap_or_default();
-    // Une préparation par fiche, pas à la reprise.
+    // Une préparation par fiche, ni à la reprise ni pour le bureau (qui a son worktree).
+    let r = Request::StartPlanning {
+        project_id: project.clone(),
+        note: None,
+        cols: 80,
+        rows: 24,
+    };
+    let r = call(&mut cmd, &r);
+    assert!(!matches!(r, Response::Error { .. }), "{r:?}");
+    wait("bureau lancé", &|_, l| {
+        l.iter()
+            .any(|s| s.planning && s.state != SessionState::Preparing)
+    });
     assert_eq!(
         read(repo.with_file_name("prep.log")),
         "SECRET=1\nSECRET=1\n"
@@ -1790,7 +1802,9 @@ fn fixed_worktree_serves_one_fiche_after_another() {
         assert!(Instant::now() < deadline, "branche de A encore là");
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert_eq!(git(&repo, &["worktree", "list"]).lines().count(), 2);
+    let trees = git(&repo, &["worktree", "list"]);
+    assert_eq!(trees.lines().count(), 3, "{trees}");
+    assert!(trees.contains("repo-bureau"), "{trees}");
 }
 
 /// Mode pilote, de bout en bout : quatre fiches s'enchaînent sans clic. A est sensible : sa PR
