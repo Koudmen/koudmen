@@ -349,10 +349,10 @@ fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
             status: koudmen_proto::PilotStatus::Running,
             milestone: Some("M2".into()),
             questions: vec![koudmen_proto::PilotQuestion {
-                session_id: Some("export-csv".into()),
                 fiche: "M2-04".into(),
                 text: "Période : date de création ou date d'envoi du devis ?".into(),
-                can_validate: false,
+                decision: true,
+                ..Default::default()
             }],
             fiches_today: 3,
             fiches_max: Some(12),

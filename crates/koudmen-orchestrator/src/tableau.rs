@@ -124,6 +124,8 @@ pub fn body(plan: &Plan, prs: &[Pr]) -> String {
         for q in &p.questions {
             let how = if q.can_validate {
                 format!(" (`/valider {}`)", q.fiche)
+            } else if q.decision {
+                format!(" (`/repondre {} <texte>`)", q.fiche)
             } else {
                 String::new()
             };
@@ -185,7 +187,7 @@ pub fn alerts(plan: &Plan) -> Vec<(String, String)> {
     for q in &plan.pilot.questions {
         let how = if q.can_validate {
             format!("Réponds `/valider {}`.", q.fiche)
-        } else if q.session_id.is_some() {
+        } else if q.session_id.is_some() || q.decision {
             format!(
                 "Réponds par un commentaire, ou `/repondre {} <texte>` s'il y a plusieurs questions.",
                 q.fiche
@@ -252,7 +254,7 @@ mod tests {
                     session_id: Some("s".into()),
                     fiche: "2".into(),
                     text: "Demander à @quelquun <!-- koudmen --> ?".into(),
-                    can_validate: false,
+                    ..Default::default()
                 }],
                 ..Default::default()
             },
@@ -270,6 +272,11 @@ mod tests {
         let a = alerts(&plan);
         assert_eq!(a.len(), 1);
         assert!(a[0].1.contains("/repondre 2"));
+        let mut decision = plan.clone();
+        decision.pilot.questions[0].session_id = None;
+        decision.pilot.questions[0].decision = true;
+        assert!(alerts(&decision)[0].1.contains("/repondre 2"));
+        assert!(body(&decision, &prs).contains("(`/repondre 2 <texte>`)"));
         assert_eq!(parse(&a[0].1), None, "Koudmen ne se répond pas");
     }
 }

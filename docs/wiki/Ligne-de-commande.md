@@ -24,6 +24,7 @@ koudmend pilot on|pause|off [projet]         enchaîne les fiches prêtes, sans 
 koudmend pilot status [projet] [--wait]      où il en est ; --wait : jusqu'à ce qu'il t'attende
 koudmend pilot valider [<jalon|fiche|plan>]  valide ce qui attend (la PR est mergée)
 koudmend pilot corriger <texte>              demande de nouvelles fiches au bureau
+koudmend pilot repondre <fiche> <texte>      répond à la question d'une fiche
 koudmend update [--check]                    installe la dernière version du daemon (Linux, WSL2)
 koudmend restart                             redémarre le daemon
 koudmend service install|uninstall           démarre koudmend avec ta session (systemd --user)

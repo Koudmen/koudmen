@@ -1005,6 +1005,26 @@ impl Koudmen {
                 ));
                 window.focus(&self.form_focus, cx);
             }
+            Action::AnswerFiche(project_id, fiche) => {
+                self.project_filter = Some(project_id);
+                self.view = View::Plan;
+                let mut form = Form::new(
+                    FormKind::Answer,
+                    vec![
+                        Field::new("Fiche", "", true).with_value(fiche),
+                        Field::new(
+                            "Ta décision",
+                            "le bureau la reporte dans la fiche et le plan",
+                            true,
+                        ),
+                    ],
+                    0,
+                    0,
+                );
+                form.focused = 1;
+                self.form = Some(form);
+                window.focus(&self.form_focus, cx);
+            }
             Action::OpenPr(id) => {
                 self.notice = Some("Ouverture de la PR…".into());
                 self.send(Request::OpenPr { id }, cx, |this, result, _| {
@@ -1464,17 +1484,22 @@ impl Koudmen {
                     rows,
                 }
             }
-            FormKind::Correct => {
+            FormKind::Correct | FormKind::Answer => {
                 let Some(project_id) = plan_project else {
                     form.busy = false;
                     return;
                 };
-                Request::Pilot {
-                    project_id,
-                    action: PilotAction::Correct {
+                let action = if form.kind == FormKind::Correct {
+                    PilotAction::Correct {
                         text: form.value(0).to_owned(),
-                    },
-                }
+                    }
+                } else {
+                    PilotAction::Answer {
+                        fiche: form.value(0).to_owned(),
+                        text: form.value(1).to_owned(),
+                    }
+                };
+                Request::Pilot { project_id, action }
             }
             // Traité plus haut, sans requête au daemon.
             FormKind::AddHost => return,
@@ -2772,6 +2797,14 @@ impl Koudmen {
                     .into(),
                     false,
                     Action::Open(id),
+                ));
+            }
+            if q.decision {
+                row = row.child(order(
+                    format!("pilot-answer-{i}"),
+                    "Répondre…".into(),
+                    false,
+                    Action::AnswerFiche(pid.clone(), q.fiche.clone()),
                 ));
             }
             // La validation du jalon, en haut, couvre déjà ses fiches.
@@ -4609,6 +4642,7 @@ impl Koudmen {
             FormKind::Task => "Ajouter une tâche",
             FormKind::SwitchAgent => "Changer d'agent",
             FormKind::Correct => "Demander des corrections",
+            FormKind::Answer => "Répondre au bureau",
             FormKind::AddHost => "Ajouter une machine",
         };
         let mut fields = div().flex().flex_col().gap_3();
@@ -4743,6 +4777,7 @@ impl Koudmen {
                 FormKind::Task => "Enregistrement…",
                 FormKind::SwitchAgent => "Relance de l'agent dans le même worktree…",
                 FormKind::Correct => "Lancement de la session bureau…",
+                FormKind::Answer => "Envoi…",
                 FormKind::AddHost => "Connexion…",
             }
         } else {

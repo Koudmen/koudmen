@@ -7,14 +7,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use koudmen_agents::{Permissions, Reset, ResetDay};
 use koudmen_box::config::BoxConfig;
-use koudmen_orchestrator::fiches::Status;
+use koudmen_orchestrator::fiches::{self, Need, STOCK, Status};
 use koudmen_orchestrator::pilote::{self, Gate};
 use koudmen_orchestrator::publication;
 use koudmen_proto::{
@@ -45,6 +45,8 @@ const NUDGE: &str = "Personne n'est devant ce terminal. Si la fiche est terminé
      `bloquee` et commite-la. Sinon, continue.";
 const UNCOMMITTED: &str = "Des modifications ne sont pas commitées : commite ce qui fait partie \
      de la fiche et retire le reste, sans pousser.";
+/// Lancements du bureau pour le même objet, au plus, avant de te le confier.
+const BUREAU_TRIES: u32 = 2;
 
 /// État gardé d'un pilote (table `pilot`, en JSON).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +65,24 @@ pub(super) struct PilotState {
     /// Fiche de publication → tag annoncé à l'agent, à créer après ta validation.
     versions: HashMap<String, String>,
     pub(super) releases: Vec<Release>,
+    /// Session bureau que le pilote a lancée.
+    bureau: Option<Bureau>,
+    bureau_today: u32,
+    /// Objet confié au bureau → lancements restés sans effet.
+    tries: HashMap<String, u32>,
+    /// Fiche en attente → ta décision, à confier au bureau.
+    answers: HashMap<String, String>,
+    /// Avancement du plan quand le bureau n'avait rien à publier : inutile de redemander.
+    nothing: String,
+}
+
+/// Session bureau lancée par le pilote. `session` est vide le temps du lancement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Bureau {
+    session: String,
+    need: Need,
+    /// Nombre de fiches du plan au lancement.
+    fiches: usize,
 }
 
 /// Release créée par Koudmen.
@@ -79,8 +99,19 @@ impl PilotState {
             self.day = today;
             self.fiches_today = 0;
             self.tokens_today = 0;
+            self.bureau_today = 0;
         }
     }
+
+    fn tried(&self, object: &str) -> u32 {
+        self.tries.get(object).copied().unwrap_or_default()
+    }
+}
+
+/// Le plan a-t-il avancé ? Change dès qu'une fiche est ajoutée ou faite.
+fn progress(plan: &Plan) -> String {
+    let done = plan.fiches.iter().filter(|f| f.state == FicheState::Done);
+    format!("{}/{}", done.count(), plan.fiches.len())
 }
 
 /// Actions en cours et tentées : rien de tout cela ne survit au daemon.
@@ -91,10 +122,19 @@ struct Runtime {
     tried: HashMap<String, (String, u64)>,
     /// Session → ce qui t'attend (motif, et si une validation y répond).
     held: HashMap<String, (String, bool)>,
+    /// Session dont la fiche est bloquée → sa question.
+    blocked: HashMap<String, Blocked>,
     /// Session → reprise après une limite d'usage.
     quota: HashMap<String, u64>,
     /// Projet → dernière erreur de lancement.
     error: HashMap<String, String>,
+}
+
+#[derive(Clone)]
+struct Blocked {
+    question: String,
+    /// La base a-t-elle une réponse ? Vérifié une fois par lecture du plan.
+    answered: Option<(u64, bool)>,
 }
 
 #[derive(Default)]
@@ -188,14 +228,22 @@ impl Daemon {
             .unwrap_or_default()
     }
 
-    /// Le pilote conduit la session : elle porte une fiche d'un projet piloté.
+    /// Le pilote conduit la session : elle porte une fiche d'un projet piloté, ou c'est son bureau.
     pub(super) fn piloted(&self, s: &SessionSummary) -> bool {
-        s.fiche.is_some() && self.pilot_state(&s.project_id).on
+        (s.fiche.is_some() || s.planning) && self.pilot_state(&s.project_id).on
+    }
+
+    /// Session bureau lancée par le pilote : elle travaille sans toi.
+    fn bureau_alone(&self, s: &SessionSummary) -> bool {
+        s.planning
+            && self
+                .pilot_state(&s.project_id)
+                .bureau
+                .is_some_and(|b| b.session.is_empty() || b.session == s.id)
     }
 
     pub(super) fn pilot_paused(&self, s: &SessionSummary) -> bool {
-        let state = self.pilot_state(&s.project_id);
-        s.fiche.is_some() && state.on && state.paused
+        self.piloted(s) && self.pilot_state(&s.project_id).paused
     }
 
     pub(super) async fn update_pilot(
@@ -242,7 +290,7 @@ impl Daemon {
     pub(super) fn note_quota(&self, session_id: &str, notice: &str) {
         let piloted = self
             .record(session_id)
-            .is_ok_and(|r| self.piloted(&r.summary));
+            .is_ok_and(|r| r.summary.fiche.is_some() && self.piloted(&r.summary));
         if !piloted || koudmen_agents::is_quota_warning(notice) {
             return;
         }
@@ -258,7 +306,9 @@ impl Daemon {
     /// Permissions de l'agent d'une session de fiche, d'après `[agent]` de la branche de base :
     /// celui du worktree, l'agent pourrait le changer.
     pub(super) fn permissions(&self, s: &SessionSummary, sandboxed: bool) -> Option<Permissions> {
-        s.fiche.as_ref()?;
+        if s.fiche.is_none() && !self.bureau_alone(s) {
+            return None;
+        }
         let on = self.pilot_state(&s.project_id).on;
         let agent = self.base_config(&s.project_id)?.agent;
         if !on && agent == Default::default() {
@@ -303,6 +353,8 @@ impl Daemon {
                 self.update_pilot(project_id, |s| {
                     s.on = true;
                     s.paused = false;
+                    s.tries.clear();
+                    s.nothing.clear();
                     s.roll(today());
                 })
                 .await;
@@ -351,7 +403,35 @@ impl Daemon {
                     "Corrections demandées{place}, à traduire en nouvelles fiches (dans le même \
                      jalon) : {text}"
                 );
-                self.start_planning(project_id, Some(note), 120, 40).await?;
+                if self.pilot_state(project_id).on {
+                    let _one = self.pilot_lock.lock().await;
+                    let need = Need::Correct { text: note };
+                    self.launch_bureau(project_id, need).await?;
+                } else {
+                    self.start_planning(project_id, Some(note), None, 120, 40)
+                        .await?;
+                }
+            }
+            PilotAction::Answer { fiche, text } => {
+                let text = text.trim().to_owned();
+                if text.is_empty() {
+                    return Err("La réponse est vide.".into());
+                }
+                let q = super::tableau::open_question(&plan, Some(&fiche))?;
+                match &q.session_id {
+                    Some(session) if !q.decision => self.user_message(session, &text).await?,
+                    _ => {
+                        self.update_pilot(project_id, |s| {
+                            let need = Need::Answer {
+                                fiche: fiche.clone(),
+                                text: text.clone(),
+                            };
+                            s.tries.remove(&need.object());
+                            s.answers.insert(fiche, text);
+                        })
+                        .await
+                    }
+                }
             }
         }
         self.pilot_step(project_id).await;
@@ -481,6 +561,13 @@ impl Daemon {
             let mut run = lock(&self.pilots.run);
             run.held.remove(id);
             run.tried.remove(id);
+            run.blocked.remove(id);
+        }
+        // Tu parles au bureau : il ne travaille plus seul, sa PR attendra ta validation.
+        if let Ok(s) = self.record(id).map(|r| r.summary)
+            && self.bureau_alone(&s)
+        {
+            self.update_pilot(&s.project_id, |p| p.bureau = None).await;
         }
         self.set_fixes(id, 0).await;
         Ok(())
@@ -601,7 +688,7 @@ impl Daemon {
                     session_id: None,
                     fiche: f.id.clone(),
                     text,
-                    can_validate: false,
+                    ..Default::default()
                 });
             }
         }
@@ -743,6 +830,7 @@ impl Daemon {
         let mut active = 0;
         let mut questions = unpublished;
         let mut resume_at: Option<u64> = None;
+        let mut blocked = Vec::new();
         for s in self.fiche_sessions(project_id) {
             let fiche_id = s.fiche.clone().unwrap_or_default();
             let Some(fiche) = plan.fiche(&fiche_id) else {
@@ -756,12 +844,19 @@ impl Daemon {
             match self.situation(&s, fiche, &plan, &config, &state).await {
                 None => {}
                 Some(Situation::Active) => active += 1,
+                Some(Situation::Held { .. })
+                    if s.state == SessionState::WaitingForUser
+                        && lock(&self.pilots.run).blocked.contains_key(&s.id) =>
+                {
+                    blocked.push((s, fiche));
+                }
                 Some(Situation::Held { text, can_validate }) => {
                     questions.push(PilotQuestion {
                         session_id: Some(s.id),
                         fiche: fiche_id,
                         text,
                         can_validate,
+                        decision: false,
                     });
                 }
             }
@@ -775,10 +870,34 @@ impl Daemon {
                     f.gate().unwrap_or_default()
                 ),
                 can_validate: true,
+                ..Default::default()
             });
         }
-        if let Some(q) = self.bureau_question(&plan, state.paused).await {
-            questions.push(q);
+        let (bureau_busy, question) = self.bureau_step(project_id, &plan, &config, &state).await;
+        questions.extend(question);
+        let mut needs = self
+            .bureau_needs(&plan, &config, &blocked, &mut questions)
+            .await;
+        // Une question que le bureau traite, ou va traiter : ce n'est pas encore à toi.
+        let unblocking = needs
+            .iter()
+            .chain(
+                self.pilot_state(project_id)
+                    .bureau
+                    .as_ref()
+                    .map(|b| &b.need),
+            )
+            .any(|n| matches!(n, Need::Blocked { .. } | Need::Answer { .. }));
+        if !state.paused && resume_at.is_none() {
+            for (s, fiche) in blocked {
+                if active < config.pilote.parallelisme
+                    && fiche.missing.is_empty()
+                    && self.answered(&s, fiche, &plan, &config).await
+                {
+                    self.resume_blocked(&s, fiche, &plan);
+                    active += 1;
+                }
+            }
         }
 
         // Fiches à lancer.
@@ -828,7 +947,7 @@ impl Daemon {
                         "{failed} sessions en erreur : regarde la dernière, puis retire-les \
                          pour relancer la fiche"
                     ),
-                    can_validate: false,
+                    ..Default::default()
                 });
             } else {
                 ready.push(id);
@@ -876,10 +995,28 @@ impl Daemon {
             }
         }
 
+        if !state.paused
+            && resume_at.is_none()
+            && !bureau_busy
+            && !needs.is_empty()
+            && let Err(e) = self
+                .launch_next_need(project_id, needs.swap_remove(0))
+                .await
+        {
+            detail = Some(e);
+        }
+        let bureau = self.pilot_state(project_id).bureau;
+        if detail.is_none()
+            && let Some(b) = &bureau
+        {
+            let title = b.need.title();
+            detail = Some(title.replacen("Plan", "bureau", 1));
+        }
+
         // Jalon à valider : rien d'autre n'avance, et tout ce qui reste attend ta validation.
         let mut awaiting = None;
         match &step.gate {
-            Gate::Milestone { name, detail: d } => {
+            Gate::Milestone { name, detail: d } if !unblocking => {
                 awaiting = Some(name.clone());
                 detail = Some(d.clone());
             }
@@ -920,7 +1057,9 @@ impl Daemon {
             PilotStatus::Paused
         } else if resume_at.is_some() {
             PilotStatus::Quota
-        } else if active > 0 {
+        } else if active > 0
+            || bureau.is_some() && (unblocking || !to_validate && questions.is_empty())
+        {
             PilotStatus::Running
         } else if capped.is_some() && !ready.is_empty() {
             detail = capped;
@@ -1027,7 +1166,9 @@ impl Daemon {
         let max = config.pilote.essais_par_fiche;
         match s.state {
             Created | Preparing | Running => {
-                lock(&self.pilots.run).held.remove(&s.id);
+                let mut run = lock(&self.pilots.run);
+                run.held.remove(&s.id);
+                run.blocked.remove(&s.id);
                 Some(Situation::Active)
             }
             PrOpen => Some(Situation::Active),
@@ -1141,6 +1282,13 @@ impl Daemon {
             }
             Some((Status::Blocked | Status::AwaitingDecision, question)) => {
                 let text = question.unwrap_or_else(|| "Fiche bloquée, sans question écrite".into());
+                let question = Blocked {
+                    question: text.clone(),
+                    answered: None,
+                };
+                lock(&self.pilots.run)
+                    .blocked
+                    .insert(id.to_owned(), question);
                 self.hold(id, text, false);
             }
             _ => {
@@ -1263,23 +1411,49 @@ impl Daemon {
                 }
             }
         }
+        let check = move |_: &Path, files: &[String]| {
+            let f = files.iter().find(|f| pilote::sensitive(f))?;
+            (!approved).then(|| format!("elle change `{f}`, qui protège le pilote"))
+        };
+        let base = plan.source.clone();
+        self.merge_ready(s, title, base, projet.fusion, approved, state.paused, check)
+    }
+
+    /// Merge une PR prête si `check` (worktree, fichiers changés) n'y trouve rien qui doive
+    /// attendre ta validation. Renvoie ce qui la retient.
+    #[allow(clippy::too_many_arguments)]
+    fn merge_ready(
+        self: &Arc<Self>,
+        s: &SessionSummary,
+        title: String,
+        base: String,
+        method: koudmen_proto::MergeMethod,
+        approved: bool,
+        paused: bool,
+        check: impl FnOnce(&Path, &[String]) -> Option<String> + Send + 'static,
+    ) -> Option<(String, bool)> {
+        let pr = s.pr.clone()?;
         if let Some((text, v)) = lock(&self.pilots.run).held.get(&s.id).cloned() {
             // Une erreur de merge se retente ; un fichier sensible attend ta validation.
             if v {
                 return Some((text, v));
             }
         }
-        if state.paused {
+        if paused {
             return None;
         }
-        let (d, id, method) = (self.clone(), s.id.clone(), projet.fusion);
-        let base = plan.source.clone();
+        let (d, id, branch) = (self.clone(), s.id.clone(), self.base_of(s));
         let key = format!("merge {} {} {approved}", pr.head, pr.behind);
         self.act(&s.id, key, async move {
             let wt = match d.record(&id) {
                 Ok(r) => r.summary.worktree,
                 Err(_) => return,
             };
+            // GitHub a pu ramener une base plus récente dans la PR : la nôtre doit la suivre, ou
+            // ses fichiers passeraient pour ceux de la branche.
+            let dir = wt.clone();
+            let _ =
+                tokio::task::spawn_blocking(move || koudmen_git::tree::fetch(&dir, &branch)).await;
             let mut checked = d.pr_matches(&wt, &pr.head, &base).await;
             if matches!(checked, Ok((false, _))) {
                 // Commits locaux pas encore poussés, ou base ramenée par GitHub dans la PR :
@@ -1301,12 +1475,12 @@ impl Daemon {
                 }
                 Err(e) => return d.hold(&id, format!("{title} : {e}"), false),
             };
-            if !approved && let Some(f) = files.iter().find(|f| pilote::sensitive(f)) {
-                return d.hold(
-                    &id,
-                    format!("{title}, mais elle change `{f}`, qui protège le pilote"),
-                    true,
-                );
+            let dir = wt.clone();
+            let why = tokio::task::spawn_blocking(move || check(&dir, &files))
+                .await
+                .unwrap_or_else(|e| Some(e.to_string()));
+            if let Some(why) = why {
+                return d.hold(&id, format!("{title}, mais {why}"), true);
             }
             if pr.behind {
                 let updated = tokio::task::spawn_blocking(move || {
@@ -1343,7 +1517,7 @@ impl Daemon {
     /// Le relevé décrit-il le dernier commit de l'agent ? Et les fichiers que change la branche.
     async fn pr_matches(
         &self,
-        worktree: &std::path::Path,
+        worktree: &Path,
         head: &str,
         base: &str,
     ) -> Result<(bool, Vec<String>)> {
@@ -1357,44 +1531,501 @@ impl Daemon {
         .map_err(err)
     }
 
-    /// Session bureau : ouvre sa PR quand elle a fini, et te la présente.
-    async fn bureau_question(self: &Arc<Self>, plan: &Plan, paused: bool) -> Option<PilotQuestion> {
-        let s = self.record(plan.planning_session.as_deref()?).ok()?.summary;
+    // ---- Bureau ----
+
+    /// Ce qu'il faut demander au bureau, du plus urgent au moins urgent. Ce qu'il ne peut pas
+    /// (ou plus) traiter devient une question pour toi.
+    async fn bureau_needs(
+        self: &Arc<Self>,
+        plan: &Plan,
+        config: &BoxConfig,
+        blocked: &[(SessionSummary, &Fiche)],
+        questions: &mut Vec<PilotQuestion>,
+    ) -> Vec<Need> {
+        let state = self.pilot_state(&plan.project_id);
+        let caps = &config.pilote;
+        let format = config.projet.clone().unwrap_or_default().format;
+        let working = state.bureau.as_ref().map(|b| b.need.object());
+        let open = state.bureau_today < caps.bureau_par_jour
+            && caps.tokens_par_jour.is_none_or(|m| state.tokens_today < m);
+        let (mut answers, mut asked) = (Vec::new(), Vec::new());
+
+        // Fiches que la base dit bloquées, ou en attente d'une décision.
+        for f in &plan.fiches {
+            let status = format.status(&f.status);
+            if !matches!(status, Status::Blocked | Status::AwaitingDecision) {
+                continue;
+            }
+            let text = self
+                .fiche_text(&plan.project_id, &f.id)
+                .await
+                .ok()
+                .and_then(|t| fiches::question(&t))
+                .unwrap_or_else(|| "Fiche en attente, sans question écrite".into());
+            if let Some(answer) = state.answers.get(&f.id) {
+                let need = Need::Answer {
+                    fiche: f.id.clone(),
+                    text: answer.clone(),
+                };
+                if working.as_deref() == Some(&need.object()) {
+                    continue;
+                }
+                if state.tried(&need.object()) < BUREAU_TRIES {
+                    answers.push(need);
+                    continue;
+                }
+                self.update_pilot(&plan.project_id, |s| {
+                    s.answers.remove(&f.id);
+                })
+                .await;
+            }
+            if status == Status::Blocked {
+                let branch = f
+                    .session_id
+                    .as_ref()
+                    .and_then(|s| self.record(s).ok())
+                    .map(|r| r.summary)
+                    .filter(|s| s.state != SessionState::Done)
+                    .map(|s| s.branch);
+                let need = Need::Blocked {
+                    fiche: f.id.clone(),
+                    question: text.clone(),
+                    branch,
+                };
+                if working.as_deref() == Some(&need.object()) {
+                    continue;
+                }
+                if open && state.tried(&need.object()) < BUREAU_TRIES {
+                    asked.push(need);
+                    continue;
+                }
+            }
+            questions.push(PilotQuestion {
+                fiche: f.id.clone(),
+                text,
+                decision: true,
+                ..Default::default()
+            });
+        }
+
+        // Questions écrites par les agents dans leur branche.
+        for (s, f) in blocked {
+            let question = lock(&self.pilots.run)
+                .blocked
+                .get(&s.id)
+                .map(|b| b.question.clone())
+                .unwrap_or_default();
+            let mut ask = |text: String| {
+                questions.push(PilotQuestion {
+                    session_id: Some(s.id.clone()),
+                    fiche: f.id.clone(),
+                    text,
+                    ..Default::default()
+                });
+            };
+            match format.status(&f.status) {
+                Status::Blocked | Status::AwaitingDecision => continue, // Traitée plus haut.
+                Status::Abandoned => {
+                    ask("Fiche abandonnée dans le plan : arrête sa session".into());
+                    continue;
+                }
+                _ => {}
+            }
+            if self.answered(s, f, plan, config).await {
+                if f.missing.iter().any(|m| m.ends_with("(introuvable)")) {
+                    ask(format!("Fiche débloquée, mais : {}", f.missing.join(", ")));
+                }
+                continue;
+            }
+            let need = Need::Blocked {
+                fiche: f.id.clone(),
+                question: question.clone(),
+                branch: Some(s.branch.clone()),
+            };
+            if working.as_deref() == Some(&need.object()) {
+                continue;
+            }
+            if open && state.tried(&need.object()) < BUREAU_TRIES {
+                asked.push(need);
+            } else {
+                ask(question);
+            }
+        }
+
+        let mut needs = answers;
+        needs.extend(asked);
+        if fiches::stock(&plan.fiches) >= caps.seuil_fiches {
+            self.update_pilot(&plan.project_id, |s| {
+                s.tries.remove(STOCK);
+            })
+            .await;
+        } else if working.as_deref() != Some(STOCK) && state.nothing != progress(plan) {
+            let useful = caps.fiches_par_jour.is_none_or(|m| state.fiches_today < m);
+            if state.tried(STOCK) >= BUREAU_TRIES {
+                questions.push(PilotQuestion {
+                    fiche: PLAN.into(),
+                    text: format!(
+                        "Le bureau n'a pas ajouté de fiches en {BUREAU_TRIES} essais : regarde \
+                         sa dernière session, puis relance le pilote"
+                    ),
+                    ..Default::default()
+                });
+            } else if open && useful {
+                // Un peu plus que le seuil : sinon il repartirait à chaque fiche.
+                needs.push(Need::Stock {
+                    ahead: caps.seuil_fiches + 2,
+                });
+            }
+        }
+        needs
+    }
+
+    /// Lance le bureau s'il est libre. Une erreur est retentée plus tard.
+    async fn launch_next_need(self: &Arc<Self>, project_id: &str, need: Need) -> Result<()> {
+        let open =
+            |s: &SessionSummary| s.project_id == project_id && s.planning && !s.state.is_terminal();
+        let target = format!("bureau {project_id}");
+        let recent = lock(&self.pilots.run)
+            .tried
+            .get(&target)
+            .is_some_and(|(_, at)| now() < at + RETRY_SECS);
+        // Une session bureau à toi est ouverte : le pilote attend qu'elle se termine.
+        if recent || self.live_count() >= self.max_sessions() || self.sessions().iter().any(open) {
+            return Ok(());
+        }
+        self.launch_bureau(project_id, need).await.map_err(|e| {
+            lock(&self.pilots.run)
+                .tried
+                .insert(target, (String::new(), now()));
+            format!("bureau : {e}")
+        })
+    }
+
+    async fn launch_bureau(self: &Arc<Self>, project_id: &str, need: Need) -> Result<()> {
+        let open =
+            |s: &SessionSummary| s.project_id == project_id && s.planning && !s.state.is_terminal();
+        if self.sessions().iter().any(open) {
+            return Err("Le bureau travaille déjà : réessaie quand il aura fini.".into());
+        }
+        let fiches = self.plan_of(project_id).map_or(0, |p| p.fiches.len());
+        // Noté avant le lancement : les permissions de l'agent en dépendent.
+        self.update_pilot(project_id, |s| {
+            s.bureau = Some(Bureau {
+                session: String::new(),
+                need: need.clone(),
+                fiches,
+            });
+        })
+        .await;
+        let started = self
+            .start_planning(project_id, None, Some(&need), 120, 40)
+            .await;
+        self.update_pilot(project_id, |s| match &started {
+            Ok(session) => {
+                s.roll(today());
+                s.bureau_today += 1;
+                *s.tries.entry(need.object()).or_default() += 1;
+                if let Some(b) = &mut s.bureau {
+                    b.session = session.id.clone();
+                }
+            }
+            Err(_) => s.bureau = None,
+        })
+        .await;
+        let session = started?;
+        tracing::info!(project = %project_id, session = %session.id, "pilote : {}", need.title());
+        Ok(())
+    }
+
+    /// La base a-t-elle changé la fiche depuis que l'agent bloqué en est parti ?
+    async fn answered(
+        &self,
+        s: &SessionSummary,
+        f: &Fiche,
+        plan: &Plan,
+        config: &BoxConfig,
+    ) -> bool {
+        let format = config.projet.clone().unwrap_or_default().format;
+        if !matches!(
+            format.status(&f.status),
+            Status::Todo | Status::InProgress | Status::Unknown
+        ) {
+            return false;
+        }
+        let known = lock(&self.pilots.run)
+            .blocked
+            .get(&s.id)
+            .and_then(|b| b.answered);
+        if let Some((at, answered)) = known
+            && at == plan.read_at
+        {
+            return answered;
+        }
+        let (dir, base, path) = (s.worktree.clone(), plan.source.clone(), f.path.clone());
+        let answered = tokio::task::spawn_blocking(move || {
+            koudmen_git::sync::changed_in_base(&dir, &base, &path)
+        })
+        .await
+        .is_ok_and(|r| r.unwrap_or(false));
+        if let Some(b) = lock(&self.pilots.run).blocked.get_mut(&s.id) {
+            b.answered = Some((plan.read_at, answered));
+        }
+        answered
+    }
+
+    /// Amène la réponse du bureau dans la branche de l'agent bloqué, puis le relance.
+    fn resume_blocked(self: &Arc<Self>, s: &SessionSummary, f: &Fiche, plan: &Plan) {
+        let (d, id, wt) = (self.clone(), s.id.clone(), s.worktree.clone());
+        let (base, path) = (plan.source.clone(), f.path.clone());
+        self.act(&s.id, format!("réponse {}", plan.read_at), async move {
+            let (b, p) = (base.clone(), path.clone());
+            let merged = tokio::task::spawn_blocking(move || {
+                koudmen_git::sync::merge_base_into(&wt, &b, &p)
+            })
+            .await
+            .map_err(err)
+            .and_then(|r| r.map_err(err));
+            lock(&d.pilots.run).blocked.remove(&id);
+            match merged {
+                Ok(()) => {
+                    let text = format!(
+                        "Ta question a sa réponse : ta branche est à jour avec `{base}`. Relis la \
+                         fiche `{path}` en entier, puis reprends où tu en étais."
+                    );
+                    if let Err(e) = d.send_message(&id, &text).await {
+                        d.hold(
+                            &id,
+                            format!("Fiche débloquée ; relance impossible : {e}"),
+                            false,
+                        );
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(%id, "réponse du bureau : {e}");
+                    let text = format!(
+                        "Ta question a sa réponse dans `{base}`, mais Koudmen n'a pas pu la \
+                         fusionner dans ta branche. Commite ton travail en cours, lance `git merge \
+                         {base}`, résous les conflits en gardant la version de `{base}` pour la \
+                         fiche `{path}`, relis-la en entier, puis reprends où tu en étais."
+                    );
+                    d.ask_fix(&id, &text, "La réponse du bureau ne s'intègre pas")
+                        .await;
+                }
+            }
+        });
+    }
+
+    /// Fait avancer la session bureau : sa PR, son merge, son bilan. Renvoie si le bureau lancé
+    /// par le pilote est occupé, et ce que la session attend de toi.
+    async fn bureau_step(
+        self: &Arc<Self>,
+        project_id: &str,
+        plan: &Plan,
+        config: &BoxConfig,
+        state: &PilotState,
+    ) -> (bool, Option<PilotQuestion>) {
+        let id = match (&state.bureau, &plan.planning_session) {
+            (Some(b), _) => &b.session,
+            (None, Some(id)) => id,
+            _ => return (false, None),
+        };
+        let Ok(s) = self.record(id).map(|r| r.summary) else {
+            // Session retirée.
+            self.update_pilot(project_id, |s| s.bureau = None).await;
+            return (false, None);
+        };
+        let alone = state.bureau.is_some();
         let attention = s.attention.clone().unwrap_or_default();
         let ask = |text: String, can_validate| {
-            Some(PilotQuestion {
+            let q = PilotQuestion {
                 session_id: Some(s.id.clone()),
                 fiche: PLAN.into(),
                 text,
                 can_validate,
-            })
+                decision: false,
+            };
+            (alone, Some(q))
         };
+        let url = s.pr.as_ref().map_or("", |p| p.url.as_str());
+        let review = format!("Plan à relire : {url}");
         match s.state {
-            SessionState::ReadyToMerge => ask(
-                format!(
-                    "Plan à relire : {}",
-                    s.pr.as_ref().map_or("", |p| p.url.as_str())
-                ),
-                true,
+            SessionState::ReadyToMerge if alone && config.pilote.plan_auto => {
+                match self.merge_plan(&s, review, plan, config, state) {
+                    Some((text, v)) => ask(text, v),
+                    None => (true, None),
+                }
+            }
+            SessionState::ReadyToMerge => ask(review, true),
+            SessionState::NeedsFix if s.fixes >= config.pilote.essais_par_fiche => ask(
+                format!("{attention} (après {} corrections demandées)", s.fixes),
+                false,
             ),
             SessionState::WaitingForUser if s.pr.is_none() && self.turn_is_over(&attention) => {
-                if !paused {
-                    let (d, id) = (self.clone(), s.id.clone());
+                if !state.paused {
+                    let (d, id, project) = (self.clone(), s.id.clone(), project_id.to_owned());
                     self.act(&s.id, format!("tour {}", s.updated_at), async move {
-                        // Refusée tant que le bureau n'a rien commité : il pose une question.
-                        if let Err(e) = d.open_pr(&id).await {
-                            tracing::debug!(%id, "PR du plan : {e}");
-                        }
+                        d.after_bureau_turn(&project, &id, alone).await;
                     });
                     if lock(&self.pilots.run).busy.contains(&s.id) {
-                        return None;
+                        return (alone, None);
                     }
                 }
-                ask("Le bureau attend ta réponse dans sa session".into(), false)
+                let known = lock(&self.pilots.run).held.get(&s.id).cloned();
+                if alone && known.is_none() {
+                    return (true, None); // Pause, ou bilan de son tour juste terminé.
+                }
+                ask(
+                    known.map_or_else(
+                        || "Le bureau attend ta réponse dans sa session".into(),
+                        |(text, _)| text,
+                    ),
+                    false,
+                )
+            }
+            // Fin de tour avec une PR : le relevé en cours décidera.
+            SessionState::WaitingForUser
+                if s.pr.is_some() && koudmen_agents::is_idle_notice(&attention) =>
+            {
+                (alone, None)
             }
             SessionState::WaitingForUser => ask(attention, false),
-            _ => None,
+            SessionState::Stopped if alone && super::interrupted(&attention) => {
+                if !state.paused {
+                    let (d, id, pr) = (self.clone(), s.id.clone(), s.pr.is_some());
+                    self.act(&s.id, format!("reprise {}", s.updated_at), async move {
+                        d.resume_interrupted(&id, pr).await;
+                    });
+                }
+                (true, None)
+            }
+            // Mergée : le bilan attend que le plan soit relu avec elle.
+            SessionState::Done if alone => {
+                let (d, project) = (self.clone(), project_id.to_owned());
+                self.act(&format!("bilan {id}"), String::new(), async move {
+                    let after = d.read_plan(&project, true).await.map(|p| p.fiches.len());
+                    d.update_pilot(&project, |s| {
+                        let Some(b) = s.bureau.take() else { return };
+                        if let Need::Answer { fiche, .. } = &b.need {
+                            s.answers.remove(fiche);
+                        }
+                        if after.is_ok_and(|n| n > b.fiches) {
+                            s.tries.remove(STOCK);
+                        }
+                    })
+                    .await;
+                });
+                (true, None)
+            }
+            // Arrêtée par toi, ou PR refusée : le pilote n'insiste pas.
+            SessionState::Stopped if alone => {
+                self.update_pilot(project_id, |s| {
+                    let Some(b) = s.bureau.take() else { return };
+                    if let Need::Answer { fiche, .. } = &b.need {
+                        s.answers.remove(fiche);
+                    }
+                    s.tries.insert(b.need.object(), BUREAU_TRIES);
+                })
+                .await;
+                (false, None)
+            }
+            SessionState::Failed if alone => {
+                self.update_pilot(project_id, |s| s.bureau = None).await;
+                (false, None)
+            }
+            _ => (alone, None),
         }
+    }
+
+    /// Le bureau a fini son tour : ouvre sa PR, ou prend acte qu'il n'a rien écrit.
+    async fn after_bureau_turn(self: &Arc<Self>, project_id: &str, id: &str, alone: bool) {
+        let e = match self.open_pr(id).await {
+            Ok(_) => return,
+            Err(e) => e,
+        };
+        if !alone {
+            // Refusée tant que le bureau n'a rien commité : il pose une question.
+            tracing::debug!(%id, "PR du plan : {e}");
+            return;
+        }
+        if e.contains(super::NOT_COMMITTED) {
+            return self.ask_fix(id, UNCOMMITTED, &e).await;
+        }
+        if !e.contains(super::NO_COMMIT) {
+            return self.hold(id, format!("PR du plan impossible à ouvrir : {e}"), false);
+        }
+        let now = self.plan_of(project_id).map(|p| progress(&p));
+        let mut why = None;
+        self.update_pilot(project_id, |s| {
+            let Some(b) = s.bureau.take() else { return };
+            match &b.need {
+                Need::Stock { .. } => {
+                    s.nothing = now.unwrap_or_default();
+                    s.tries.remove(STOCK);
+                    why = Some("Rien à publier pour l'instant");
+                }
+                Need::Blocked { .. } => why = Some("Question laissée sans réponse"),
+                // Ta demande est restée sans effet : la session t'attend, ouverte.
+                Need::Answer { fiche, .. } => {
+                    s.answers.remove(fiche);
+                }
+                Need::Correct { .. } => {}
+            }
+        })
+        .await;
+        if let Some(why) = why
+            && let Err(e) = self.stop_session(id, why).await
+        {
+            tracing::warn!(%id, "arrêt du bureau : {e}");
+        }
+    }
+
+    /// PR « Plan » du bureau lancé par le pilote : mergée si la CI est verte, qu'elle ne touche
+    /// que ce que le bureau peut écrire et n'affaiblit aucun garde-fou.
+    fn merge_plan(
+        self: &Arc<Self>,
+        s: &SessionSummary,
+        title: String,
+        plan: &Plan,
+        config: &BoxConfig,
+        state: &PilotState,
+    ) -> Option<(String, bool)> {
+        let pr = s.pr.clone()?;
+        if pr.checks == Checks::None {
+            return Some((format!("{title} (aucune CI ne l'a vérifiée)"), true));
+        }
+        if config.review.is_some() {
+            let review = s.review.as_ref().filter(|r| r.head == pr.head);
+            match review.map(|r| r.status) {
+                Some(ReviewStatus::Approved) => {}
+                Some(ReviewStatus::Failed) => {
+                    return Some((format!("{title} (relecture en échec)"), true));
+                }
+                _ => return None,
+            }
+        }
+        let projet = config.projet.clone().unwrap_or_default();
+        let (base, method) = (plan.source.clone(), projet.fusion);
+        let check = move |dir: &Path, files: &[String]| {
+            let allowed = || {
+                [projet.plan.as_str(), projet.fiches.as_str()]
+                    .into_iter()
+                    .chain(projet.chemins_bureau.iter().map(String::as_str))
+            };
+            if let Some(f) = files.iter().find(|f| !fiches::bureau_writes(f, allowed())) {
+                return Some(format!("elle change `{f}`, hors du plan et des fiches"));
+            }
+            let read = |rev: &str| koudmen_git::tree::read_files(dir, rev, &projet.fiches, ".md");
+            let both = koudmen_git::sync::merge_base(dir, &base)
+                .and_then(|from| Ok((read(&from)?, read("HEAD")?)));
+            match both {
+                Ok((before, after)) => {
+                    fiches::weakened(&before, &after, &projet.fiches, &projet.format)
+                }
+                Err(e) => Some(format!("ses fiches sont illisibles : {e}")),
+            }
+        };
+        let source = plan.source.clone();
+        self.merge_ready(s, title, source, method, false, state.paused, check)
     }
 }
 

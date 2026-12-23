@@ -1535,6 +1535,28 @@ for a in "$@"; do [ "$prev" = --settings ] && settings=$a; prev=$a; done
 echo "$*" >> "$root/claude.log"
 cmd=$(printf %s "$settings" | sed -E 's/.*"command":"((\\.|[^"\\])*)".*/\1/; s/\\"/"/g')
 hook() { printf '{"hook_event_name":"%s"}' "$1" | eval "$cmd"; }
+case $prev in "Tu es le bureau"*)
+  hook UserPromptSubmit
+  f=docs/taches/M1/C.md
+  c() { git add docs/taches; git -c user.name=b -c user.email=b@b commit -qm "$1"; }
+  case $prev in
+    *"L'agent de la fiche C"*)
+      # Le premier essai ne donne rien : le pilote en fait un second, qui te laisse la décision.
+      if [ -f "$root/essai" ]; then
+        sed -i.bak "s/^statut: .*/statut: en_attente/" "$f"; rm -f "$f.bak"
+        printf '\n## Questions\n\nDate courte ou ISO ? Je recommande ISO.\n' >> "$f"; c "Question au porteur"
+      fi
+      touch "$root/essai" ;;
+    *"Le porteur a tranché"*)
+      rep=$(printf '%s' "$prev" | sed -n '/^<<<REPONSE/,/^REPONSE/p' | sed '1d;$d')
+      printf -- '---\nid: C\nlot: M1\ntitre: Fiche C\nstatut: a_faire\ndepend_de: [B]\n---\n\nFormat : %s\n' "$rep" > "$f"
+      c "Décision" ;;
+    *"déborde du plan"*)
+      echo x > docs/taches/M1/E.md; echo x > code.rs; git add code.rs; c "Trop large" ;;
+  esac
+  hook Stop
+  while read -r l; do :; done; exit ;;
+esac
 f=$(printf '%s' "$prev" | sed -n '1s/^[^`]*`\([^`]*\)`.*/\1/p')
 id=$(sed -n 's/^id: //p' "$f")
 commit() { git add -A; git -c user.name=a -c user.email=a@a commit -qm "$1"; }
@@ -1544,7 +1566,8 @@ hook UserPromptSubmit
 case $id in
   A) finish ;;
   B) ;;
-  C) status bloquee; printf '\n## Questions\n\nQuel format de date ?\n' >> "$f"; commit "Question" ;;
+  C) status bloquee; printf '\n## Questions\n\nQuel format de date ?\n' >> "$f"; commit "Question"
+     echo brouillon > brouillon.txt ;;
   D) printf '# Changelog\n\n## [0.1.0]\n\n- Tout\n' > CHANGELOG.md
      echo x > casse.txt; finish; fini= ;;
 esac
@@ -1578,7 +1601,7 @@ done
     };
     std::fs::write(
         repo.join("koudmen.toml"),
-        "[projet]\nfusion = \"merge\"\n\n[agent]\ncommandes = [\"make *\"]\n\n[pilote]\ntableau = true\n",
+        "[projet]\nfusion = \"merge\"\n\n[agent]\ncommandes = [\"make *\"]\n\n[pilote]\ntableau = true\nseuil_fiches = 1\n",
     )
     .expect("toml");
     for (id, lot, dep) in [
@@ -1600,6 +1623,9 @@ done
         )
         .expect("fiche");
     }
+    // Koudmen fusionne lui-même la réponse du bureau dans la branche de l'agent.
+    git(&repo, &["config", "user.name", "t"]);
+    git(&repo, &["config", "user.email", "t@t"]);
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-qm", "Plan"]);
     git(&root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
@@ -1715,15 +1741,25 @@ done
     assert!(plan.fiche("B").expect("B").session_id.is_none());
     comment(&[(1, "intrus", "/valider A"), (2, "moi", "/valider A")]);
 
-    // A et B mergées ; C attend une réponse.
-    let plan = wait("question de C", &|p| {
-        p.pilot.status == PilotStatus::Question
+    // A et B mergées ; C est bloquée. Le bureau échoue une fois, puis te laisse la décision par
+    // une PR « Plan » mergée seule.
+    let plan = wait("décision sur C", &|p| {
+        p.pilot.questions.iter().any(|q| q.decision)
     });
     let q = &plan.pilot.questions[0];
+    assert_eq!(plan.pilot.questions.len(), 1, "{:?}", plan.pilot);
     assert_eq!(
         (q.fiche.as_str(), q.text.as_str(), q.can_validate),
-        ("C", "Quel format de date ?", false)
+        ("C", "Date courte ou ISO ? Je recommande ISO.", false)
     );
+    assert!(merged(3), "PR du plan pas mergée");
+    let bureaus = |what: &str| {
+        std::fs::read_to_string(root.join("claude.log"))
+            .unwrap_or_default()
+            .matches(what)
+            .count()
+    };
+    assert_eq!(bureaus("L'agent de la fiche C"), 2);
     assert!(matches!(
         pilot(PilotAction::Validate { id: None }),
         Response::Error { .. }
@@ -1772,12 +1808,18 @@ done
         std::thread::sleep(Duration::from_millis(100));
     }
     let announced = log("annonces.log");
-    assert_eq!(announced.matches("Quel format de date ?").count(), 1);
+    assert!(!announced.contains("Quel format de date ?"), "{announced}");
+    assert_eq!(announced.matches("Je recommande ISO.").count(), 1);
+    // Ta réponse est passée par le bureau, puis dans la branche de C, avec son code commencé.
+    assert_eq!(bureaus("Le porteur a tranché"), 1);
+    assert!(bureaus("Il ne reste presque plus de fiches") >= 1);
+    assert!(git(&origin, &["show", "main:docs/taches/M1/C.md"]).contains("Format : ISO 8601"));
+    assert!(git(&origin, &["show", "main:brouillon.txt"]).contains("brouillon"));
     let merges = log("gh.log")
         .lines()
         .filter(|l| l.starts_with("pr merge") && l.contains("--merge --match-head-commit"))
         .count();
-    assert_eq!(merges, 4, "{}", log("gh.log"));
+    assert_eq!(merges, 6, "{}", log("gh.log"));
     let main = git(&origin, &["ls-tree", "--name-only", "main"]);
     for f in ["A.txt", "B.txt", "C.txt", "D.txt"] {
         assert!(main.contains(f), "{main}");
@@ -1788,7 +1830,25 @@ done
     assert!(args.contains("--permission-mode acceptEdits"), "{args}");
     assert!(args.contains("Bash(make *)") && args.contains("Bash(git push *)"));
     let messages = log("messages.log");
-    for m in ["Personne n'est devant", "ISO 8601", "La CI de la PR #4"] {
+    for m in [
+        "Personne n'est devant",
+        "Ta question a sa réponse",
+        "La CI de la PR #6",
+    ] {
         assert!(messages.contains(m), "{messages}");
     }
+
+    // Une PR du bureau qui sort du plan et des fiches attend ta validation.
+    let text = "déborde du plan".into();
+    assert!(matches!(
+        pilot(PilotAction::Correct { text }),
+        Response::Plan { .. }
+    ));
+    let plan = wait("plan retenu", &|p| {
+        p.pilot.questions.iter().any(|q| q.can_validate)
+    });
+    let q = &plan.pilot.questions[0];
+    assert_eq!(q.fiche, "plan");
+    assert!(q.text.contains("elle change `code.rs`"), "{q:?}");
+    assert!(!merged(7));
 }

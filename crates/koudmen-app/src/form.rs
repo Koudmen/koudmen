@@ -55,6 +55,8 @@ pub enum FormKind {
     SwitchAgent,
     /// Corrections demandées au bureau sur un jalon (mode pilote).
     Correct,
+    /// Décision sur une fiche en attente (mode pilote).
+    Answer,
     /// Machine distante (destination SSH).
     AddHost,
 }

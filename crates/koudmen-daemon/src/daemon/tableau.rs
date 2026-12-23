@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use koudmen_orchestrator::tableau::{self, Command, MARK, Pr};
-use koudmen_proto::{PilotAction, Plan};
+use koudmen_proto::{PilotAction, PilotQuestion, Plan};
 use koudmen_scm::issues;
 use serde::{Deserialize, Serialize};
 
@@ -191,17 +191,11 @@ impl Daemon {
             Command::Stop => PilotAction::Off,
             Command::Validate(id) => PilotAction::Validate { id },
             Command::Correct(text) => PilotAction::Correct { text },
-            Command::Answer(id, text) => {
-                let session = self
-                    .plan_of(project)
-                    .and_then(|p| question_session(&p, Some(&id)).ok())
-                    .ok_or_else(|| format!("La fiche {id} n'attend pas de réponse."))?;
-                return self.user_message(&session, &text).await;
-            }
+            Command::Answer(fiche, text) => PilotAction::Answer { fiche, text },
             Command::Text(text) => {
                 let plan = self.plan_of(project).ok_or("projet inconnu")?;
-                let session = question_session(&plan, None)?;
-                return self.user_message(&session, &text).await;
+                let fiche = open_question(&plan, None)?.fiche.clone();
+                PilotAction::Answer { fiche, text }
             }
             Command::Unknown(text) => {
                 let word = text.split_whitespace().next().unwrap_or_default();
@@ -214,19 +208,22 @@ impl Daemon {
     }
 }
 
-/// Session qui attend une réponse : celle de la fiche nommée, ou la seule.
-fn question_session(plan: &Plan, fiche: Option<&str>) -> Result<String> {
+/// Question qui attend une réponse : celle de la fiche nommée, ou la seule.
+pub(super) fn open_question<'a>(plan: &'a Plan, fiche: Option<&str>) -> Result<&'a PilotQuestion> {
     let open: Vec<_> = plan
         .pilot
         .questions
         .iter()
-        .filter(|q| q.session_id.is_some())
+        .filter(|q| q.session_id.is_some() || q.decision)
         // Nommée, une PR à valider peut aussi recevoir une remarque.
         .filter(|q| fiche.map_or(!q.can_validate, |f| q.fiche == f))
         .collect();
     match open.as_slice() {
-        [q] => Ok(q.session_id.clone().unwrap_or_default()),
-        [] => Err("Aucune question n'attend de réponse.".into()),
+        [q] => Ok(q),
+        [] => Err(match fiche {
+            Some(f) => format!("La fiche {f} n'attend pas de réponse."),
+            None => "Aucune question n'attend de réponse.".into(),
+        }),
         many => Err(format!(
             "Plusieurs questions attendent ({}) : réponds par `/repondre <fiche> <texte>`.",
             many.iter()
@@ -240,7 +237,6 @@ fn question_session(plan: &Plan, fiche: Option<&str>) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use koudmen_proto::PilotQuestion;
 
     #[test]
     fn free_text_needs_a_single_question() {
@@ -249,13 +245,23 @@ mod tests {
             fiche: fiche.into(),
             text: "?".into(),
             can_validate,
+            decision: false,
         };
         let mut plan = Plan::default();
-        assert!(question_session(&plan, None).is_err());
+        assert!(open_question(&plan, None).is_err());
         plan.pilot.questions = vec![q("1", false), q("2", true)];
-        assert_eq!(question_session(&plan, None).as_deref(), Ok("s-1"));
-        assert_eq!(question_session(&plan, Some("2")).as_deref(), Ok("s-2"));
+        let open = |plan: &Plan, f| open_question(plan, f).map(|q| q.fiche.clone());
+        assert_eq!(open(&plan, None).as_deref(), Ok("1"));
+        assert_eq!(open(&plan, Some("2")).as_deref(), Ok("2"));
+        // Une décision n'a pas de session, une erreur de lancement non plus.
+        let mut decision = q("4", false);
+        decision.session_id = None;
+        plan.pilot.questions.push(decision);
+        assert!(open(&plan, Some("4")).is_err());
+        plan.pilot.questions[2].decision = true;
+        assert_eq!(open(&plan, Some("4")).as_deref(), Ok("4"));
+        plan.pilot.questions.pop();
         plan.pilot.questions.push(q("3", false));
-        assert!(question_session(&plan, None).is_err_and(|e| e.contains("1, 3")));
+        assert!(open_question(&plan, None).is_err_and(|e| e.contains("1, 3")));
     }
 }

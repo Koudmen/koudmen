@@ -5,6 +5,24 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+### Ajouté
+
+- **Bureau automatique** : le pilote lance seul la session bureau quand l'agent d'une fiche est bloqué,
+  avec sa question, et quand il reste moins de `[pilote].seuil_fiches` fiches à faire (2 par défaut ;
+  0 : jamais). Le bureau tranche ce que les sources permettent ; Koudmen amène la réponse dans la
+  branche de l'agent bloqué et relance la même session, avec le code commencé. Au plus
+  `bureau_par_jour` sessions (10 par défaut ; 0 : aucune), et deux essais pour la même question.
+- **Décisions** : ce que le bureau ne peut pas trancher passe `en_attente` et t'est demandé. Réponds
+  par « Répondre… » dans la vue Plan, `/repondre` sur le tableau de bord ou `koudmend pilot repondre` :
+  le bureau reporte ta décision dans le plan.
+
+### Changé
+
+- **La PR « Plan » du bureau lancé par le pilote est mergée seule** quand la CI est verte, qu'elle ne
+  touche que le plan, les fiches et `[projet].chemins_bureau`, et n'affaiblit aucun garde-fou.
+  `plan_auto = false` dans `[pilote]` te la fait valider, comme avant. La PR d'une session bureau que
+  tu lances toi-même t'attend toujours.
+
 ### Sécurité
 
 - **Fiches sensibles** : la PR d'une fiche `sensible: oui` n'est plus jamais mergée par le pilote sans
@@ -14,6 +32,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ### Corrigé
 
+- Une PR qui **renomme** un fichier protégé (`koudmen.toml`, `.github/`…) attend maintenant ta
+  validation, comme celle qui le modifie : le pilote ne voyait que le nouveau nom.
 - Une fiche faite mais à valider, dont d'autres dépendent, est maintenant demandée par le pilote : il
   annonçait « plus de fiche prête » sans dire ce qu'il attendait.
 - Valider un jalon ne valide plus une fiche retenue d'un autre jalon.

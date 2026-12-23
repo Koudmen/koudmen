@@ -45,6 +45,7 @@ koudmend pilot on|pause|off [projet]         enchaîne les fiches prêtes, sans 
 koudmend pilot status [projet] [--wait]      où il en est ; --wait : jusqu'à ce qu'il t'attende
 koudmend pilot valider [<jalon|fiche|plan>]  valide ce qui attend (la PR est mergée)
 koudmend pilot corriger <texte>              demande de nouvelles fiches au bureau
+koudmend pilot repondre <fiche> <texte>      répond à la question d'une fiche
                                              Option : --projet P (sinon « . »)
 koudmend update [--check]                    installe la dernière version du daemon (Linux, WSL2)
 koudmend restart                             redémarre le daemon (après une mise à jour) : les
@@ -422,13 +423,13 @@ fn run_inner(args: Vec<String>) -> Result<(), String> {
         }
         [
             "pilot",
-            verb @ ("on" | "off" | "pause" | "status" | "valider" | "corriger"),
+            verb @ ("on" | "off" | "pause" | "status" | "valider" | "corriger" | "repondre"),
         ] => {
             let named = a.words.get(2).cloned();
             let text = a.words[2..].join(" ");
             // Le projet se nomme après la commande, sauf quand elle prend un autre argument.
             let project = a.opt("projet").unwrap_or_else(|| match *verb {
-                "valider" | "corriger" => ".".into(),
+                "valider" | "corriger" | "repondre" => ".".into(),
                 _ => named.clone().unwrap_or_else(|| ".".into()),
             });
             let mut c = Conn::open(&addr)?;
@@ -449,6 +450,10 @@ fn run_inner(args: Vec<String>) -> Result<(), String> {
                         "off" => PilotAction::Off,
                         "pause" => PilotAction::Pause,
                         "valider" => PilotAction::Validate { id: named },
+                        "repondre" => PilotAction::Answer {
+                            fiche: named.ok_or("précise la fiche et ta réponse")?,
+                            text: a.words[3..].join(" "),
+                        },
                         _ => PilotAction::Correct { text },
                     },
                 },
@@ -603,6 +608,8 @@ fn output_pilot(plan: &Plan, json: bool) -> Result<(), String> {
         println!("- {} : {}{session}", q.fiche, q.text);
         if q.can_validate {
             println!("  koudmend pilot valider {}", q.fiche);
+        } else if q.decision {
+            println!("  koudmend pilot repondre {} \"…\"", q.fiche);
         }
     }
     Ok(())
