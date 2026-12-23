@@ -12,6 +12,11 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
   premier service. Les autres Mac gardent un message clair. Le bac à sable de l'agent reste réservé à
   Linux et WSL2.
 
+### Corrigé
+
+- Pilote en pause : une fiche finie entre-temps n'est plus signalée comme une question. Sa PR s'ouvre
+  à la reprise.
+
 ## [1.10.0] — 2026-12-23
 
 Mode projet, 1.10 : plusieurs fiches de front, chacune dans son atelier, sans attendre la CI.

@@ -2046,7 +2046,32 @@ fn pilot_chains_the_fiches() {
     assert_eq!(plan.pilot.status, PilotStatus::Running, "{:?}", plan.pilot);
     assert_eq!(plan.pilot.fiches_today, 1);
 
+    // L'agent finit pendant une pause : rien n'est à toi, la suite attend la reprise.
+    pilot(PilotAction::Pause);
     let mut query = d.connect();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let Response::Sessions { sessions } = call(&mut query, &Request::ListSessions) else {
+            panic!("sessions");
+        };
+        if sessions[0].state == SessionState::WaitingForUser {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{sessions:#?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_secs(5)); // Deux passages du pilote.
+    let list = Request::ListFiches {
+        project_id: project.clone(),
+        refresh: false,
+    };
+    let Response::Plan { plan } = call(&mut query, &list) else {
+        panic!("plan");
+    };
+    assert_eq!(plan.pilot.status, PilotStatus::Paused);
+    assert_eq!(plan.pilot.questions, [], "{:?}", plan.pilot);
+    pilot(PilotAction::On);
+
     let mut wait = |what: &str, ok: &dyn Fn(&Plan) -> bool| -> Plan {
         let deadline = Instant::now() + Duration::from_secs(45);
         loop {
