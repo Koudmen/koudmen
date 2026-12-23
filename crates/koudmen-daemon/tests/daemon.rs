@@ -397,6 +397,31 @@ fn sigterm_stops_sessions_cleanly() {
     assert!(notice.contains("koudmend arrêté"), "{notice}");
 }
 
+/// Lancé par une application de bureau, le daemon hérite parfois de signaux bloqués.
+#[test]
+fn stops_even_when_sigterm_was_blocked() {
+    let data = std::env::temp_dir().join(format!("koudmen-it-sigterm-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    let addr = TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .expect("port")
+        .to_string();
+    let block = "use POSIX; sigprocmask(SIG_BLOCK, POSIX::SigSet->new(SIGTERM)); exec @ARGV";
+    let child = Command::new("perl")
+        .args(["-e", block, env!("CARGO_BIN_EXE_koudmend"), "--addr", &addr])
+        .env("KOUDMEN_DATA_DIR", &data)
+        .stderr(log_file(&data))
+        .spawn()
+        .expect("lancement de koudmend");
+    let d = Daemon { child, addr, data };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while TcpStream::connect(&d.addr).is_err() {
+        assert!(Instant::now() < deadline, "koudmend n'a pas démarré");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    d.terminate();
+}
+
 #[test]
 fn sessions_survive_a_daemon_restart_and_resume() {
     let agent = ["bash", "-c", "echo démarré; sleep 30"];

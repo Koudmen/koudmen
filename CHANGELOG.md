@@ -16,6 +16,9 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 - Pilote en pause : une fiche finie entre-temps n'est plus signalée comme une question. Sa PR s'ouvre
   à la reprise.
+- Un daemon lancé par l'application pouvait ignorer la demande d'arrêt : après une mise à jour,
+  l'ancien restait en place. Il l'accepte toujours, et `koudmend restart` force l'arrêt d'un ancien
+  daemon qui ne répond pas après 20 secondes.
 
 ## [1.10.0] — 2026-12-23
 
