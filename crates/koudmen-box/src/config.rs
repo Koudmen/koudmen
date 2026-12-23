@@ -106,6 +106,10 @@ pub struct Pilote {
     /// Tient une issue GitHub « tableau de bord », et obéit à tes commentaires.
     #[serde(default)]
     pub tableau: bool,
+    /// Compte dédié, connu de `gh`, qui écrit le tableau de bord : GitHub ne notifie pas tes
+    /// propres actions. Un nom de compte, jamais un jeton.
+    #[serde(default)]
+    pub compte_tableau: Option<String>,
     /// Le bureau est lancé quand il reste moins de fiches à faire que ce seuil (0 : jamais).
     #[serde(default = "Pilote::default_seuil")]
     pub seuil_fiches: usize,
@@ -144,6 +148,7 @@ impl Default for Pilote {
             essais_par_fiche: Self::default_essais(),
             test: None,
             tableau: false,
+            compte_tableau: None,
             seuil_fiches: Self::default_seuil(),
             bureau_par_jour: Self::default_bureau(),
             plan_auto: Self::default_plan_auto(),

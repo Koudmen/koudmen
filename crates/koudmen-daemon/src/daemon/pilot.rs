@@ -144,6 +144,8 @@ pub(super) struct Pilots {
     run: std::sync::Mutex<Runtime>,
     /// Dernier texte publié sur le tableau de bord de chaque projet.
     pub(super) shown: std::sync::Mutex<HashMap<String, String>>,
+    /// Projet → relevés du tableau de bord en échec de suite, et la dernière erreur.
+    pub(super) tableau_failed: std::sync::Mutex<HashMap<String, (u32, String)>>,
     /// Un seul changement d'occupant d'un worktree fixe à la fois.
     pub(super) slots: tokio::sync::Mutex<()>,
 }
@@ -157,6 +159,7 @@ impl Pilots {
         Self {
             states: std::sync::Mutex::new(states),
             slots: Default::default(),
+            tableau_failed: Default::default(),
             run: Default::default(),
             shown: Default::default(),
         }
@@ -874,6 +877,9 @@ impl Daemon {
         // Une session mise de côté a des corrections à faire : elle passe avant une fiche neuve.
         let mut returning = false;
         let mut questions = unpublished;
+        if config.pilote.tableau {
+            questions.extend(self.tableau_problem(project_id));
+        }
         let mut resume_at: Option<u64> = None;
         let mut blocked = Vec::new();
         for s in self.fiche_sessions(project_id) {

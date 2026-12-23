@@ -1502,8 +1502,10 @@ fn pilot_world(
         &r##"#!/bin/bash
 root='@R@'; o="$root/origin.git"
 echo "$*" | head -1 >> "$root/gh.log"
+[ -n "$GH_TOKEN" ] && { [ "$GH_TOKEN" = jeton-secret ] || exit 1; echo "$*" | head -1 >> "$root/robot.log"; }
 case "$1 $2" in
   "api user") echo moi ;;
+  "auth token") [ "$4" = robot ] && echo jeton-secret || exit 1 ;;
   "api repos/"*reactions) echo "$2" >> "$root/pouces.log" ;;
   "api repos/"*) cat "$root/comments.json" 2>/dev/null || echo '[]' ;;
   "issue create") echo "https://github.com/o/r/issues/9" ;;
@@ -1673,7 +1675,7 @@ fn fixed_worktree_serves_one_fiche_after_another() {
     use koudmen_proto::{PilotAction, Plan};
     let (d, root, repo) = pilot_world(
         "fixe",
-        "[projet]\nfusion = \"merge\"\n\n[pilote]\nseuil_fiches = 0\n\n[worktrees]\nfixes = true\n\
+        "[projet]\nfusion = \"merge\"\n\n[pilote]\nseuil_fiches = 0\ntableau = true\ncompte_tableau = \"absent\"\n\n[worktrees]\nfixes = true\n\
          copier = [\".env\"]\npreparation = \"cat .env >> ../prep.log\"\n",
         &[("A", "M1", "", "sensible: oui\n"), ("B", "M1", "", "")],
     );
@@ -1760,6 +1762,13 @@ fn fixed_worktree_serves_one_fiche_after_another() {
                 .any(|q| q.fiche == "A" && q.can_validate)
     });
     assert!(!merged(1), "PR sensible mergée sans validation");
+    // Compte dédié inconnu de `gh` : le pilote le dit, et n'écrit jamais avec le tien.
+    wait("tableau en panne", &|p, _| {
+        let mut q = p.pilot.questions.iter();
+        q.any(|q| q.fiche == "tableau" && q.text.contains("« absent »"))
+    });
+    let calls = std::fs::read_to_string(root.join("gh.log")).expect("gh.log");
+    assert!(!calls.contains("issue "), "{calls}");
     assert!(matches!(
         pilot(PilotAction::Validate {
             id: Some("A".into())
@@ -1803,7 +1812,7 @@ fn pilot_chains_the_fiches() {
     use koudmen_proto::{PilotAction, PilotStatus, Plan};
     let (d, root, repo) = pilot_world(
         "pilote",
-        "[projet]\nfusion = \"merge\"\neffort_bureau = \"high\"\n\n[agent]\ncommandes = [\"make *\"]\nmodele = \"haiku\"\neffort = \"low\"\n\n[pilote]\ntableau = true\nseuil_fiches = 1\n",
+        "[projet]\nfusion = \"merge\"\neffort_bureau = \"high\"\n\n[agent]\ncommandes = [\"make *\"]\nmodele = \"haiku\"\neffort = \"low\"\n\n[pilote]\ntableau = true\ncompte_tableau = \"robot\"\nseuil_fiches = 1\n",
         &[
             ("A", "M1", "", "sensible: oui\n"),
             ("B", "M1", "A", "effort: medium\n"),
@@ -1989,6 +1998,22 @@ fn pilot_chains_the_fiches() {
         assert!(main.contains(f), "{main}");
     }
     assert!(!main.contains("casse.txt"));
+    // Le compte dédié n'écrit que le tableau de bord, te mentionne, et son jeton ne fuit pas.
+    let writes = |l: &&str| l.starts_with("issue ") || l.contains("/reactions");
+    let calls = log("gh.log");
+    let robot = log("robot.log");
+    assert!(robot.lines().all(|l| writes(&l)), "{robot}");
+    assert_eq!(
+        robot.lines().count(),
+        calls.lines().filter(writes).count(),
+        "{calls}"
+    );
+    assert!(
+        announced.contains("@moi\n**C** : Date courte ou ISO"),
+        "{announced}"
+    );
+    let daemon = std::fs::read_to_string(d.data.join("koudmend.log")).expect("journal");
+    assert!(!calls.contains("jeton-secret") && !daemon.contains("jeton-secret"));
     // Permissions de l'agent : modifications acceptées, commandes du projet, jamais de push.
     let args = log("claude.log");
     assert!(args.contains("--permission-mode acceptEdits"), "{args}");

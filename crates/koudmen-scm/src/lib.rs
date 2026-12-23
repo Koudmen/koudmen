@@ -16,7 +16,24 @@ use koudmen_proto::{Checks, MergeMethod, PullRequest, SessionState};
 
 /// Lance `gh <args>` dans `dir`, avec le PATH donné.
 pub fn gh(dir: &Path, path: &OsStr, args: &[&str]) -> io::Result<String> {
-    let out = Command::new("gh")
+    gh_as(dir, path, None, args)
+}
+
+/// `gh` avec un autre compte que `gh` connaît. Son jeton ne passe que par l'environnement de la
+/// commande : ni argument, ni fichier, ni journal. Sans lui, une erreur, jamais ton compte.
+pub fn gh_as(dir: &Path, path: &OsStr, account: Option<&str>, args: &[&str]) -> io::Result<String> {
+    let mut cmd = Command::new("gh");
+    if let Some(account) = account {
+        let token = gh(dir, path, &["auth", "token", "--user", account]).unwrap_or_default();
+        if token.is_empty() {
+            return Err(io::Error::other(format!(
+                "gh ne connaît pas le compte « {account} » : ajoute-le par `gh auth login`, puis \
+                 reviens au tien par `gh auth switch`"
+            )));
+        }
+        cmd.env("GH_TOKEN", token);
+    }
+    let out = cmd
         .args(args)
         .current_dir(dir)
         .env("PATH", path)

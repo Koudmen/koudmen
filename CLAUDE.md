@@ -103,6 +103,9 @@ Protocole v11, sur une seule adresse TCP locale. Chaque connexion commence par
   (`PilotState.tries`, deux au plus), plafond `bureau_par_jour`. Sa PR est mergée seule (`plan_auto`)
   si `merge_plan` n'y trouve rien. La réponse arrive dans la branche bloquée par
   `sync::merge_base_into`. Une décision (`PilotQuestion.decision`) se répond par `PilotAction::Answer`.
+- **Compte dédié, 1.9** (`[pilote].compte_tableau`) : écritures du tableau de bord par
+  `koudmen_scm::gh_as` ; jamais de repli sur le compte de l'utilisateur, jamais de jeton en argument
+  ni dans un journal. Trois relevés en échec de suite : question « tableau » dans la vue Plan.
 - **Worktrees, 1.9** (`[worktrees]`, `src/daemon/slots.rs`, `koudmen_git::worktree::{take, park,
   unpark, copy_ignored}`) : fichiers copiés et commande de préparation avant l'agent ; `fixes` : un
   worktree par acteur, une fiche à la fois. Une session mise de côté (`is_parked`) n'a pas d'agent :

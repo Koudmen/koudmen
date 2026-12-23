@@ -703,3 +703,10 @@
 
 - `[agent].modele`, `[agent].effort` et `[projet].effort_bureau`. Les fiches d'app-erp ont toutes un
   modèle et aucune un effort : il suffira de `effort = "medium"`.
+
+## 2026-12-23 — 1.9, point 6 : compte dédié
+
+- Décision de Jessie : second compte gardé par `gh`. D'autres utiliseront GitLab ou Azure DevOps : le
+  réglage est un nom de compte, et ce qui est propre à `gh` reste dans `koudmen-scm`.
+- `gh auth login` rend actif le compte ajouté : Koudmen refuse de prendre le compte dédié pour le tien.
+- Pas encore vu une vraie notification sur un téléphone.

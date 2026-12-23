@@ -15,6 +15,9 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - **Décisions** : ce que le bureau ne peut pas trancher passe `en_attente` et t'est demandé. Réponds
   par « Répondre… » dans la vue Plan, `/repondre` sur le tableau de bord ou `koudmend pilot repondre` :
   le bureau reporte ta décision dans le plan.
+- **Notifications sur le téléphone** : `[pilote].compte_tableau` nomme un second compte, connu de `gh`,
+  qui écrit le tableau de bord et te mentionne. Seuls tes commentaires donnent des ordres. Un tableau
+  de bord en panne s'affiche maintenant dans la vue Plan.
 - **Modèle et effort par défaut** : `modele` et `effort` dans `[agent]` pour les fiches, `effort_bureau`
   dans `[projet]` pour le bureau (à côté de `modele_bureau`). L'en-tête d'une fiche l'emporte.
 - **Préparation des worktrees** (`[worktrees]` de `koudmen.toml`, lu dans la branche de base) :
