@@ -32,6 +32,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ### Corrigé
 
+- **Limite d'usage** : une session bureau arrêtée par la limite d'usage est relancée à l'heure de
+  reprise quand le pilote est en marche, comme une session de fiche. Elle restait arrêtée.
 - Une PR qui **renomme** un fichier protégé (`koudmen.toml`, `.github/`…) attend maintenant ta
   validation, comme celle qui le modifie : le pilote ne voyait que le nouveau nom.
 - Une fiche faite mais à valider, dont d'autres dépendent, est maintenant demandée par le pilote : il

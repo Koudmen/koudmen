@@ -1548,6 +1548,11 @@ case $prev in "Tu es le bureau"*)
       fi
       touch "$root/essai" ;;
     *"Le porteur a tranché"*)
+      # Limite d'usage dont l'heure de reprise vient de passer : le pilote doit le relancer.
+      at=$(date -v-2M '+%I:%M%p' 2>/dev/null || date -d '2 minutes ago' '+%I:%M%p')
+      echo "Usage limit reached · limit resets $at"
+      read -r l; echo "bureau: $l" >> "$root/messages.log"
+      hook UserPromptSubmit
       rep=$(printf '%s' "$prev" | sed -n '/^<<<REPONSE/,/^REPONSE/p' | sed '1d;$d')
       printf -- '---\nid: C\nlot: M1\ntitre: Fiche C\nstatut: a_faire\ndepend_de: [B]\n---\n\nFormat : %s\n' "$rep" > "$f"
       c "Décision" ;;
@@ -1822,6 +1827,7 @@ done
     let announced = log("annonces.log");
     assert!(!announced.contains("Quel format de date ?"), "{announced}");
     assert_eq!(announced.matches("Je recommande ISO.").count(), 1);
+    assert!(!announced.contains("Usage limit"), "{announced}");
     // Ta réponse est passée par le bureau, puis dans la branche de C, avec son code commencé.
     assert_eq!(bureaus("Le porteur a tranché"), 1);
     assert!(bureaus("Il ne reste presque plus de fiches") >= 1);
@@ -1845,6 +1851,8 @@ done
     for m in [
         "Personne n'est devant",
         "Ta question a sa réponse",
+        "bureau: ",
+        "Continue là où tu en étais",
         "La CI de la PR #6",
     ] {
         assert!(messages.contains(m), "{messages}");

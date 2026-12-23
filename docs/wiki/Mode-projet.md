@@ -218,7 +218,7 @@ Il t'attend, et te le dit par une notification et dans la vue Plan :
 
 Une question n'arrête pas les autres fiches prêtes. Un plafond atteint suspend les lancements
 jusqu'au lendemain. Si ton abonnement Claude atteint sa limite d'usage, Koudmen attend l'heure de
-reprise annoncée et relance l'agent seul. « Pause » laisse finir les tours en cours, puis n'ouvre,
+reprise annoncée et relance l'agent seul (la session bureau aussi, depuis la 1.9). « Pause » laisse finir les tours en cours, puis n'ouvre,
 ne merge et ne lance plus rien ; « Reprendre » repart où il en était. Le pilote survit à un
 redémarrage du daemon.
 
