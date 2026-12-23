@@ -1333,6 +1333,10 @@ impl Daemon {
                             return Some(Situation::Active);
                         }
                     }
+                    // En pause, la suite attend la reprise : rien à te demander.
+                    if state.paused && known.is_none() {
+                        return Some(Situation::Active);
+                    }
                     let (text, v) = known.unwrap_or((attention, false));
                     return held(text, v);
                 }
