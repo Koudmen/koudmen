@@ -1672,10 +1672,12 @@ impl Daemon {
                     let quota = why
                         .clone()
                         .filter(|w| koudmen_agents::quota_notice(w).is_some());
-                    d.set_state(&id, state, why).await;
+                    // Notée d'abord : après, le pilote aurait pu déjà relancer l'agent, et la fin de
+                    // son tour serait prise pour celle de la limite.
                     if let Some(notice) = quota {
                         d.note_quota(&id, &notice);
                     }
+                    d.set_state(&id, state, why).await;
                 }
                 previews.dedup();
                 for id in previews {
