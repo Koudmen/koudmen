@@ -739,3 +739,5 @@
   tranchait seul ; un encart de Claude Code (plugin de langage) passait pour une question ; le motif
   affiché demandait de commiter le brouillon d'une fiche qui attend sa réponse.
 - `koudmen.toml` changé sur GitHub n'est vu qu'au `git fetch` suivant (cinq minutes au plus).
+- Compte dédié : PR 141 ouverte par lui, retenue (sensible), notification reçue sur le téléphone de
+  Jessie, `/valider` sur le tableau de bord, puis PR mergée par le compte dédié 50 secondes plus tard.

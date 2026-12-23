@@ -2,11 +2,11 @@
 
 > **Nouveau, à essayer avec prudence.** Le parcours complet est disponible : étapes 1 à 4 depuis la
 > 1.6, étapes 5 et 6 (enchaînement sans clic) depuis la 1.7, étapes 7 et 8 (tableau de bord sur
-> GitHub, publication) depuis la **1.8**.
+> GitHub, publication) depuis la 1.8 ; le bureau débloque seul les agents depuis la **1.9**.
 >
-> Le pilote, le tableau de bord et la publication ont été testés avec un faux agent et un faux
-> GitHub, pas encore avec le vrai Claude Code sur un projet réel : commence avec des plafonds bas et
-> `validation = "chaque-fiche"`.
+> Le pilote et le tableau de bord ont tourné avec le vrai Claude Code sur un projet réel, pour quelques
+> fiches seulement ; la publication n'a été testée qu'avec un faux GitHub. Commence avec des plafonds
+> bas et `validation = "chaque-fiche"`.
 
 Le mode projet confie un **projet entier** à Koudmen. Tu fournis tes besoins, tes documents et tes
 maquettes ; Koudmen en tire un plan et des **fiches** de tâches, des agents les développent un par
