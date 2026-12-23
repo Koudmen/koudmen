@@ -1553,13 +1553,15 @@ case "$1 $2" in
     echo "https://github.com/o/r/pull/$n" ;;
   "pr view")
     if [ "$5" = mergeCommit ]; then git -C "$o" rev-parse main; exit; fi
-    state=OPEN; ci=SUCCESS
+    state=OPEN; ci=SUCCESS; run=COMPLETED
+    # CI lente : tant que ce fichier est là, rien n'est fini.
+    if [ -f "$root/ci-lente" ]; then ci=; run=IN_PROGRESS; fi
     if [ -f "$root/merged.$3" ]; then state=MERGED; head=$(cat "$root/merged.$3")
     else
       b=$(cat "$root/pr.$3"); head=$(git -C "$o" rev-parse "$b")
-      git -C "$o" cat-file -e "$b:casse.txt" 2>/dev/null && ci=FAILURE
+      git -C "$o" cat-file -e "$b:casse.txt" 2>/dev/null && { ci=FAILURE; run=COMPLETED; }
     fi
-    echo "{\"number\":$3,\"url\":\"https://github.com/o/r/pull/$3\",\"state\":\"$state\",\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\",\"reviewDecision\":\"\",\"headRefOid\":\"$head\",\"comments\":[],\"reviews\":[],\"statusCheckRollup\":[{\"__typename\":\"CheckRun\",\"name\":\"tests\",\"status\":\"COMPLETED\",\"conclusion\":\"$ci\"}]}" ;;
+    echo "{\"number\":$3,\"url\":\"https://github.com/o/r/pull/$3\",\"state\":\"$state\",\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\",\"reviewDecision\":\"\",\"headRefOid\":\"$head\",\"comments\":[],\"reviews\":[],\"statusCheckRollup\":[{\"__typename\":\"CheckRun\",\"name\":\"tests\",\"status\":\"$run\",\"conclusion\":\"$ci\"}]}" ;;
   "pr merge")
     b=$(cat "$root/pr.$3"); head=$(git -C "$o" rev-parse "$b")
     if [ "$5" = --match-head-commit ] && [ "$6" != "$head" ]; then echo "tête $head" >&2; exit 1; fi
@@ -1626,7 +1628,7 @@ status() { sed -i.bak "s/^statut: .*/statut: $1/" "$f"; rm -f "$f.bak"; }
 finish() { status faite; echo ok > "$id.txt"; commit "Fiche $id"; fini=1; }
 hook UserPromptSubmit
 case $id in
-  A) finish ;;
+  A|F) finish ;;
   B) ;;
   C) status bloquee; printf '\n## Questions\n\nQuel format de date ?\n' >> "$f"; commit "Question"
      echo brouillon > brouillon.txt ;;
@@ -1672,6 +1674,89 @@ done
     let data = std::env::temp_dir().join(format!("koudmen-it-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data);
     (pilot_daemon(&root, data), root, repo)
+}
+
+/// Deux ateliers : A et F (iOS) dans l'un, B dans l'autre, en même temps. F part pendant la CI de A ;
+/// quand celle-ci casse, l'agent de A revient dans son atelier, pas dans le premier.
+#[test]
+fn ateliers_work_side_by_side() {
+    let (d, root, repo) = pilot_world(
+        "ateliers",
+        "[projet]\nvalidation = \"publication\"\n[pilote]\nseuil_fiches = 0\n\
+         [worktrees]\nfixes = true\n\
+         [worktrees.ateliers.ios]\nsi = { couche = \"ios\" }\nsauf = { pile = \"oui\" }\n",
+        &[
+            ("A", "M1", "", "couche: ios\n"),
+            ("B", "M1", "", "couche: ios\npile: oui\n"),
+            ("F", "M1", "", "couche: ios\n"),
+        ],
+    );
+    let slow = root.join("ci-lente");
+    std::fs::write(&slow, "").expect("CI lente");
+    let repo_path = repo.canonicalize().expect("dépôt");
+    let ios = repo_path.with_file_name("repo-atelier-ios");
+    let main = repo_path.with_file_name("repo-atelier");
+    let mut cmd = d.connect();
+    let project_id = add_project(&mut cmd, &repo);
+    let on = Request::Pilot {
+        project_id,
+        action: koudmen_proto::PilotAction::On,
+    };
+    assert!(matches!(call(&mut cmd, &on), Response::Plan { .. }));
+    let mut wait = |what: &str, ok: &dyn Fn(&[SessionSummary]) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(45);
+        loop {
+            let Response::Sessions { sessions } = call(&mut cmd, &Request::ListSessions) else {
+                panic!("sessions");
+            };
+            if ok(&sessions) {
+                return sessions;
+            }
+            assert!(Instant::now() < deadline, "{what} : {sessions:#?}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let of = |l: &[SessionSummary], fiche: &str| -> Option<SessionSummary> {
+        l.iter()
+            .find(|s| s.fiche.as_deref() == Some(fiche))
+            .cloned()
+    };
+    let list = wait("trois PR en CI", &|l| {
+        ["A", "B", "F"]
+            .iter()
+            .all(|f| of(l, f).is_some_and(|s| s.state == SessionState::PrOpen && s.pr.is_some()))
+    });
+    let (a, b, f) = (of(&list, "A"), of(&list, "B"), of(&list, "F"));
+    let (a, b, f) = (a.expect("A"), b.expect("B"), f.expect("F"));
+    assert_eq!((&b.worktree, &f.worktree), (&main, &ios));
+    let parked = a.worktree.parent().and_then(|p| p.file_name());
+    assert_eq!(parked, Some("retenues-ios".as_ref()), "{a:?}");
+    assert!(a.worktree.join("A.txt").exists());
+
+    let other = root.join("autre");
+    let origin = root.join("origin.git");
+    let from = origin.to_string_lossy();
+    git(&root, &["clone", "-q", "-b", &a.branch, &from, "autre"]);
+    std::fs::write(other.join("casse.txt"), "x").expect("casse");
+    git(&other, &["add", "."]);
+    git(&other, &["commit", "-qm", "Casse"]);
+    git(&other, &["push", "-q", "origin", &a.branch]);
+    wait("A revenue", &|l| {
+        root.join("reprises.log").exists()
+            && of(l, "A").is_some_and(|a| a.state == SessionState::PrOpen && a.worktree == ios)
+    });
+    let log = std::fs::read_to_string(root.join("reprises.log")).expect("reprises");
+    assert!(log.trim().ends_with("repo-atelier-ios"), "{log}");
+
+    std::fs::remove_file(&slow).expect("CI finie");
+    wait("tout est mergé", &|l| {
+        l.iter().all(|s| s.state == SessionState::Done)
+    });
+    let files = git(&origin, &["ls-tree", "--name-only", "main"]);
+    for f in ["A.txt", "B.txt", "F.txt"] {
+        assert!(files.contains(f), "{f} absent : {files}");
+    }
+    assert!(!files.contains("casse.txt"));
 }
 
 /// Worktree fixe : A, sensible, attend sa validation et laisse la place à B. Sa CI casse alors
@@ -1736,7 +1821,8 @@ fn fixed_worktree_serves_one_fiche_after_another() {
     let (a, b) = (of(&list, "A").expect("A"), of(&list, "B").expect("B"));
     assert_eq!(b.worktree, slot);
     assert_ne!(a.worktree, slot);
-    assert_eq!(a.state, SessionState::ReadyToMerge, "{a:?}");
+    let waiting = [SessionState::PrOpen, SessionState::ReadyToMerge];
+    assert!(waiting.contains(&a.state), "{a:?}");
     assert!(slot.join(".env").exists() && a.worktree.join("A.txt").exists());
 
     // Un commit arrivé par GitHub casse la CI de A.

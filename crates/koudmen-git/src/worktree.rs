@@ -135,8 +135,21 @@ pub fn fixed_path(repo: &Path, actor: &str) -> io::Result<PathBuf> {
 
 /// Worktree d'une session mise de côté.
 pub fn is_parked(path: &Path) -> bool {
-    path.parent()
-        .is_some_and(|p| p.ends_with(Path::new(DIR).join(PARKED)))
+    parked_from(path).is_some()
+}
+
+/// Acteur dont une session mise de côté a quitté le worktree fixe : « ios » pour
+/// `<repo>-atelier-ios`, vide pour l'atelier principal et le bureau. `None` : pas mise de côté.
+pub fn parked_from(path: &Path) -> Option<&str> {
+    let dir = path.parent()?;
+    if !dir.parent()?.ends_with(DIR) {
+        return None;
+    }
+    let rest = dir.file_name()?.to_str()?.strip_prefix(PARKED)?;
+    if rest.is_empty() {
+        return Some("");
+    }
+    rest.strip_prefix('-')
 }
 
 /// Les worktrees jetables sont tous dans `.koudmen-worktrees` ; un autre est fixe.
@@ -206,7 +219,16 @@ fn leave(path: &Path, branch: &str) -> io::Result<()> {
 /// Déplace `branch` du worktree fixe vers un worktree d'attente. Renvoie son chemin.
 pub fn park(repo: &Path, fixed: &Path, branch: &str, slug: &str) -> io::Result<PathBuf> {
     leave(fixed, branch)?;
-    let path = sibling(repo, DIR)?.join(PARKED).join(slug);
+    // Le dossier retient d'où elle vient : sa conversation ne reprend que là.
+    let main = fixed_path(repo, "atelier")?;
+    let from = fixed
+        .to_string_lossy()
+        .strip_prefix(&*main.to_string_lossy())
+        .unwrap_or_default()
+        .to_owned();
+    let path = sibling(repo, DIR)?
+        .join(format!("{PARKED}{from}"))
+        .join(slug);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -457,6 +479,13 @@ mod tests {
         assert!(!parked.exists());
         discard(&repo, &a).expect("abandon");
         assert!(slot.exists());
+
+        // Mise de côté depuis un atelier nommé, elle sait où revenir.
+        assert_eq!((parked_from(&parked), parked_from(&slot)), (Some(""), None));
+        let ios = fixed_path(&repo, "atelier-ios").expect("chemin");
+        let i = take(&repo, &ios, "main", "I", |_| false).expect("I");
+        let parked = park(&repo, &ios, &i.branch, "i").expect("mise de côté");
+        assert_eq!(parked_from(&parked), Some("ios"));
 
         // Un dossier qui n'est pas à ce dépôt n'est pas pris.
         let other = fixed_path(&repo, "bureau").expect("chemin");
