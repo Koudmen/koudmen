@@ -299,10 +299,16 @@ impl Daemon {
             planning: false,
         };
         let title = format!("{} {}", fiche.id, short_title(&fiche.title, 60));
+        // Réglages du projet, pour son agent seulement : un autre n'a pas les mêmes modèles.
+        let default = self
+            .base_config(project_id)
+            .filter(|_| fiche.agent.as_ref().is_none_or(|a| *a == project.agent))
+            .unwrap_or_default()
+            .agent;
         let choice = AgentChoice {
             agent: fiche.agent.clone(),
-            model: fiche.model.clone(),
-            effort: fiche.effort.clone(),
+            model: fiche.model.clone().or(default.modele),
+            effort: fiche.effort.clone().or(default.effort),
         };
         let mut prompt = fiches::fiche_prompt(&fiche);
         prompt.push_str(&self.version_prompt(project_id, &fiche).await?);
@@ -444,7 +450,7 @@ impl Daemon {
         let choice = AgentChoice {
             agent: None,
             model,
-            effort: None,
+            effort: projet.effort_bureau.clone(),
         };
         let s = self
             .create_session_with(

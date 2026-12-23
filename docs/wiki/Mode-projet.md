@@ -66,6 +66,7 @@ fiches = "docs/taches"
 ```
 
 Réglages facultatifs : `modele_bureau = "fable"` (modèle de la session bureau, Opus par défaut),
+`effort_bureau = "high"` (1.9, son effort),
 `[projet.format]` (voir plus bas). Depuis la 1.7 : `validation` et `fusion`
 (étape 5).
 
@@ -176,6 +177,8 @@ fusion = "squash"                       # ou "merge", ou "rebase"
 [agent]
 permission_mode = "acceptEdits"         # ou "bypassPermissions", seulement avec [sandbox]
 commandes = ["npm test", "npm run lint"]
+modele = "sonnet"                       # 1.9 : fiches sans `modele`
+effort = "medium"                       # 1.9 : fiches sans `effort`
 
 [pilote]
 parallelisme = 1                        # fiches menées en même temps
@@ -194,6 +197,10 @@ branche. `git add`, `commit`, `merge` et la lecture de l'historique sont toujour
 `git push`, `rebase` et `gh pr merge` toujours refusés. Une commande qui n'est pas permise est
 refusée au lieu d'ouvrir un dialogue : ajoute à `commandes` celles dont les fiches ont besoin
 (tests, linter, générateurs). Chaque ligne permet la commande avec tous ses arguments.
+
+`modele` et `effort` s'appliquent aux fiches dont l'en-tête n'en dit rien, si elles utilisent l'agent du
+projet. Sans eux, c'est le réglage global de l'agent qui compte, par exemple l'effort choisi dans
+Claude Code pour tout ton poste.
 
 Puis « Piloter » dans la vue Plan, ou `koudmend pilot on`. Koudmen :
 

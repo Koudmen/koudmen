@@ -66,6 +66,8 @@ pub struct Worktrees {
 /// [agent]
 /// permission_mode = "acceptEdits"   # ou dontAsk, auto, bypassPermissions (avec [sandbox])
 /// commandes = ["npm test", "npm run lint"]
+/// modele = "sonnet"                 # l'en-tête d'une fiche l'emporte
+/// effort = "medium"
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Agent {
@@ -74,6 +76,11 @@ pub struct Agent {
     /// Commandes autorisées, avec tous leurs arguments.
     #[serde(default)]
     pub commandes: Vec<String>,
+    /// Modèle et effort des fiches qui n'en demandent pas (sinon, réglage de l'agent).
+    #[serde(default)]
+    pub modele: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
 }
 
 /// Modes de permission acceptés dans `[agent]`.
@@ -171,6 +178,9 @@ pub struct Projet {
     /// Modèle de la session bureau (le plus fort par défaut).
     #[serde(default)]
     pub modele_bureau: Option<String>,
+    /// Effort de la session bureau (sinon, réglage de l'agent).
+    #[serde(default)]
+    pub effort_bureau: Option<String>,
     /// Ce que tu valides toi-même en mode pilote.
     #[serde(default)]
     pub validation: koudmen_proto::Validation,
@@ -204,6 +214,7 @@ impl Default for Projet {
             fiches: Self::default_fiches(),
             chemins_bureau: Vec::new(),
             modele_bureau: None,
+            effort_bureau: None,
             validation: Default::default(),
             fusion: Default::default(),
             version: Default::default(),
