@@ -337,6 +337,16 @@ impl Store {
         Ok(())
     }
 
+    /// Enregistre le worktree d'une session déplacée.
+    pub async fn update_worktree(&self, id: &str, path: &std::path::Path) -> Result<()> {
+        sqlx::query("UPDATE session SET worktree = ? WHERE id = ?")
+            .bind(path.to_string_lossy())
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     /// Enregistre le nombre de corrections demandées à l'agent par le pilote.
     pub async fn set_fixes(&self, id: &str, fixes: u32) -> Result<()> {
         sqlx::query("UPDATE session SET fixes = ? WHERE id = ?")

@@ -19,10 +19,17 @@ fn count(dir: &Path, range: &str) -> io::Result<u32> {
 /// la branche par GitHub, correction faite ailleurs), puis pousse les commits locaux, sans jamais
 /// forcer. `true` si des commits ont été poussés.
 pub fn sync(dir: &Path, branch: &str) -> io::Result<bool> {
+    // Un worktree fixe a pu passer à une autre session : sa branche n'est pas celle-ci.
+    if git(dir, &["branch", "--show-current"])? != branch {
+        return Err(io::Error::other(format!(
+            "{branch} n'est plus dans ce worktree"
+        )));
+    }
+    let local = format!("refs/heads/{branch}");
     let tracking = format!("refs/remotes/origin/{branch}");
     let refspec = format!("+refs/heads/{branch}:{tracking}");
     git(dir, &["fetch", "--quiet", "origin", &refspec])?;
-    if count(dir, &format!("HEAD..{tracking}"))? > 0 {
+    if count(dir, &format!("{local}..{tracking}"))? > 0 {
         // Fusion, jamais de rebase. Un conflit est annulé : l'agent retrouve son dossier intact.
         if let Err(e) = git(dir, &["merge", "--quiet", "--no-edit", &tracking]) {
             let _ = git(dir, &["merge", "--abort"]);
@@ -31,17 +38,12 @@ pub fn sync(dir: &Path, branch: &str) -> io::Result<bool> {
             )));
         }
     }
-    if count(dir, &format!("{tracking}..HEAD"))? == 0 {
+    if count(dir, &format!("{tracking}..{local}"))? == 0 {
         return Ok(false);
     }
     git(
         dir,
-        &[
-            "push",
-            "--quiet",
-            "origin",
-            &format!("HEAD:refs/heads/{branch}"),
-        ],
+        &["push", "--quiet", "origin", &format!("{local}:{local}")],
     )?;
     Ok(true)
 }

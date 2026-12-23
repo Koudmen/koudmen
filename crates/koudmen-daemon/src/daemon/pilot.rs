@@ -14,6 +14,7 @@ use std::time::Duration;
 use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use koudmen_agents::{Permissions, Reset, ResetDay};
 use koudmen_box::config::BoxConfig;
+use koudmen_git::worktree;
 use koudmen_orchestrator::fiches::{self, Need, STOCK, Status};
 use koudmen_orchestrator::pilote::{self, Gate};
 use koudmen_orchestrator::publication;
@@ -143,6 +144,8 @@ pub(super) struct Pilots {
     run: std::sync::Mutex<Runtime>,
     /// Dernier texte publié sur le tableau de bord de chaque projet.
     pub(super) shown: std::sync::Mutex<HashMap<String, String>>,
+    /// Un seul changement d'occupant d'un worktree fixe à la fois.
+    pub(super) slots: tokio::sync::Mutex<()>,
 }
 
 impl Pilots {
@@ -153,6 +156,7 @@ impl Pilots {
             .collect();
         Self {
             states: std::sync::Mutex::new(states),
+            slots: Default::default(),
             run: Default::default(),
             shown: Default::default(),
         }
@@ -565,8 +569,8 @@ impl Daemon {
     }
 
     /// Message écrit par l'utilisateur : l'agent a une réponse, le pilote repart de zéro avec lui.
-    pub async fn user_message(&self, id: &str, text: &str) -> Result<()> {
-        self.send_message(id, text).await?;
+    pub async fn user_message(self: &Arc<Self>, id: &str, text: &str) -> Result<()> {
+        self.tell(id, text).await?;
         {
             let mut run = lock(&self.pilots.run);
             run.held.remove(id);
@@ -803,6 +807,31 @@ impl Daemon {
         true
     }
 
+    pub(super) fn set_busy(&self, id: &str) -> bool {
+        lock(&self.pilots.run).busy.insert(id.to_owned())
+    }
+
+    pub(super) fn clear_busy(&self, id: &str) {
+        lock(&self.pilots.run).busy.remove(id);
+    }
+
+    /// Session de fiche dont la suite dépend de toi (ou du bureau) : son agent n'a rien à faire.
+    pub(super) fn waits_for_you(&self, s: &SessionSummary) -> bool {
+        let max = self
+            .base_config(&s.project_id)
+            .unwrap_or_default()
+            .pilote
+            .essais_par_fiche;
+        let run = lock(&self.pilots.run);
+        !run.busy.contains(&s.id)
+            && match s.state {
+                SessionState::ReadyToMerge => true,
+                SessionState::NeedsFix => s.fixes >= max,
+                SessionState::WaitingForUser => run.blocked.contains_key(&s.id),
+                _ => false,
+            }
+    }
+
     fn hold(&self, id: &str, text: impl Into<String>, can_validate: bool) {
         lock(&self.pilots.run)
             .held
@@ -823,7 +852,11 @@ impl Daemon {
             return;
         };
         self.update_pilot(project_id, |s| s.roll(today())).await;
-        let config = self.base_config(project_id).unwrap_or_default();
+        let mut config = self.base_config(project_id).unwrap_or_default();
+        let atelier = config.worktrees.fixes.then(|| self.slot(project_id, false));
+        if atelier.is_some() {
+            config.pilote.parallelisme = 1; // Un seul worktree pour les fiches.
+        }
         if !state.paused && now() > plan.read_at + PLAN_REFRESH_SECS {
             let (d, id) = (self.clone(), project_id.to_owned());
             self.act(
@@ -838,6 +871,8 @@ impl Daemon {
         }
 
         let mut active = 0;
+        // Une session mise de côté a des corrections à faire : elle passe avant une fiche neuve.
+        let mut returning = false;
         let mut questions = unpublished;
         let mut resume_at: Option<u64> = None;
         let mut blocked = Vec::new();
@@ -853,6 +888,11 @@ impl Daemon {
             }
             match self.situation(&s, fiche, &plan, &config, &state).await {
                 None => {}
+                Some(Situation::Active)
+                    if s.state == SessionState::NeedsFix && worktree::is_parked(&s.worktree) =>
+                {
+                    returning = true;
+                }
                 Some(Situation::Active) => active += 1,
                 Some(Situation::Held { .. })
                     if s.state == SessionState::WaitingForUser
@@ -907,6 +947,7 @@ impl Daemon {
             for (s, fiche) in blocked {
                 if active < config.pilote.parallelisme
                     && fiche.missing.is_empty()
+                    && self.reachable(&s).await.is_ok()
                     && self.answered(&s, fiche, &plan, &config).await
                 {
                     self.resume_blocked(&s, fiche, &plan);
@@ -969,7 +1010,23 @@ impl Daemon {
             }
         }
         let mut detail = lock(&self.pilots.run).error.get(project_id).cloned();
-        if !state.paused && resume_at.is_none() && capped.is_none() {
+        // Worktree occupé ou pas propre : aucune fiche ne part, et le pilote dit pourquoi.
+        let mut place = !returning;
+        if let Some(slot) = &atelier
+            && place
+            && active == 0
+            && !ready.is_empty()
+        {
+            let free = match slot {
+                Ok(slot) => self.slot_ready(slot, "").await,
+                Err(e) => Err(e.clone()),
+            };
+            if let Err(e) = free {
+                place = false;
+                detail = Some(e);
+            }
+        }
+        if !state.paused && resume_at.is_none() && capped.is_none() && place {
             let per_day = caps
                 .fiches_par_jour
                 .map_or(usize::MAX, |m| (m - today.fiches_today) as usize);
@@ -1081,6 +1138,7 @@ impl Daemon {
         } else if resume_at.is_some() {
             PilotStatus::Quota
         } else if active > 0
+            || returning
             || bureau.is_some() && (unblocking || !to_validate && questions.is_empty())
         {
             PilotStatus::Running
@@ -1275,6 +1333,11 @@ impl Daemon {
 
     /// Session coupée par l'arrêt du daemon : reprise, et relance de l'agent s'il travaillait.
     async fn resume_interrupted(self: &Arc<Self>, id: &str, has_pr: bool) {
+        if let Ok(s) = self.record(id).map(|r| r.summary)
+            && worktree::is_parked(&s.worktree)
+        {
+            return self.wake_parked(&s).await;
+        }
         if let Err(e) = self.resume_session(id, 120, 40).await {
             self.hold(id, format!("Reprise impossible : {e}"), false);
             return;
@@ -1346,7 +1409,7 @@ impl Daemon {
             // Avec un bac à sable, lancer sur l'hôte du code écrit par l'agent en sortirait.
             if config.sandbox.is_some() {
                 tracing::warn!(%id, "[pilote].test ignoré avec un bac à sable : la CI décide");
-            } else if let Err(output) = self.run_test(id, &test).await {
+            } else if let Err(output) = self.run_command(id, &test).await {
                 let text = format!(
                     "La commande de vérification du projet (`{test}`) échoue. Corrige et commite, \
                      sans pousser :\n{output}"
@@ -1365,24 +1428,28 @@ impl Daemon {
     }
 
     /// Redonne la main à l'agent, ou te pose la question quand il a épuisé ses essais.
-    async fn ask_fix(&self, id: &str, text: &str, why: &str) {
+    async fn ask_fix(self: &Arc<Self>, id: &str, text: &str, why: &str) {
         let Ok(s) = self.record(id).map(|r| r.summary) else {
             return;
         };
         if !self.take_fix(&s).await {
             self.hold(id, format!("{why} (après {} relances)", s.fixes), false);
-        } else if let Err(e) = self.send_message(id, text).await {
+        } else if let Err(e) = self.tell(id, text).await {
             self.hold(id, format!("{why} ; relance impossible : {e}"), false);
         }
     }
 
-    /// Lance la commande de vérification dans le worktree. Erreur : la fin de sa sortie.
-    async fn run_test(&self, id: &str, command: &str) -> std::result::Result<(), String> {
+    /// Lance une commande du projet dans le worktree. Erreur : la fin de sa sortie.
+    pub(super) async fn run_command(
+        &self,
+        id: &str,
+        command: &str,
+    ) -> std::result::Result<(), String> {
         let (wt, env): (PathBuf, Vec<(String, String)>) = lock(&self.sessions)
             .get(id)
             .map(|e| (e.record.summary.worktree.clone(), e.agent_env.clone()))
             .ok_or("session inconnue")?;
-        self.journal_add(id, "test", serde_json::json!({ "text": command }))
+        self.journal_add(id, "commande", serde_json::json!({ "text": command }))
             .await;
         let mut cmd = tokio::process::Command::new("sh");
         cmd.arg("-c")
@@ -1836,7 +1903,7 @@ impl Daemon {
                         "Ta question a sa réponse : ta branche est à jour avec `{base}`. Relis la \
                          fiche `{path}` en entier, puis reprends où tu en étais."
                     );
-                    if let Err(e) = d.send_message(&id, &text).await {
+                    if let Err(e) = d.tell(&id, &text).await {
                         d.hold(
                             &id,
                             format!("Fiche débloquée ; relance impossible : {e}"),

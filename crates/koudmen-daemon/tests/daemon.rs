@@ -1467,15 +1467,30 @@ fn script(path: &Path, text: &str) {
     std::fs::set_permissions(path, perms).expect("chmod");
 }
 
-/// Mode pilote, de bout en bout : quatre fiches s'enchaînent sans clic. A est sensible : sa PR
-/// attend la validation, et B avec elle ; l'agent de B s'arrête avant la fin et est relancé ; C
-/// pose une question ; D casse la CI et la corrige.
-/// Koudmen pousse, ouvre les PR et merge ; chaque jalon attend la validation. La question et le
-/// premier jalon se règlent par le tableau de bord (issue GitHub) ; D publie la version.
-#[test]
-fn pilot_chains_the_fiches() {
-    use koudmen_proto::{PilotAction, PilotStatus, Plan};
-    let name = "pilote";
+/// Sortie de `git`, qui doit réussir.
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .output()
+        .expect("git");
+    assert!(
+        out.status.success(),
+        "git {args:?} : {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// Dépôt, fiches (`id`, jalon, dépendance, lignes d'en-tête en plus), faux GitHub, faux Claude
+/// Code et daemon d'un test du pilote. Renvoie aussi le dossier des traces, puis le dépôt.
+fn pilot_world(
+    name: &str,
+    toml: &str,
+    fiches: &[(&str, &str, &str, &str)],
+) -> (Daemon, PathBuf, PathBuf) {
     let root = std::env::temp_dir().join(format!("koudmen-it-{name}-gh-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let bin = root.join("bin");
@@ -1562,6 +1577,16 @@ case $prev in "Tu es le bureau"*)
   hook Stop
   while read -r l; do :; done; exit ;;
 esac
+if [ "$1" = --resume ]; then
+  # Conversation reprise pour une correction : le commit fautif est arrivé par GitHub.
+  b=$(git branch --show-current); pwd >> "$root/reprises.log"
+  read -r l; echo "reprise: $l" >> "$root/messages.log"
+  hook UserPromptSubmit
+  git fetch -q origin "$b"; git -c user.name=a -c user.email=a@a merge -q FETCH_HEAD
+  git rm -q casse.txt; git -c user.name=a -c user.email=a@a commit -qm "Corrige"
+  hook Stop
+  while read -r l; do :; done; exit
+fi
 f=$(printf '%s' "$prev" | sed -n '1s/^[^`]*`\([^`]*\)`.*/\1/p')
 id=$(sed -n 's/^id: //p' "$f")
 commit() { git add -A; git -c user.name=a -c user.email=a@a commit -qm "$1"; }
@@ -1589,37 +1614,8 @@ done
     );
 
     let repo = temp_repo(name);
-    let git = |dir: &Path, args: &[&str]| -> String {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .output()
-            .expect("git");
-        assert!(
-            out.status.success(),
-            "git {args:?} : {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8_lossy(&out.stdout).trim().to_owned()
-    };
-    std::fs::write(
-        repo.join("koudmen.toml"),
-        "[projet]\nfusion = \"merge\"\n\n[agent]\ncommandes = [\"make *\"]\n\n[pilote]\ntableau = true\nseuil_fiches = 1\n",
-    )
-    .expect("toml");
-    for (id, lot, dep) in [
-        ("A", "M1", ""),
-        ("B", "M1", "A"),
-        ("C", "M1", "B"),
-        ("D", "M2", "C"),
-    ] {
-        let extra = match id {
-            "A" => "sensible: oui\n",
-            "D" => "publication: oui\n",
-            _ => "",
-        };
+    std::fs::write(repo.join("koudmen.toml"), toml).expect("toml");
+    for (id, lot, dep, extra) in fiches {
         let dir = repo.join("docs/taches").join(lot);
         std::fs::create_dir_all(&dir).expect("dossier");
         std::fs::write(
@@ -1657,6 +1653,7 @@ done
         .env("KOUDMEN_DATA_DIR", &data)
         .env("PATH", &path)
         .env("KOUDMEN_TABLEAU_SECS", "1")
+        .env("KOUDMEN_PR_SECS", "2")
         .stderr(log_file(&data))
         .spawn()
         .expect("koudmend");
@@ -1666,6 +1663,155 @@ done
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(50));
     }
+    (d, root, repo)
+}
+
+/// Worktree fixe : A, sensible, attend sa validation et laisse la place à B. Sa CI casse alors
+/// qu'elle est mise de côté : son agent revient dans le même dossier, une fois B mergée.
+#[test]
+fn fixed_worktree_serves_one_fiche_after_another() {
+    use koudmen_proto::{PilotAction, Plan};
+    let (d, root, repo) = pilot_world(
+        "fixe",
+        "[projet]\nfusion = \"merge\"\n\n[pilote]\nseuil_fiches = 0\n\n[worktrees]\nfixes = true\n\
+         copier = [\".env\"]\npreparation = \"cat .env >> ../prep.log\"\n",
+        &[("A", "M1", "", "sensible: oui\n"), ("B", "M1", "", "")],
+    );
+    std::fs::write(repo.join(".git/info/exclude"), ".env\n").expect("exclude");
+    std::fs::write(repo.join(".env"), "SECRET=1\n").expect("env");
+    let slot = repo
+        .canonicalize()
+        .expect("dépôt")
+        .with_file_name("repo-atelier");
+    let origin = root.join("origin.git");
+    let merged = |n: u32| root.join(format!("merged.{n}")).exists();
+    let mut cmd = d.connect();
+    let project = add_project(&mut cmd, &repo);
+    let mut pilot = |action| {
+        let project_id = project.clone();
+        call(&mut cmd, &Request::Pilot { project_id, action })
+    };
+    assert!(matches!(pilot(PilotAction::On), Response::Plan { .. }));
+
+    let mut query = d.connect();
+    let mut wait = |what: &str, ok: &dyn Fn(&Plan, &[SessionSummary]) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(45);
+        loop {
+            let Response::Sessions { sessions } = call(&mut query, &Request::ListSessions) else {
+                panic!("sessions");
+            };
+            let r = Request::ListFiches {
+                project_id: project.clone(),
+                refresh: false,
+            };
+            let Response::Plan { plan } = call(&mut query, &r) else {
+                panic!("plan");
+            };
+            if ok(&plan, &sessions) {
+                return sessions;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{what} : {:#?}\n{sessions:#?}",
+                plan.pilot
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let of = |l: &[SessionSummary], fiche: &str| -> Option<SessionSummary> {
+        l.iter()
+            .find(|s| s.fiche.as_deref() == Some(fiche))
+            .cloned()
+    };
+
+    let list = wait("B lancée", &|_, l| of(l, "B").is_some());
+    let (a, b) = (of(&list, "A").expect("A"), of(&list, "B").expect("B"));
+    assert_eq!(b.worktree, slot);
+    assert_ne!(a.worktree, slot);
+    assert_eq!(a.state, SessionState::ReadyToMerge, "{a:?}");
+    assert!(slot.join(".env").exists() && a.worktree.join("A.txt").exists());
+
+    // Un commit arrivé par GitHub casse la CI de A.
+    let other = root.join("autre");
+    git(
+        &root,
+        &[
+            "clone",
+            "-q",
+            "-b",
+            &a.branch,
+            &origin.to_string_lossy(),
+            "autre",
+        ],
+    );
+    std::fs::write(other.join("casse.txt"), "x").expect("casse");
+    git(&other, &["add", "."]);
+    git(&other, &["commit", "-qm", "Casse"]);
+    git(&other, &["push", "-q", "origin", &a.branch]);
+
+    wait("A corrigée, dans le worktree fixe", &|p, l| {
+        merged(2)
+            && root.join("reprises.log").exists()
+            && of(l, "A")
+                .is_some_and(|a| a.state == SessionState::ReadyToMerge && a.worktree == slot)
+            && p.pilot
+                .questions
+                .iter()
+                .any(|q| q.fiche == "A" && q.can_validate)
+    });
+    assert!(!merged(1), "PR sensible mergée sans validation");
+    assert!(matches!(
+        pilot(PilotAction::Validate {
+            id: Some("A".into())
+        }),
+        Response::Plan { .. }
+    ));
+    wait("A mergée", &|_, l| {
+        merged(1) && of(l, "A").is_some_and(|a| a.state == SessionState::Done)
+    });
+
+    let read = |p: PathBuf| std::fs::read_to_string(p).unwrap_or_default();
+    // Une préparation par fiche, pas à la reprise.
+    assert_eq!(
+        read(repo.with_file_name("prep.log")),
+        "SECRET=1\nSECRET=1\n"
+    );
+    assert!(
+        read(root.join("reprises.log"))
+            .trim()
+            .ends_with("repo-atelier")
+    );
+    assert!(read(root.join("messages.log")).contains("reprise: "));
+    let main = git(&origin, &["ls-tree", "--name-only", "main"]);
+    assert!(main.contains("A.txt") && main.contains("B.txt") && !main.contains("casse.txt"));
+    // Le worktree fixe reste, prêt pour la suite ; celui d'attente est parti.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !git(&slot, &["branch", "--show-current"]).is_empty() {
+        assert!(Instant::now() < deadline, "branche de A encore là");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(git(&repo, &["worktree", "list"]).lines().count(), 2);
+}
+
+/// Mode pilote, de bout en bout : quatre fiches s'enchaînent sans clic. A est sensible : sa PR
+/// attend la validation, et B avec elle ; l'agent de B s'arrête avant la fin et est relancé ; C
+/// pose une question ; D casse la CI et la corrige.
+/// Koudmen pousse, ouvre les PR et merge ; chaque jalon attend la validation. La question et le
+/// premier jalon se règlent par le tableau de bord (issue GitHub) ; D publie la version.
+#[test]
+fn pilot_chains_the_fiches() {
+    use koudmen_proto::{PilotAction, PilotStatus, Plan};
+    let (d, root, repo) = pilot_world(
+        "pilote",
+        "[projet]\nfusion = \"merge\"\n\n[agent]\ncommandes = [\"make *\"]\n\n[pilote]\ntableau = true\nseuil_fiches = 1\n",
+        &[
+            ("A", "M1", "", "sensible: oui\n"),
+            ("B", "M1", "A", ""),
+            ("C", "M1", "B", ""),
+            ("D", "M2", "C", "publication: oui\n"),
+        ],
+    );
+    let origin = root.join("origin.git");
     let mut cmd = d.connect();
     let project = add_project(&mut cmd, &repo);
     let mut pilot = |action: PilotAction| {
