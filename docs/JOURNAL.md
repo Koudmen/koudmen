@@ -774,3 +774,13 @@
 - `koudmend restart` sortait le daemon de son service launchd. Il passe maintenant par `launchctl
   kickstart -k`. Essai réel avec un service à part : même service, nouveau processus, anti-veille gardé.
 - Laissé de côté : installer ce service depuis Koudmen (`koudmend service install` reste réservé à Linux).
+
+## 2026-12-24 — Première nuit complète d'app-erp
+
+- Neuf fiches mergées entre minuit et 5 h. Deux relances du bureau à la main ont été nécessaires : trois
+  fiches iOS attendaient une décision de Jessie (Xcode) et comptaient dans le stock, au-dessus de
+  `seuil_fiches`. Le pilote n'avait plus rien à lancer et ne demandait rien au bureau.
+- Choix : `stock` écarte ce que retient une fiche bloquée, dépendances indirectes comprises. Une fiche à
+  valider n'est pas « bloquée » : ses suivantes comptent encore, car un point d'arrêt est fait pour arrêter.
+- La liste des fichiers d'une PR de plan comparait les deux têtes : une fiche mergée pendant la session du
+  bureau y paraissait supprimée. Elle part maintenant du point de départ de la branche.

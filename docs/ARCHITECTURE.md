@@ -400,7 +400,8 @@ Réalisé dans la 1.8, avec ces précisions :
 - **Fiches sensibles** : voir la 1.7, retenues dans tous les modes.
 - **Bureau automatique** (`pilot.rs`, « Bureau » ; règles dans `koudmen_orchestrator::fiches` : `Need`,
   `weakened`, `bureau_writes`, `stock`). Trois demandes, dans cet ordre : ta réponse à une décision, la
-  question d'une fiche bloquée, le stock de fiches sous `seuil_fiches`. La session est marquée dans
+  question d'une fiche bloquée, le stock de fiches sous `seuil_fiches` (sans celles
+  que retient, même de loin, une fiche bloquée). La session est marquée dans
   `PilotState.bureau` avant son lancement, car ses permissions en dépendent ; un tour sans commit la
   termine. Les essais sont comptés au lancement, par objet : la même question reposée est le même
   objet, une nouvelle question en est un autre, et le plafond du jour borne le reste.
