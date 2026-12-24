@@ -68,6 +68,15 @@ pub fn changed_files(dir: &Path, base_ref: &str) -> io::Result<Vec<String>> {
         .collect())
 }
 
+/// Les mêmes changements, un par ligne, avec leur nature (`A`, `M`, `D`…), pour être lus. Ce que la
+/// base a reçu depuis le départ de la branche n'y est pas.
+pub fn changes(dir: &Path, base_ref: &str) -> io::Result<String> {
+    git(
+        dir,
+        &["diff", "--name-status", &format!("{base_ref}...HEAD")],
+    )
+}
+
 /// Point de départ commun de la branche et de sa base.
 pub fn merge_base(dir: &Path, base_ref: &str) -> io::Result<String> {
     git(dir, &["merge-base", base_ref, "HEAD"])
@@ -168,8 +177,14 @@ mod tests {
         save("code de l'agent");
         git(&repo, &["checkout", "-q", "main"]).expect("main");
         write("code", "3\n");
+        write("fiche", "plus tard\n");
         save("autre code");
         git(&repo, &["checkout", "-q", "agent"]).expect("agent");
+        let seen = changes(&repo, "main").expect("changements");
+        assert!(
+            seen.contains("M\tcode") && !seen.contains("fiche"),
+            "{seen}"
+        );
         let before = head(&repo).expect("tête");
         let e = merge_base_into(&repo, "main", "fiche").expect_err("conflit");
         assert!(e.to_string().contains("code"), "{e}");

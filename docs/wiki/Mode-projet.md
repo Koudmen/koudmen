@@ -293,8 +293,9 @@ Le pilote lance lui-même la session bureau, une à la fois et à côté des fic
   sa branche, tranche d'après tes sources et écrit la réponse dans la fiche. Koudmen amène ensuite cette
   réponse dans la branche de l'agent et relance la même session : le code commencé est gardé ;
 - **quand il reste moins de `seuil_fiches` fiches à faire** (prêtes ou en attente de leurs
-  dépendances) : il écrit les suivantes, dans l'ordre du plan. S'il n'a rien à publier, le pilote
-  attend que le plan avance avant de lui redemander.
+  dépendances) : il écrit les suivantes, dans l'ordre du plan. Les fiches qui dépendent d'une fiche
+  bloquée ou en attente de ta décision ne comptent pas : le travail continue ailleurs. S'il n'a rien à
+  publier, le pilote attend que le plan avance avant de lui redemander.
 
 Personne n'est devant son terminal : une décision qui te revient passe la fiche à `en_attente`, avec les
 options et une recommandation. Réponds par « Répondre… » dans la vue Plan, `/repondre <fiche> <texte>`

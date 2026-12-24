@@ -627,7 +627,8 @@ impl Need {
             }
             Need::Stock { ahead } => format!(
                 "Il ne reste presque plus de fiches à faire. Écris les suivantes, dans l'ordre du \
-                 plan, jusqu'à {ahead} fiches à faire d'avance. Si rien n'est publiable maintenant, \
+                 plan, jusqu'à {ahead} fiches à faire d'avance, sans compter celles qui attendent une fiche \
+                 bloquée ou une décision du porteur. Si rien n'est publiable maintenant, \
                  ne commite rien et termine : c'est une réponse valable."
             ),
             Need::Correct { text } => text.clone(),
@@ -638,11 +639,30 @@ impl Need {
 /// Objet du réapprovisionnement en fiches.
 pub const STOCK: &str = "stock";
 
-/// Fiches encore à faire, prêtes ou en attente de leurs dépendances.
+/// Fiches à faire qui partiront sans autre décision : prêtes, ou en attente de leurs dépendances.
+/// Celles qui attendent une fiche bloquée, même de loin, ne comptent pas : rien ne les fera avancer.
 pub fn stock(fiches: &[Fiche]) -> usize {
+    let mut stuck: HashSet<String> = HashSet::new();
+    let blocked = |f: &Fiche, stuck: &HashSet<String>| {
+        f.state == FicheState::Blocked
+            || f.state == FicheState::Waiting && f.depends_on.iter().any(|d| stuck.contains(d))
+    };
+    // Une dépendance peut être écrite plus loin dans le plan : on repasse tant que ça change.
+    loop {
+        let before = stuck.len();
+        for f in fiches {
+            if blocked(f, &stuck) {
+                stuck.extend(keys(f));
+            }
+        }
+        if stuck.len() == before {
+            break;
+        }
+    }
     fiches
         .iter()
         .filter(|f| matches!(f.state, FicheState::Ready | FicheState::Waiting))
+        .filter(|f| !blocked(f, &stuck))
         .count()
 }
 
@@ -1060,6 +1080,28 @@ mod tests {
         assert_eq!(b.warnings.len(), 2, "{:?}", b.warnings);
         assert!(b.warnings[0].contains("double"));
         assert!(b.warnings[1].contains("bizarre"));
+    }
+
+    #[test]
+    fn stock_leaves_out_what_a_blocked_fiche_holds() {
+        let fiche = |id: &str, status: &str, after: &str| {
+            let text = format!("---\nid: {id}\nstatut: {status}\ndepend_de: [{after}]\n---\n");
+            (format!("t/L1/{id}.md"), text)
+        };
+        let count = |status: &str| {
+            let f = [
+                // C attend A à travers B, écrite après elle et citée par son chemin court.
+                fiche("C", "a_faire", "L1/B"),
+                fiche("B", "a_faire", "A"),
+                fiche("A", status, ""),
+                fiche("D", "a_faire", ""),
+                fiche("E", "a_faire", "D"),
+            ];
+            stock(&build(&f, "t", &Format::default(), &[], &HashSet::new()).fiches)
+        };
+        assert_eq!(count("en_attente"), 2);
+        assert_eq!(count("bloquee"), 2);
+        assert_eq!(count("en_cours"), 4);
     }
 
     #[test]

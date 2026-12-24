@@ -5,6 +5,13 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+### Corrigé
+
+- Mode pilote : les fiches retenues par une fiche bloquée ou en attente de ta décision ne comptent plus
+  comme du travail d'avance. Le bureau écrit donc d'autres fiches au lieu de laisser le pilote s'arrêter.
+- La description d'une PR de plan ne liste plus comme supprimés des fichiers arrivés sur la branche
+  principale pendant la session.
+
 ## [1.11.1] — 2026-12-23
 
 Les mises à jour vont jusqu'au bout : l'ancien daemon est signalé et se remplace d'un clic.

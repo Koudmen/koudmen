@@ -2173,7 +2173,7 @@ impl Daemon {
                 }
                 let commits = koudmen_git::git(&wt, &["log", "--reverse", "--format=%B", &range])?;
                 let files = if planning {
-                    koudmen_git::git(&wt, &["diff", "--name-status", &range])?
+                    koudmen_git::sync::changes(&wt, &against)?
                 } else {
                     String::new()
                 };
