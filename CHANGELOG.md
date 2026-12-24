@@ -5,6 +5,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+## [1.11.2] — 2026-12-24
+
+Le pilote ne s'arrête plus quand les fiches restantes attendent une fiche bloquée.
+
 ### Corrigé
 
 - Mode pilote : les fiches retenues par une fiche bloquée ou en attente de ta décision ne comptent plus
