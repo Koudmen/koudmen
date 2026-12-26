@@ -400,7 +400,8 @@ fn sigterm_stops_sessions_cleanly() {
 /// Lancé par une application de bureau, le daemon hérite parfois de signaux bloqués.
 #[test]
 fn stops_even_when_sigterm_was_blocked() {
-    let data = std::env::temp_dir().join(format!("koudmen-it-sigterm-{}", std::process::id()));
+    let data =
+        std::env::temp_dir().join(format!("koudmen-it-sigterm-blocked-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data);
     let addr = TcpListener::bind("127.0.0.1:0")
         .and_then(|l| l.local_addr())
@@ -2262,14 +2263,20 @@ fn pilot_chains_the_fiches() {
             || l.starts_with("pr create")
             || l.starts_with("pr merge")
     };
-    let calls = log("gh.log");
-    let robot = log("robot.log");
-    assert!(robot.lines().all(|l| writes(&l)), "{robot}");
-    assert_eq!(
-        robot.lines().count(),
-        calls.lines().filter(writes).count(),
-        "{calls}"
-    );
+    // Le daemon tourne encore, et le faux `gh` écrit dans `gh.log` avant `robot.log` : une lecture
+    // entre les deux verrait un appel de trop.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let calls = loop {
+        let calls = log("gh.log");
+        let robot = log("robot.log");
+        assert!(robot.lines().all(|l| writes(&l)), "{robot}");
+        let (by_robot, all) = (robot.lines().count(), calls.lines().filter(writes).count());
+        if by_robot == all {
+            break calls;
+        }
+        assert!(Instant::now() < deadline, "{by_robot} sur {all} : {calls}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
     assert!(
         announced.contains("@moi\n**C** : Date courte ou ISO"),
         "{announced}"
