@@ -3497,7 +3497,7 @@ checksum = "a4933f3f57a8e9d9da04db23fb153356ecaf00cbd14aee46279c33dc80925c37"
 
 [[package]]
 name = "koudmen-agents"
-version = "1.11.2"
+version = "1.11.3"
 dependencies = [
  "koudmen-proto",
  "serde",
@@ -3507,7 +3507,7 @@ dependencies = [
 
 [[package]]
 name = "koudmen-app"
-version = "1.11.2"
+version = "1.11.3"
 dependencies = [
  "alacritty_terminal",
  "async-channel",
@@ -3528,7 +3528,7 @@ dependencies = [
 
 [[package]]
 name = "koudmen-box"
-version = "1.11.2"
+version = "1.11.3"
 dependencies = [
  "flate2",
  "koudmen-orchestrator",
@@ -3547,11 +3547,11 @@ dependencies = [
 
 [[package]]
 name = "koudmen-capture"
-version = "1.11.2"
+version = "1.11.3"
 
 [[package]]
 name = "koudmen-daemon"
-version = "1.11.2"
+version = "1.11.3"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3576,14 +3576,14 @@ dependencies = [
 
 [[package]]
 name = "koudmen-git"
-version = "1.11.2"
+version = "1.11.3"
 dependencies = [
  "koudmen-proto",
 ]
 
 [[package]]
 name = "koudmen-orchestrator"
-version = "1.11.2"
+version = "1.11.3"
 dependencies = [
  "koudmen-proto",
  "petgraph",
@@ -3593,7 +3593,7 @@ dependencies = [
 
 [[package]]
 name = "koudmen-proto"
-version = "1.11.2"
+version = "1.11.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -3601,7 +3601,7 @@ dependencies = [
 
 [[package]]
 name = "koudmen-scm"
-version = "1.11.2"
+version = "1.11.3"
 dependencies = [
  "koudmen-proto",
  "serde",
@@ -3610,7 +3610,7 @@ dependencies = [
 
 [[package]]
 name = "koudmen-store"
-version = "1.11.2"
+version = "1.11.3"
 dependencies = [
  "koudmen-proto",
  "serde_json",
@@ -3620,7 +3620,7 @@ dependencies = [
 
 [[package]]
 name = "koudmen-update"
-version = "1.11.2"
+version = "1.11.3"
 dependencies = [
  "semver",
  "serde_json",

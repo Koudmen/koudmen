@@ -784,3 +784,13 @@
   valider n'est pas « bloquée » : ses suivantes comptent encore, car un point d'arrêt est fait pour arrêter.
 - La liste des fichiers d'une PR de plan comparait les deux têtes : une fiche mergée pendant la session du
   bureau y paraissait supprimée. Elle part maintenant du point de départ de la branche.
+
+## 2026-12-26 — Vérification sous Windows et WSL2
+
+- Windows 11 et Ubuntu 24.04 sous WSL2, Rust 1.101 : les défauts trouvés sont tous dans les tests (dossier
+  de données partagé par deux tests SIGTERM, journaux du faux `gh` lus entre deux écritures, `sleep` et
+  `cat` absents du PATH de Windows).
+- Essais réels avec la 1.11.2 publiée : installeur Windows, daemon en service dans WSL2, conteneurs Redis et
+  PostgreSQL, bac à sable de l'agent, PR ouverte et suivie par Koudmen sur un dépôt d'essai. Le vrai `claude`
+  se lance et sa question de confiance est bien annoncée ; la suite de sa session n'a pas été essayée ici.
+- Rust 1.99 est trop ancien pour compiler le projet : `rustup update` d'abord.

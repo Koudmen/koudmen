@@ -2796,7 +2796,7 @@ mod tests {
 
     #[tokio::test]
     async fn resumed_session_really_waits() {
-        let (d, repo) = daemon(Some(("sleep", &["30"]))).await;
+        let (d, repo) = daemon(Some(WAITING)).await;
         let p = d.add_project(repo).await.expect("projet");
         let s = d
             .create_session(&p.id, "Reprise", None, None, AgentChoice::default(), 80, 24)
@@ -2863,6 +2863,10 @@ mod tests {
         assert_eq!(idle_transition(Stopped, 100), None);
     }
 
+    /// Faux agent qui attend une saisie. `sort` existe partout ; `sleep` et `cat` manquent dans le
+    /// PATH de Windows, sauf si les outils Unix de Git y sont.
+    const WAITING: (&str, &[&str]) = ("sort", &[]);
+
     async fn daemon(agent: Option<(&str, &[&str])>) -> (Arc<Daemon>, PathBuf) {
         let store = Store::open_in_memory().await.expect("base");
         let d = Daemon::open(
@@ -2923,7 +2927,7 @@ mod tests {
 
     #[tokio::test]
     async fn no_message_into_a_dialog() {
-        let (d, repo) = daemon(Some(("sleep", &["30"]))).await;
+        let (d, repo) = daemon(Some(WAITING)).await;
         let p = d.add_project(repo).await.expect("projet");
         let s = d
             .create_session(
@@ -2959,7 +2963,7 @@ mod tests {
 
     #[tokio::test]
     async fn free_sessions_and_pins() {
-        let (d, repo) = daemon(Some(("sleep", &["30"]))).await;
+        let (d, repo) = daemon(Some(WAITING)).await;
         let p = d.add_project(repo).await.expect("projet");
         let s = d
             .create_session(
@@ -2998,7 +3002,7 @@ mod tests {
 
     #[tokio::test]
     async fn shells_and_files() {
-        let (d, repo) = daemon(Some(("sleep", &["30"]))).await;
+        let (d, repo) = daemon(Some(WAITING)).await;
         let p = d.add_project(repo).await.expect("projet");
         let s = d
             .create_session(&p.id, "Un", None, None, AgentChoice::default(), 80, 24)
@@ -3036,7 +3040,7 @@ mod tests {
         let (d, repo) = daemon(None).await;
         let p = d.add_project(repo).await.expect("projet");
         let choice = AgentChoice {
-            agent: Some("sleep 30".into()),
+            agent: Some("git hash-object --stdin".into()),
             model: Some("m1".into()),
             effort: None,
         };
@@ -3044,17 +3048,14 @@ mod tests {
             .create_session(&p.id, "Un", Some("Fais X".into()), None, choice, 80, 24)
             .await
             .expect("session");
-        assert_eq!(
-            (s.agent.as_str(), s.model.as_deref()),
-            ("sleep", Some("m1"))
-        );
+        assert_eq!((s.agent.as_str(), s.model.as_deref()), ("git", Some("m1")));
 
         // Autre agent : relancé dans le même worktree, avec une consigne de reprise.
         let s2 = d
             .switch_agent(
                 &s.id,
                 AgentChoice {
-                    agent: Some("cat".into()),
+                    agent: Some("sort".into()),
                     model: None,
                     effort: Some("high".into()),
                 },
@@ -3063,7 +3064,7 @@ mod tests {
             )
             .await
             .expect("changement");
-        assert_eq!(s2.agent, "cat");
+        assert_eq!(s2.agent, "sort");
         assert_eq!((s2.model, s2.effort.as_deref()), (None, Some("high")));
         assert_eq!(s2.state, SessionState::Running);
         assert_eq!(s2.worktree, s.worktree);
@@ -3091,7 +3092,7 @@ mod tests {
 
     #[tokio::test]
     async fn plan_fiches_and_bureau() {
-        let (d, repo) = daemon(Some(("sleep", &["30"]))).await;
+        let (d, repo) = daemon(Some(WAITING)).await;
         let lot = repo.join("docs/taches/LOT1");
         std::fs::create_dir_all(&lot).expect("mkdir");
         let fiche = |id: &str, statut: &str, deps: &str| {
@@ -3176,7 +3177,7 @@ mod tests {
 
     #[tokio::test]
     async fn capacity_stop_resume_and_remove() {
-        let (d, repo) = daemon(Some(("sleep", &["30"]))).await;
+        let (d, repo) = daemon(Some(WAITING)).await;
         let p = d.add_project(repo).await.expect("projet");
         let s = d
             .create_session(&p.id, "Un", None, None, AgentChoice::default(), 80, 24)

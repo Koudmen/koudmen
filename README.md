@@ -6,7 +6,7 @@
 
 > *Koudmen*, en créole antillais (de « coup de main ») : on se rassemble pour faire un travail ensemble.
 
-**Version 1.11.2.** Mode projet (session bureau qui écrit le plan et les fiches et débloque les agents, vue Plan qui les lance, pilote qui les enchaîne sans clic, plusieurs de front dans des ateliers séparés, tableau de bord dans une issue GitHub, publication après validation), icône système et usage en arrière-plan, Kanban des sessions, orchestrateur qui découpe un objectif en tâches, terminaux intégrés, diff commenté, boucle PR/CI, suivi des tokens, services de dev et bac à sable rootless par session (Linux et WSL2), machines distantes par SSH, aperçu des serveurs de dev, conversation avec l'agent, ligne de commande.
+**Version 1.11.3.** Mode projet (session bureau qui écrit le plan et les fiches et débloque les agents, vue Plan qui les lance, pilote qui les enchaîne sans clic, plusieurs de front dans des ateliers séparés, tableau de bord dans une issue GitHub, publication après validation), icône système et usage en arrière-plan, Kanban des sessions, orchestrateur qui découpe un objectif en tâches, terminaux intégrés, diff commenté, boucle PR/CI, suivi des tokens, services de dev et bac à sable rootless par session (Linux et WSL2), machines distantes par SSH, aperçu des serveurs de dev, conversation avec l'agent, ligne de commande.
 
 ## Installer
 
