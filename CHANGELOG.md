@@ -5,6 +5,15 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+## [1.11.3] — 2026-12-26
+
+Koudmen vérifié sur un poste Windows avec WSL2. L'application et le daemon ne changent pas.
+
+### Corrigé
+
+- Tests seulement : ceux du daemon passent sous Windows sans les outils Unix de Git, et deux tests qui
+  échouaient par intermittence sous WSL2, Linux et macOS sont fiables.
+
 ## [1.11.2] — 2026-12-24
 
 Le pilote ne s'arrête plus quand les fiches restantes attendent une fiche bloquée.
