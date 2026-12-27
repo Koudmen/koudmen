@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Koudmen/koudmen/main/assets/symbole/koudmen-horizontal-couleur-fond-sombre.svg">
+  <img alt="Koudmen" src="https://raw.githubusercontent.com/Koudmen/koudmen/main/assets/symbole/koudmen-horizontal-couleur-fond-clair.svg" width="180">
+</picture>
+
 **[Accueil](Home)**
 
 **Démarrer**

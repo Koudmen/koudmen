@@ -5,6 +5,15 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+### Modifié
+
+- Nouveau logo : quatre pièces autour d'un carré vide, dans l'application, ses icônes, la zone de
+  notification, les installeurs Windows et les paquets macOS et Linux.
+- Windows : l'icône de la zone de notification s'accorde au thème, clair ou sombre, de la barre des tâches.
+- macOS : l'icône de la barre des menus prend la couleur de la barre. Quand un agent attend, elle devient
+  la pastille verte de Koudmen avec son point rouge.
+- Les paquets Linux contiennent l'icône à toutes les tailles, de 16 à 512 px.
+
 ## [1.11.3] — 2026-12-26
 
 Koudmen vérifié sur un poste Windows avec WSL2. L'application et le daemon ne changent pas.

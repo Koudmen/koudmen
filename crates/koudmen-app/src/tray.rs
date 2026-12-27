@@ -82,13 +82,22 @@ impl Status {
     }
 }
 
-/// Icône de l'application en RGBA (côté, pixels), avec le point rouge si `attention`.
-fn icon(attention: bool) -> Option<(u32, Vec<u8>)> {
-    // macOS réduit l'image à la hauteur de la barre ; ailleurs, la taille native reste nette.
-    #[cfg(target_os = "macos")]
-    let file: &[u8] = include_bytes!("../../../assets/icon-128.png");
-    #[cfg(not(target_os = "macos"))]
-    let file: &[u8] = include_bytes!("../../../assets/icon-32.png");
+/// Symbole monochrome : macOS le teinte selon la barre des menus (image « modèle »).
+#[cfg(target_os = "macos")]
+const TEMPLATE: &[u8] = include_bytes!("../../../assets/tray/macos/koudmenTemplate@2x.png");
+/// Pastille en couleurs, lisible sur une barre claire ou sombre.
+#[cfg(target_os = "macos")]
+const PLATE: &[u8] = include_bytes!("../../../assets/linux/hicolor/64x64/apps/koudmen.png");
+#[cfg(not(any(windows, target_os = "macos")))]
+const PLATE: &[u8] = include_bytes!("../../../assets/linux/hicolor/32x32/apps/koudmen.png");
+/// Symbole foncé pour une barre des tâches claire, clair pour une sombre.
+#[cfg(windows)]
+const ON_LIGHT: &[u8] = include_bytes!("../../../assets/tray/windows/theme-clair-32.png");
+#[cfg(windows)]
+const ON_DARK: &[u8] = include_bytes!("../../../assets/tray/windows/theme-sombre-32.png");
+
+/// Image PNG en RGBA (côté, pixels), avec le point rouge si `attention`.
+fn icon(file: &[u8], attention: bool) -> Option<(u32, Vec<u8>)> {
     let mut reader = png::Decoder::new(std::io::Cursor::new(file))
         .read_info()
         .ok()?;
@@ -104,7 +113,7 @@ fn icon(attention: bool) -> Option<(u32, Vec<u8>)> {
     Some((info.width, rgba))
 }
 
-/// Point rouge cerné de sombre, en bas à droite.
+/// Point rouge détaché du symbole par un vide, en bas à droite.
 fn badge(rgba: &mut [u8], side: u32) {
     let radius = side as f32 * 0.24;
     let center = side as f32 - radius;
@@ -115,7 +124,7 @@ fn badge(rgba: &mut [u8], side: u32) {
         if distance <= radius * 0.78 {
             *pixel = [0xF2, 0x6D, 0x6D, 0xFF];
         } else if distance <= radius {
-            *pixel = [0x0E, 0x10, 0x13, 0xFF];
+            *pixel = [0; 4];
         }
     }
 }
@@ -137,6 +146,9 @@ mod platform {
     pub struct Tray {
         icon: TrayIcon,
         summary: MenuItem,
+        /// Ce que l'icône montre : point rouge, barre des tâches claire.
+        #[cfg(windows)]
+        shown: std::cell::Cell<(bool, bool)>,
     }
 
     impl Tray {
@@ -153,13 +165,18 @@ mod platform {
             let quit = MenuItem::new(QUIT, true, None);
             let menu = Menu::new();
             menu.append_items(&[&summary, &PredefinedMenuItem::separator(), &open, &quit])?;
-            let icon = TrayIconBuilder::new()
+            #[cfg(windows)]
+            let shown = std::cell::Cell::new((false, light_taskbar()));
+            let builder = TrayIconBuilder::new()
                 .with_menu(Box::new(menu))
                 // Windows : le clic gauche ouvre la fenêtre. macOS : il déroule le menu.
                 .with_menu_on_left_click(cfg!(target_os = "macos"))
-                .with_tooltip(format!("Koudmen : {label}"))
-                .with_icon(image(false).ok_or("image illisible")?)
-                .build()?;
+                .with_tooltip(format!("Koudmen : {label}"));
+            #[cfg(target_os = "macos")]
+            let builder = builder.with_icon_templated(image(false).ok_or("image illisible")?);
+            #[cfg(windows)]
+            let builder = builder.with_icon(image(false, shown.get().1).ok_or("image illisible")?);
+            let icon = builder.build()?;
 
             let (open, quit) = (open.id().clone(), quit.id().clone());
             let clicks = commands.clone();
@@ -181,7 +198,12 @@ mod platform {
                     let _ = clicks.try_send(Command::Show);
                 }
             }));
-            Ok(Self { icon, summary })
+            Ok(Self {
+                icon,
+                summary,
+                #[cfg(windows)]
+                shown,
+            })
         }
 
         pub fn visible(&self) -> bool {
@@ -192,13 +214,57 @@ mod platform {
             let label = status.label();
             self.summary.set_text(&label);
             let _ = self.icon.set_tooltip(Some(format!("Koudmen : {label}")));
-            let _ = self.icon.set_icon(image(status.attention()));
+            self.show(status.attention());
+        }
+
+        /// Une image modèle perd ses couleurs : le point rouge demande la pastille.
+        #[cfg(target_os = "macos")]
+        fn show(&self, attention: bool) {
+            let image = image(attention);
+            let _ = if attention {
+                self.icon.set_icon(image)
+            } else {
+                self.icon.set_icon_templated(image)
+            };
+        }
+
+        #[cfg(windows)]
+        fn show(&self, attention: bool) {
+            let light = light_taskbar();
+            self.shown.set((attention, light));
+            let _ = self.icon.set_icon(image(attention, light));
+        }
+
+        /// Reprend l'image adaptée si la barre des tâches a changé de thème.
+        #[cfg(windows)]
+        pub fn follow_theme(&self) {
+            let (attention, light) = self.shown.get();
+            if light != light_taskbar() {
+                self.show(attention);
+            }
         }
     }
 
+    /// Dessinée sur 18 points, la taille conseillée dans la barre des menus.
+    #[cfg(target_os = "macos")]
     fn image(attention: bool) -> Option<Icon> {
-        let (side, rgba) = icon(attention)?;
+        let (side, rgba) = icon(if attention { PLATE } else { TEMPLATE }, attention)?;
+        Icon::from_rgba_with_scale(rgba, side, side, f64::from(side) / 18.).ok()
+    }
+
+    #[cfg(windows)]
+    fn image(attention: bool, light: bool) -> Option<Icon> {
+        let (side, rgba) = icon(if light { ON_LIGHT } else { ON_DARK }, attention)?;
         Icon::from_rgba(rgba, side, side).ok()
+    }
+
+    /// Thème de la barre des tâches, distinct de celui des applications. Sombre si inconnu.
+    #[cfg(windows)]
+    fn light_taskbar() -> bool {
+        windows_registry::CURRENT_USER
+            .open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+            .and_then(|key| key.get_u32("SystemUsesLightTheme"))
+            .is_ok_and(|light| light != 0)
     }
 }
 
@@ -273,7 +339,7 @@ mod platform {
         }
 
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-            let Some((side, mut data)) = icon(self.status.attention()) else {
+            let Some((side, mut data)) = icon(PLATE, self.status.attention()) else {
                 return Vec::new();
             };
             for pixel in data.as_chunks_mut::<4>().0 {
@@ -364,11 +430,19 @@ mod tests {
     #[test]
     fn badge_shows_only_when_an_agent_waits() {
         assert!(!status(0, 3).attention());
-        let (side, plain) = icon(false).unwrap();
-        let (_, marked) = icon(status(1, 0).attention()).unwrap();
-        assert_eq!(plain.len(), (side * side * 4) as usize);
-        assert_eq!(plain.len(), marked.len());
-        let red = |rgba: &[u8]| rgba.as_chunks::<4>().0.contains(&[0xF2, 0x6D, 0x6D, 0xFF]);
-        assert!(!red(&plain) && red(&marked));
+        #[cfg(windows)]
+        let files = [ON_LIGHT, ON_DARK];
+        #[cfg(target_os = "macos")]
+        let files = [TEMPLATE, PLATE];
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let files = [PLATE];
+        for file in files {
+            let (side, plain) = icon(file, false).unwrap();
+            let (_, marked) = icon(file, status(1, 0).attention()).unwrap();
+            assert_eq!(plain.len(), (side * side * 4) as usize);
+            assert_eq!(plain.len(), marked.len());
+            let red = |rgba: &[u8]| rgba.as_chunks::<4>().0.contains(&[0xF2, 0x6D, 0x6D, 0xFF]);
+            assert!(!red(&plain) && red(&marked));
+        }
     }
 }

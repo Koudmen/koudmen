@@ -56,7 +56,8 @@ mergée, la session passe en Terminé et le worktree est nettoyé.
 Ferme la fenêtre : les agents continuent et Koudmen reste dans la zone de notification (Windows,
 Linux) ou la barre des menus (macOS). Son icône :
 
-- porte un **point rouge** quand un agent attend ta réponse, en plus de la notification ;
+- porte un **point rouge** quand un agent attend ta réponse, en plus de la notification.
+  Sous macOS, elle passe alors du symbole monochrome à la pastille verte ;
 - résume les sessions (« 1 en attente de toi, 2 en cours ») dans son infobulle et son menu ;
 - **rouvre la fenêtre** : clic gauche sous Windows et Linux, « Ouvrir Koudmen » dans le menu partout.
   Relancer Koudmen fait de même ;

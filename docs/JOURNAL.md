@@ -794,3 +794,14 @@
   PostgreSQL, bac à sable de l'agent, PR ouverte et suivie par Koudmen sur un dépôt d'essai. Le vrai `claude`
   se lance et sa question de confiance est bien annoncée ; la suite de sa session n'a pas été essayée ici.
 - Rust 1.99 est trop ancien pour compiler le projet : `rustup update` d'abord.
+
+## 2026-12-27 — Nouvelle identité
+
+- `assets/` suit maintenant l'arborescence du kit de marque ; une image dessinée par taille remplace la
+  réduction d'une grande.
+- L'ambre de l'application ne change pas : il veut dire « attend ton action », et le vert est déjà « prêt ».
+- Linux garde la pastille en couleurs dans la zone de notification : rien ne dit la couleur de la barre.
+- macOS : une image modèle est monochrome, le point rouge y disparaîtrait. L'icône passe donc à la
+  pastille quand un agent attend.
+- Vérifié : interface lancée sous Linux, code Windows compilé depuis Linux. Pas vu à l'écran : icône
+  système sous Windows et macOS, assistants d'installation.

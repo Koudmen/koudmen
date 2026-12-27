@@ -1,6 +1,9 @@
-<p align="center"><img src="assets/icon-128.png" width="96" alt=""></p>
-
-# Koudmen
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/github/banniere-readme-sombre.svg">
+    <img alt="Koudmen" src="assets/github/banniere-readme-clair.svg" width="1280">
+  </picture>
+</h1>
 
 **Koudmen pilote plusieurs agents de code en parallèle, chacun dans son worktree Git et son conteneur, de la tâche jusqu'à la PR mergée.** Application de bureau 100 % Rust : pas d'Electron, pas de Docker.
 
