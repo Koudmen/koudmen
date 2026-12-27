@@ -190,7 +190,9 @@ Protocole v11, sur une seule adresse TCP locale. Chaque connexion commence par
 - **Arrière-plan** (`src/background.rs`, `tray.rs`, `instance.rs` de l'interface) : la vue
   `Koudmen` survit à sa fenêtre (`QuitMode::Explicit`) ; `background::show` la remet dans une
   nouvelle. Icône système : `tray-icon` (Windows, macOS, sur le fil de l'interface), `ksni` (Linux,
-  D-Bus, sans GTK). Sans icône visible, fermer la fenêtre quitte. Instance unique par adresse de
+  D-Bus, sans GTK). Image : symbole clair ou foncé selon la barre des tâches (Windows, registre relu
+  toutes les 5 s), image modèle ou pastille avec point rouge (macOS), pastille (Linux, barre de
+  couleur inconnue). Sans icône visible, fermer la fenêtre quitte. Instance unique par adresse de
   daemon : verrou `interface*.lock` et port local `interface*.port` du dossier de données ; une
   interface de développement lancée pendant que l'installée tourne montre donc l'installée (la
   quitter, ou changer `KOUDMEN_ADDR` ou `KOUDMEN_DATA_DIR`). La mise à jour rend le verrou avant de
@@ -257,7 +259,8 @@ encore extrait, le CLI `git` suffit aux worktrees.
 Look (maquette) : thème sombre dense, texte de base 13 px. Fond `#0E1013`, barres et colonne
 `#111317`, panneaux `#15181D`, bordures `#262A31`, contrôles `#1B1F25` bordés de `#2E333B`,
 sélection `#1F242B`, terminal `#0A0C0E`, texte `#E6E8EB`, secondaire `#9BA3AE`, accent `#F5A524`.
-Constantes dans `crates/koudmen-app/src/app.rs`. États : bleu `#5B9DFF` en cours, ambre attend
+Constantes dans `crates/koudmen-app/src/theme.rs`. Logo et icônes : `assets/` (voir son README et la
+charte) ; l'ambre reste la couleur des actions dans l'application, le vert de la charte celle du logo. États : bleu `#5B9DFF` en cours, ambre attend
 ton action, rouge `#F26D6D` à corriger, vert `#3FB950` prêt.
 
 ## Commandes

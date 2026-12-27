@@ -1946,7 +1946,7 @@ impl Koudmen {
                     .gap_2()
                     .text_size(px(14.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(div().text_color(rgb(ACCENT)).child("◆"))
+                    .child(gpui::img(symbol()).size(px(16.)).flex_none())
                     .child("Koudmen"),
             )
             .child(
@@ -5065,6 +5065,19 @@ impl Render for Koudmen {
                 d.child(self.render_palette(p, cx))
             })
     }
+}
+
+/// Symbole de Koudmen, version pour fond sombre dessinée pour 16 px.
+fn symbol() -> Arc<gpui::Image> {
+    static SYMBOL: std::sync::LazyLock<Arc<gpui::Image>> = std::sync::LazyLock::new(|| {
+        let svg =
+            include_bytes!("../../../assets/symbole/koudmen-symbole-16-couleur-fond-sombre.svg");
+        Arc::new(gpui::Image::from_bytes(
+            gpui::ImageFormat::Svg,
+            svg.to_vec(),
+        ))
+    });
+    SYMBOL.clone()
 }
 
 /// `~` n'est pas développé par le daemon : on le fait ici (hors Windows, où le chemin est celui
