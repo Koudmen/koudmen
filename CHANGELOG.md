@@ -5,6 +5,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+## [1.11.4] — 2026-12-27
+
+Koudmen a un nouveau logo. Le daemon ne change pas.
+
 ### Modifié
 
 - Nouveau logo : quatre pièces autour d'un carré vide, dans l'application, ses icônes, la zone de
