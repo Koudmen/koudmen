@@ -13,6 +13,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
   quand même.
 - Mode pilote : si du travail non commité dans le worktree du bureau l'empêche de repartir, la vue Plan et le
   tableau de bord le disent tant que ça dure.
+- Mode pilote : la question d'une fiche bloquée passe toujours avant la préparation de nouvelles fiches. Le
+  pilote l'oubliait un instant toutes les dix minutes.
 - Un relecteur qui ne rend pas d'avis en 30 minutes est arrêté, et sa relecture comptée en échec.
 
 ## [1.12.0] — 2026-12-28

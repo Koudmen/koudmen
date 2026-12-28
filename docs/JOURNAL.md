@@ -846,3 +846,6 @@
   qu'un instant toutes les dix minutes.
 - Le relecteur figé, autre piste envisagée, n'est pas en cause ici ; il a quand même un délai maximal.
 - Une fiche refusée par le relecteur ne se valide pas malgré son avis : seulement le plan.
+- Fiche 29b : bureau libéré, il a préparé de nouvelles fiches avant de répondre à la question. Le pilote la
+  relisait toutes les dix minutes, et elle manquait à la liste pendant ce pas. Corrigé, sans test : il
+  faudrait attendre ces dix minutes.

@@ -136,6 +136,8 @@ struct Runtime {
 #[derive(Clone)]
 struct Blocked {
     question: String,
+    /// `updated_at` de la session quand la question a été lue.
+    turn: u64,
     /// La base a-t-elle une réponse ? Vérifié une fois par lecture du plan.
     answered: Option<(u64, bool)>,
 }
@@ -1391,7 +1393,13 @@ impl Daemon {
             }
             WaitingForUser => {
                 if s.pr.is_none() && self.turn_is_over(&attention) {
-                    if !state.paused {
+                    // Déjà lue : la relire toutes les `RETRY_SECS` la cacherait au bureau un instant,
+                    // et il prendrait une tâche moins urgente.
+                    let read = lock(&self.pilots.run)
+                        .blocked
+                        .get(&s.id)
+                        .is_some_and(|b| b.turn == s.updated_at);
+                    if !state.paused && !read {
                         let (d, id, cfg) = (self.clone(), s.id.clone(), config.clone());
                         self.act(&s.id, format!("tour {}", s.updated_at), async move {
                             d.after_turn(&id, &cfg).await;
@@ -1504,6 +1512,7 @@ impl Daemon {
                 let text = question.unwrap_or_else(|| "Fiche bloquée, sans question écrite".into());
                 let question = Blocked {
                     question: text.clone(),
+                    turn: self.record(id).map_or(0, |r| r.summary.updated_at),
                     answered: None,
                 };
                 lock(&self.pilots.run)
