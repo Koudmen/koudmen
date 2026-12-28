@@ -423,6 +423,30 @@ fn stops_even_when_sigterm_was_blocked() {
     d.terminate();
 }
 
+/// Un second daemon sur la même base n'y marque pas arrêtées les sessions du premier.
+#[test]
+fn second_daemon_leaves_the_sessions_alone() {
+    let agent = ["bash", "-c", "echo démarré; sleep 30"];
+    let d = Daemon::start("second", &agent);
+    let repo = temp_repo("second");
+    let mut cmd = d.connect();
+    let project = add_project(&mut cmd, &repo);
+    create(&mut cmd, &project, "Continue");
+    let base = d.data.join("koudmen.db");
+    let state = || std::fs::read(&base).expect("base");
+    let before = state();
+    let out = Command::new(env!("CARGO_BIN_EXE_koudmend"))
+        .args(["--addr", &d.addr])
+        .env("KOUDMEN_DATA_DIR", &d.data)
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("second koudmend");
+    assert!(!out.status.success());
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert!(log.contains("adresse déjà prise"), "{log}");
+    assert!(before == state(), "base inchangée");
+}
+
 #[test]
 fn sessions_survive_a_daemon_restart_and_resume() {
     let agent = ["bash", "-c", "echo démarré; sleep 30"];

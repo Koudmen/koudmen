@@ -805,3 +805,11 @@
   pastille quand un agent attend.
 - Vérifié : interface lancée sous Linux, code Windows compilé depuis Linux. Pas vu à l'écran : icône
   système sous Windows et macOS, assistants d'installation.
+
+## 2026-12-28 — Démarrer koudmend dans WSL2 depuis l'interface
+
+- Constaté sur un poste Windows : interface mise à jour, `koudmend` resté en 1.6.0 et arrêté, rien pour le
+  relancer. Le bouton de mise à jour l'a ensuite remplacé.
+- `wsl.rs` : un `wsl.exe` tenu par l'interface lance le daemon s'il ne tourne pas, puis garde WSL allumé.
+- Vérifié : script sous Linux avec de faux programmes, code Windows compilé depuis Linux. Pas encore
+  essayé sous Windows.

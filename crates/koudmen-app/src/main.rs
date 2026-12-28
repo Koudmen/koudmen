@@ -15,6 +15,7 @@ mod terminal;
 mod theme;
 mod tray;
 mod update;
+mod wsl;
 
 use gpui::{App, KeyBinding, actions};
 use koudmen_proto::DEFAULT_ADDR;

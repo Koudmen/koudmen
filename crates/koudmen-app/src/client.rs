@@ -83,7 +83,7 @@ fn call(conn: &mut BufReader<TcpStream>, request: &Request) -> io::Result<Respon
 }
 
 /// Commande sans fenêtre de console (Windows).
-fn quiet(program: &str) -> std::process::Command {
+pub fn quiet(program: &str) -> std::process::Command {
     #[allow(unused_mut)]
     let mut cmd = std::process::Command::new(program);
     #[cfg(windows)]
@@ -468,7 +468,7 @@ fn bundled_daemon() -> Option<std::path::PathBuf> {
 }
 
 /// Lance le `koudmend` livré à côté de l'interface (macOS, Linux). Sous Windows, le daemon
-/// tourne dans WSL2 et se lance à la main. Le daemon survit à la fermeture de l'interface.
+/// tourne dans WSL2 : voir [`crate::wsl`]. Le daemon survit à la fermeture de l'interface.
 pub fn spawn_bundled_daemon(addr: &str) -> bool {
     if cfg!(windows) {
         return false;
