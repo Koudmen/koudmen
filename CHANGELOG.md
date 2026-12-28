@@ -5,6 +5,13 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+## [1.12.0] — 2026-12-28
+
+Claude Code reçoit des rôles spécialisés dans chaque session, et le pilote débloque mieux ses fiches.
+
+**À savoir** : les rôles ont été essayés avec le vrai Claude Code sur un Mac et dans WSL2. Le démarrage par le
+service après une mise à jour a été testé avec de faux services, pas encore lors d'une vraie mise à jour.
+
 ### Ajouté
 
 - Claude Code reçoit quatre rôles dans chaque session, sans rien installer dans les projets : architecte,
