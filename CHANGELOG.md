@@ -5,6 +5,16 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+### Ajouté
+
+- Windows : Koudmen lance lui-même `koudmend` dans WSL2 quand il ne répond pas, par son service s'il est
+  installé, et garde WSL allumé tant qu'il est ouvert. Si le lancement échoue, l'écran dit pourquoi.
+
+### Corrigé
+
+- Un second `koudmend` lancé par erreur s'arrête avant d'ouvrir la base : il y marquait arrêtées les
+  sessions du premier.
+
 ## [1.11.4] — 2026-12-27
 
 Koudmen a un nouveau logo. Le daemon ne change pas.

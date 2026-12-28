@@ -240,7 +240,8 @@ lancé depuis un menu, il n'hérite que d'un PATH minimal.
 
 Paquets (cargo-packager, config dans `crates/koudmen-app/Cargo.toml`) : `koudmend` est livré avec
 `koudmen` ; sous macOS et Linux l'interface le lance s'il ne répond pas. Sous Windows, le daemon
-tourne dans WSL2 (archive `koudmend-x86_64-unknown-linux-gnu.tar.gz`).
+tourne dans WSL2 (archive `koudmend-x86_64-unknown-linux-gnu.tar.gz`) ; l'interface l'y lance par
+`wsl.exe` (`src/wsl.rs`) et garde ce processus ouvert, sans quoi WSL s'éteint.
 
 À venir, d'après `docs/ARCHITECTURE.md` (ne pas implémenter avant l'étape concernée) :
 mode projet (1.6 bureau publiée ; 1.7 pilote, 1.8 tableau de bord et publication, 1.9 bureau
