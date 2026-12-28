@@ -826,3 +826,14 @@
   `Stop` arrive pendant qu'il travaille, le second après son rapport. `SubagentStop` ne convient pas pour
   suivre la fin : Claude Code en envoie aussi pour ses propres agents internes. Pas vu : une demande de
   permission venant d'un rôle (session en mode auto).
+
+## 2026-12-28 — Après une coupure d'internet et une mise à jour
+
+- Coupure de huit heures sur le Mac de Jessie : le pilote a repris seul, sans essai ni quota perdu. Rien à
+  changer là.
+- Au passage en 1.11.5, l'application a relancé koudmend dans la seconde où `launchctl kickstart -k`
+  l'arrêtait. Le service trouvait ensuite son port pris, chaque minute. Choix : l'application passe par le
+  service quand il existe. `kickstart` sans `-k` ne touche pas un service déjà lancé (vérifié sur ce Mac).
+- Fiche 29a d'app-erp, le 24 : trois essais usés avant la réponse du bureau, donc aucun pour l'erreur de lint
+  qui a suivi. Une réponse du bureau vaut maintenant une réponse de Jessie.
+- Fiche 29b : ses questions sont sous des sous-titres, que la lecture prenait pour la fin de la section.

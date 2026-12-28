@@ -16,6 +16,13 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - Une session n'est plus annoncée « à toi de répondre », ni sa PR relevée, tant qu'un sous-agent de
   Claude Code travaille encore en arrière-plan.
 - Les tokens des sous-agents de Claude Code sont comptés, y compris dans les plafonds du pilote.
+- macOS et Linux : si koudmend est installé comme service, l'application le démarre par ce service. Elle
+  pouvait le lancer elle-même pendant un redémarrage : il tournait alors sans anti-veille ni relance
+  automatique.
+- Mode pilote : quand le bureau répond à une fiche bloquée, ses essais (`essais_par_fiche`) repartent de
+  zéro. L'agent ne recevait plus l'erreur des vérifications du projet, et la fiche t'attendait.
+- Mode pilote : une question écrite sous un sous-titre de la section « Questions » d'une fiche est lue. La
+  fiche passait pour bloquée « sans question écrite ».
 
 ## [1.11.5] — 2026-12-28
 

@@ -1962,6 +1962,8 @@ impl Daemon {
             .map_err(err)
             .and_then(|r| r.map_err(err));
             lock(&d.pilots.run).blocked.remove(&id);
+            // Comme pour ta réponse : ses essais d'avant la question ne comptent plus.
+            d.set_fixes(&id, 0).await;
             match merged {
                 Ok(()) => {
                     let text = format!(

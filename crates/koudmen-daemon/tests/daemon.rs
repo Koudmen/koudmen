@@ -1729,9 +1729,7 @@ finish() { status faite; echo ok > "$id.txt"; commit "Fiche $id"; fini=1; }
 hook UserPromptSubmit
 case $id in
   A|F) finish ;;
-  B) ;;
-  C) status bloquee; printf '\n## Questions\n\nQuel format de date ?\n' >> "$f"; commit "Question"
-     echo brouillon > brouillon.txt ;;
+  B|C) ;;
   D) printf '# Changelog\n\n## [0.1.0]\n\n- Tout\n' > CHANGELOG.md
      echo x > casse.txt; finish; fini= ;;
 esac
@@ -1740,7 +1738,15 @@ while read -r l; do
   echo "$id: $l" >> "$root/messages.log"
   [ -n "$fini" ] && continue
   hook UserPromptSubmit
-  if [ "$id" = D ]; then git rm -q casse.txt; commit "Corrige"; fini=1; else finish; fi
+  n=$((n+1))
+  # C s'arrête sans rien faire avant sa question, puis avant de finir : deux relances.
+  case $id$n in
+    D*) git rm -q casse.txt; commit "Corrige"; fini=1 ;;
+    C1) status bloquee; printf '\n## Questions\n\nQuel format de date ?\n' >> "$f"; commit "Question"
+        echo brouillon > brouillon.txt ;;
+    C2) ;;
+    *) finish ;;
+  esac
   hook Stop
 done
 "##
@@ -2089,7 +2095,7 @@ fn unknown_account_never_falls_back() {
 
 /// Mode pilote, de bout en bout : quatre fiches s'enchaînent sans clic. A est sensible : sa PR
 /// attend la validation, et B avec elle ; l'agent de B s'arrête avant la fin et est relancé ; C
-/// pose une question ; D casse la CI et la corrige.
+/// pose une question et a droit à un essai de plus après la réponse ; D casse la CI et la corrige.
 /// Koudmen pousse, ouvre les PR et merge ; chaque jalon attend la validation. La question et le
 /// premier jalon se règlent par le tableau de bord (issue GitHub) ; D publie la version.
 #[test]
@@ -2097,7 +2103,7 @@ fn pilot_chains_the_fiches() {
     use koudmen_proto::{PilotAction, PilotStatus, Plan};
     let (d, root, repo) = pilot_world(
         "pilote",
-        "[projet]\nfusion = \"merge\"\neffort_bureau = \"high\"\n\n[agent]\ncommandes = [\"make *\"]\nmodele = \"haiku\"\neffort = \"low\"\n\n[pilote]\ntableau = true\ncompte = \"robot\"\nseuil_fiches = 1\n",
+        "[projet]\nfusion = \"merge\"\neffort_bureau = \"high\"\n\n[agent]\ncommandes = [\"make *\"]\nmodele = \"haiku\"\neffort = \"low\"\n\n[pilote]\ntableau = true\ncompte = \"robot\"\nseuil_fiches = 1\nessais_par_fiche = 1\n",
         &[
             ("A", "M1", "", "sensible: oui\n"),
             ("B", "M1", "A", "effort: medium\n"),
