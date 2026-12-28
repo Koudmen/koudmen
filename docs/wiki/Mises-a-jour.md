@@ -25,7 +25,8 @@ koudmend restart     # redémarre le daemon ; les sessions en cours se reprennen
 le daemon est livré avec l'application, il se met à jour avec elle.
 
 Sur Mac, si koudmend tourne comme service launchd sous le nom `io.github.koudmen.koudmend`,
-`koudmend restart` passe par ce service.
+`koudmend restart` passe par ce service, et l'application le démarre par lui. Sous Linux, il en va de même
+du service systemd installé par `koudmend service install`.
 
 ## Quand l'ancien daemon tourne encore
 
