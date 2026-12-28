@@ -822,3 +822,7 @@
   dossier de travail, donc une par worktree.
 - `--agents` plutôt que `--plugin-dir` : pas de fichier à extraire ni à monter dans le bac à sable.
 - Pas de rôle relecteur : `[review]` relit déjà chaque PR.
+- Essai avec Claude Code 2.1.353 dans WSL2, hors de Koudmen : `koudmen-debogueur` est bien appelé. Un premier
+  `Stop` arrive pendant qu'il travaille, le second après son rapport. `SubagentStop` ne convient pas pour
+  suivre la fin : Claude Code en envoie aussi pour ses propres agents internes. Pas vu : une demande de
+  permission venant d'un rôle (session en mode auto).

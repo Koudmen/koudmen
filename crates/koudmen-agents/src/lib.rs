@@ -477,7 +477,9 @@ pub fn transcript_messages(jsonl: &str) -> Vec<koudmen_proto::ChatMessage> {
         }
         let push = |out: &mut Vec<ChatMessage>, role: &str, text: String| {
             let text = text.trim().to_owned();
-            if !text.is_empty() {
+            // Rapport d'un sous-agent, remis à l'agent comme un message de l'utilisateur.
+            let report = role == "user" && text.starts_with("<agent-message ");
+            if !text.is_empty() && !report {
                 out.push(ChatMessage {
                     role: role.to_owned(),
                     text,
@@ -759,7 +761,8 @@ mod usage_tests {
 {"type":"user","message":{"role":"user","content":"Ajoute un test"}}
 {"type":"user","isMeta":true,"message":{"role":"user","content":"caveat"}}
 {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Je regarde."},{"type":"tool_use","name":"Bash","input":{"command":"cargo test"}}]}}
-{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"ok"}]}}"#;
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"ok"}]}}
+{"type":"user","message":{"role":"user","content":"<agent-message from=\"koudmen-debogueur\">Rapport</agent-message>"}}"#;
         let m = transcript_messages(jsonl);
         let got: Vec<_> = m
             .iter()
