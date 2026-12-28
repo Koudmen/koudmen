@@ -209,7 +209,8 @@ Puis « Piloter » dans la vue Plan, ou `koudmend pilot on`. Koudmen :
 1. démarre les fiches prêtes, dans la limite du parallélisme et jalon après jalon ;
 2. relance l'agent s'il s'arrête avant la fin, lance `test`, puis ouvre la PR ; c'est **Koudmen**
    qui pousse, jamais l'agent ;
-3. renvoie à l'agent les échecs de CI, les conflits et les remarques du relecteur ;
+3. renvoie à l'agent les échecs de CI, les conflits et les remarques du relecteur, et le relance s'il
+   corrige sans commiter ;
 4. merge selon `fusion` quand la CI est verte et la relecture bonne ; si le dépôt exige que la
    branche soit à jour, il la met à jour d'abord ; il ne contourne jamais une règle du dépôt ;
 5. passe aux fiches débloquées.
@@ -220,6 +221,9 @@ Il t'attend, et te le dit par une notification et dans la vue Plan :
 - sur une fiche déjà faite mais pas validée, quand d'autres l'attendent ;
 - quand une fiche demande une décision que le bureau ne peut pas prendre (voir plus bas) ;
 - quand un agent pose une question que le bureau n'a pas su traiter : « Répondre » ouvre sa session ;
+- quand un agent finit son tour sans corriger sa PR. Si c'est le plan que le relecteur refuse, tu peux
+  aussi le valider malgré son avis ;
+- quand du travail non commité dans le worktree du bureau l'empêche de repartir : commite-le ou annule-le ;
 - quand une fiche a épuisé ses essais, ou quand le dépôt exige une approbation (`CODEOWNERS`) ;
 - quand une PR touche à ce qui protège le pilote : `koudmen.toml`, `.github/`, `.claude/`,
   `CODEOWNERS` ;

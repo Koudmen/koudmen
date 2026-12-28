@@ -34,6 +34,9 @@ const PR_CHECK: &str = "Relevé de la PR…";
 const NOT_COMMITTED: &str = "Des modifications ne sont pas commitées";
 /// Refus d'ouvrir une PR vide.
 const NO_COMMIT: &str = "Aucun commit par rapport à";
+const REVIEW_FIX: &str = "Le relecteur demande des corrections";
+/// Un relecteur figé retiendrait la PR sans fin.
+const REVIEW_TIMEOUT: Duration = Duration::from_secs(1800);
 
 /// Motifs d'arrêt dus au daemon, pas à l'utilisateur ni à l'agent.
 const INTERRUPTED: &str = "Interrompue : koudmend s'est arrêté. Reprends-la.";
@@ -2360,7 +2363,7 @@ impl Daemon {
                     if decision.state == SessionState::ReadyToMerge =>
                 {
                     decision.state = SessionState::NeedsFix;
-                    decision.attention = "Le relecteur demande des corrections".into();
+                    decision.attention = REVIEW_FIX.into();
                 }
                 _ => {}
             }
@@ -2372,6 +2375,12 @@ impl Daemon {
         if !idle && !final_state {
             self.publish_session(id);
             return Ok(());
+        }
+        if decision.state == SessionState::NeedsFix {
+            let attention = s.attention.as_deref().unwrap_or_default();
+            // Son tour est fini, et la PR a toujours le même défaut.
+            let over = attention == PR_CHECK || koudmen_agents::is_idle_notice(attention);
+            self.fix_checked(id, decision.message.is_none() && over);
         }
         // Pilote en pause : aucun nouveau tour. Le problème reste à signaler à la reprise.
         if decision.message.is_some() && self.pilot_paused(&s) {
@@ -2468,28 +2477,30 @@ impl Daemon {
         let (d, id, head, wt) = (self.clone(), id.to_owned(), head.to_owned(), s.worktree);
         tokio::spawn(async move {
             let path = pty::agent_path();
-            let (status, text) = tokio::task::spawn_blocking(move || {
-                let Some(program) = pty::find_in_path(&program, &path) else {
-                    return (
-                        ReviewStatus::Failed,
-                        format!("relecteur introuvable : `{program}`"),
-                    );
-                };
-                match std::process::Command::new(program)
+            let (status, text) = if let Some(program) = pty::find_in_path(&program, &path) {
+                let run = tokio::process::Command::new(program)
                     .args(&args)
                     .current_dir(&wt)
                     .env("PATH", &path)
                     .stdin(std::process::Stdio::null())
-                    .output()
-                {
-                    Ok(out) => {
+                    .kill_on_drop(true)
+                    .output();
+                match tokio::time::timeout(REVIEW_TIMEOUT, run).await {
+                    Ok(Ok(out)) => {
                         koudmen_orchestrator::parse_review(&String::from_utf8_lossy(&out.stdout))
                     }
-                    Err(e) => (ReviewStatus::Failed, e.to_string()),
+                    Ok(Err(e)) => (ReviewStatus::Failed, e.to_string()),
+                    Err(_) => (
+                        ReviewStatus::Failed,
+                        "relecteur arrêté après 30 minutes sans avis".into(),
+                    ),
                 }
-            })
-            .await
-            .unwrap_or_else(|e| (ReviewStatus::Failed, e.to_string()));
+            } else {
+                (
+                    ReviewStatus::Failed,
+                    format!("relecteur introuvable : `{program}`"),
+                )
+            };
             let review = Review {
                 head: head.clone(),
                 status,
@@ -2540,12 +2551,8 @@ impl Daemon {
                 {
                     tracing::warn!(%id, "message au worker : {e}");
                 }
-                d.set_state(
-                    &id,
-                    SessionState::NeedsFix,
-                    Some("Le relecteur demande des corrections".into()),
-                )
-                .await;
+                d.set_state(&id, SessionState::NeedsFix, Some(REVIEW_FIX.into()))
+                    .await;
             } else if status == ReviewStatus::Approved && state == SessionState::PrOpen {
                 // Relecture finie : la décision PR/CI reprend la main.
                 if let Err(e) = d.refresh_pr(&id).await {

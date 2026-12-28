@@ -1684,7 +1684,10 @@ for a in "$@"; do [ "$prev" = --settings ] && settings=$a; prev=$a; done
 echo "$*" >> "$root/claude.log"
 cmd=$(printf %s "$settings" | sed -E 's/.*"command":"((\\.|[^"\\])*)".*/\1/; s/\\"/"/g')
 hook() { printf '{"hook_event_name":"%s"}' "$1" | eval "$cmd"; }
-case $prev in "Tu es le bureau"*)
+lit() { while read -r l; do [[ $l = *"$1"* ]] && break; done; echo "lu: $1" >> "$root/messages.log"; hook UserPromptSubmit; }
+case $prev in "Tu es le relecteur"*)
+  echo "Date écrite en dur."; echo "VERDICT: CORRECTIONS"; exit ;;
+"Tu es le bureau"*)
   hook UserPromptSubmit
   f=docs/taches/M1/C.md
   c() { git add docs/taches; git -c user.name=b -c user.email=b@b commit -qm "$1"; }
@@ -1707,6 +1710,14 @@ case $prev in "Tu es le bureau"*)
       c "Décision" ;;
     *"déborde du plan"*)
       echo x > docs/taches/M1/E.md; echo x > code.rs; git add code.rs; c "Trop large" ;;
+    *) if [ -f "$root/relu" ]; then
+      printf -- '---\nid: E\nlot: M1\ntitre: Fiche E\nstatut: a_faire\ndepend_de: [Z]\n---\n\nFaire E.\n' > docs/taches/M1/E.md
+      c "Fiche E"; hook Stop
+      # Corrige sans commiter, commite à la relance, puis ne fait plus rien.
+      lit "Date écrite"; echo "Date lue." >> docs/taches/M1/E.md; hook Stop
+      lit "pas commitées"; c "Corrige"; hook Stop
+      lit "Date écrite"
+    fi ;;
   esac
   hook Stop
   while read -r l; do :; done; exit ;;
@@ -2049,6 +2060,66 @@ fn blocked_agent_still_waits_after_a_restart() {
     std::thread::sleep(Duration::from_secs(4));
     let told = std::fs::read_to_string(root.join("messages.log")).unwrap_or_default();
     assert!(!told.contains("Continue"), "{told}");
+}
+
+/// Le relecteur refuse le plan. Le bureau corrige sans commiter : il est relancé. Il ne corrige pas
+/// la seconde fois : l'avis t'est montré, et tu peux valider quand même. Un reste de travail dans
+/// son worktree l'empêche ensuite de repartir : le pilote le dit.
+#[test]
+fn plan_refused_by_the_reviewer_is_not_forgotten() {
+    use koudmen_proto::PilotAction;
+    let (d, root, repo) = pilot_world(
+        "relu",
+        "[review]\n\n[projet]\nfusion = \"merge\"\n\n[pilote]\nseuil_fiches = 5\n\n\
+         [worktrees]\nfixes = true\n",
+        &[("A", "M1", "Z", "")],
+    );
+    std::fs::write(root.join("relu"), "").expect("scénario");
+    let mut cmd = d.connect();
+    let project_id = add_project(&mut cmd, &repo);
+    let mut pilot = |action| {
+        let project_id = project_id.clone();
+        call(&mut cmd, &Request::Pilot { project_id, action })
+    };
+    assert!(matches!(pilot(PilotAction::On), Response::Plan { .. }));
+    let mut query = d.connect();
+    let mut asked = |what: &str| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let r = Request::ListFiches {
+                project_id: project_id.clone(),
+                refresh: false,
+            };
+            let Response::Plan { plan } = call(&mut query, &r) else {
+                panic!("plan");
+            };
+            let mut q = plan.pilot.questions.iter();
+            if let Some(q) = q.find(|q| q.text.contains(what)) {
+                return q.clone();
+            }
+            assert!(Instant::now() < deadline, "{what} : {:#?}", plan.pilot);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let q = asked("sans rien commiter");
+    assert!(
+        q.can_validate && q.text.contains("Date écrite en dur."),
+        "{q:?}"
+    );
+    let told = std::fs::read_to_string(root.join("messages.log")).unwrap_or_default();
+    let turns = ["lu: Date écrite", "lu: pas commitées", "lu: Date écrite"];
+    assert_eq!(told.lines().collect::<Vec<_>>(), turns);
+    let origin = root.join("origin.git");
+    let bureau = repo
+        .canonicalize()
+        .expect("dépôt")
+        .with_file_name("repo-bureau");
+    std::fs::write(bureau.join("reste.txt"), "x").expect("reste");
+    let r = pilot(PilotAction::Validate { id: None });
+    assert!(matches!(r, Response::Plan { .. }), "{r:?}");
+    assert!(git(&origin, &["show", "main:docs/taches/M1/E.md"]).contains("Date lue."));
+    asked("contient du travail non commité");
+    assert!(bureau.join("reste.txt").exists());
 }
 
 /// Compte dédié inconnu de `gh` : le pilote le dit, et n'écrit jamais avec le compte de

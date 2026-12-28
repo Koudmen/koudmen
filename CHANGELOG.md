@@ -5,6 +5,16 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+### Corrigé
+
+- Mode pilote : quand un agent finit son tour sans corriger ce qui lui était demandé sur sa PR (relecteur, CI,
+  conflit), le pilote le relance s'il a oublié de commiter, sinon te pose la question avec l'avis du
+  relecteur. La PR restait en attente sans rien dire. Un plan refusé par le relecteur peut être validé
+  quand même.
+- Mode pilote : si du travail non commité dans le worktree du bureau l'empêche de repartir, la vue Plan et le
+  tableau de bord le disent tant que ça dure.
+- Un relecteur qui ne rend pas d'avis en 30 minutes est arrêté, et sa relecture comptée en échec.
+
 ## [1.12.0] — 2026-12-28
 
 Claude Code reçoit des rôles spécialisés dans chaque session, et le pilote débloque mieux ses fiches.
