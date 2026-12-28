@@ -837,3 +837,15 @@
 - Fiche 29a d'app-erp, le 24 : trois essais usés avant la réponse du bureau, donc aucun pour l'erreur de lint
   qui a suivi. Une réponse du bureau vaut maintenant une réponse de Jessie.
 - Fiche 29b : ses questions sont sous des sous-titres, que la lecture prenait pour la fin de la section.
+
+## 2026-12-28 — Un plan refusé par le relecteur, oublié 54 minutes
+
+- PR 202 d'app-erp : relecteur passé en une minute, corrections demandées. Le bureau les a faites et indexées,
+  puis n'a pas commité, parce que la commande de test lui était refusée. Le pilote l'a cru au travail jusqu'au
+  merge à la main. Ses fichiers ont ensuite empêché le bureau de repartir, et l'erreur ne s'affichait
+  qu'un instant toutes les dix minutes.
+- Le relecteur figé, autre piste envisagée, n'est pas en cause ici ; il a quand même un délai maximal.
+- Une fiche refusée par le relecteur ne se valide pas malgré son avis : seulement le plan.
+- Fiche 29b : bureau libéré, il a préparé de nouvelles fiches avant de répondre à la question. Le pilote la
+  relisait toutes les dix minutes, et elle manquait à la liste pendant ce pas. Corrigé, sans test : il
+  faudrait attendre ces dix minutes.
