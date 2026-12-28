@@ -5,6 +5,13 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+## [1.11.5] — 2026-12-28
+
+Sous Windows, Koudmen démarre lui-même son daemon dans WSL2.
+
+**À savoir** : ce démarrage a été testé avec un faux daemon sous Linux et compilé pour Windows, pas encore
+essayé sur un poste Windows.
+
 ### Ajouté
 
 - Windows : Koudmen lance lui-même `koudmend` dans WSL2 quand il ne répond pas, par son service s'il est
