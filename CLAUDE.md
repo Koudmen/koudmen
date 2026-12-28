@@ -154,6 +154,10 @@ Protocole v11, sur une seule adresse TCP locale. Chaque connexion commence par
   worktree avec une consigne de reprise. Seuls `claude` et `gemini` sont vérifiés avec le vrai
   binaire (`verified`). Les agents sans hooks : inactivité, et dialogues (confiance, choix)
   détectés dans la sortie, qui restent en attente jusqu'à une saisie.
+- **Rôles** (`koudmen-agents/src/roles.toml`) : sous-agents passés à Claude Code par `--agents` (JSON,
+  valable en bac à sable sans rien monter), au lancement comme à la reprise ; `[agent].roles = false` du
+  worktree les retire. Un sous-agent tourne en arrière-plan : `koudmend hook` tait un `Stop` tant que
+  `background_tasks` en contient un. Ses tokens sont dans `<transcript>/subagents/*.jsonl`.
 - **Fenêtre de session** : `OpenShell`/`CloseShell` ouvrent des shells (`$SHELL -l`, dans le
   worktree, avec les variables des services) d'identifiant `<session>:<n>`, joints par
   `AttachTerminal` ; tués quand la session est Done ou retirée (shell sur l'hôte, même avec un bac

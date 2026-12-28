@@ -825,6 +825,14 @@ fn tokens_and_quota_are_followed() {
 "#,
     )
     .expect("transcript");
+    // Un sous-agent a son propre transcript ; ses tokens s'ajoutent.
+    let subagents = d.data.join("transcript").join("subagents");
+    std::fs::create_dir_all(&subagents).expect("dossier des sous-agents");
+    std::fs::write(
+        subagents.join("agent-a1.jsonl"),
+        r#"{"message":{"id":"m2","usage":{"input_tokens":7,"output_tokens":5}}}"#,
+    )
+    .expect("transcript du sous-agent");
     let hook = Request::Hook {
         session_id: s.id.clone(),
         event: "Stop".into(),
@@ -837,7 +845,7 @@ fn tokens_and_quota_are_followed() {
             && session.id == s.id
             && let Some(u) = session.usage
         {
-            assert_eq!((u.input, u.output, u.cache_read), (100, 40, 3000));
+            assert_eq!((u.input, u.output, u.cache_read), (107, 45, 3000));
             break;
         }
     }

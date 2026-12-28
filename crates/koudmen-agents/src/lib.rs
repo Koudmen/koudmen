@@ -11,6 +11,7 @@
 use koudmen_proto::SessionState;
 
 pub mod catalog;
+pub mod roles;
 pub use catalog::Catalog;
 
 /// Ce qu'il faut pour composer la ligne de commande d'une session.
@@ -28,6 +29,8 @@ pub struct LaunchContext<'a> {
     pub effort: Option<&'a str>,
     /// Ce que l'agent peut faire sans demander (sessions de fiche) ; sinon, ses propres réglages.
     pub permissions: Option<&'a Permissions>,
+    /// Donne à Claude Code les rôles de Koudmen (`roles.toml`).
+    pub roles: bool,
 }
 
 /// Permissions d'une session de fiche (`[agent]` de `koudmen.toml`).
@@ -149,6 +152,9 @@ impl ClaudeCode {
             if let Some(v) = value.filter(|v| !v.trim().is_empty()) {
                 args.extend([flag.to_owned(), v.to_owned()]);
             }
+        }
+        if ctx.roles {
+            args.extend(["--agents".to_owned(), roles::builtin().to_string()]);
         }
         args
     }
@@ -293,6 +299,7 @@ mod tests {
             model: None,
             effort: None,
             permissions: None,
+            roles: false,
         }
     }
 
@@ -391,6 +398,22 @@ mod tests {
             ClaudeCode.resume_args(&c)[4..],
             ["--model", "opus", "--effort", "high"]
         );
+    }
+
+    #[test]
+    fn claude_gets_the_roles() {
+        let mut c = ctx(Some("Corrige le test"));
+        c.roles = true;
+        for args in [ClaudeCode.start_args(&c), ClaudeCode.resume_args(&c)] {
+            let at = args.iter().position(|a| a == "--agents").expect("rôles");
+            let roles: serde_json::Value = serde_json::from_str(&args[at + 1]).expect("json");
+            assert!(roles["koudmen-testeur"]["prompt"].is_string());
+        }
+        let start = ClaudeCode.start_args(&c);
+        assert_eq!(start.last().map(String::as_str), Some("Corrige le test"));
+        // Les autres agents n'ont pas cette option.
+        let gemini = Catalog::builtin().adapter("gemini");
+        assert!(!gemini.start_args(&c).iter().any(|a| a == "--agents"));
     }
 
     #[test]

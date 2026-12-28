@@ -962,6 +962,12 @@ impl Daemon {
         );
         let agent_session_id = record.agent_session_id.clone().unwrap_or_default();
         let permissions = self.permissions(&record.summary, sandbox.is_some());
+        // Configuration illisible : l'erreur est déjà signalée ailleurs, les rôles restent.
+        let roles = koudmen_box::config::load(&record.summary.worktree)
+            .ok()
+            .flatten()
+            .and_then(|c| c.agent.roles)
+            .unwrap_or(true);
         let ctx = LaunchContext {
             session_id: id,
             agent_session_id: &agent_session_id,
@@ -971,6 +977,7 @@ impl Daemon {
             model: record.summary.model.as_deref(),
             effort: record.summary.effort.as_deref(),
             permissions: permissions.as_ref(),
+            roles,
         };
         let args = if resume {
             adapter.resume_args(&ctx)
@@ -1649,7 +1656,7 @@ impl Daemon {
         else {
             return;
         };
-        let read = tokio::task::spawn_blocking(move || std::fs::read_to_string(path)).await;
+        let read = tokio::task::spawn_blocking(move || read_transcripts(&path)).await;
         let Ok(Ok(text)) = read else { return };
         let usage = koudmen_agents::transcript_usage(&text);
         let changed = match lock(&self.sessions).get_mut(id) {
@@ -2707,6 +2714,24 @@ fn launched_state(
     } else {
         (SessionState::Running, note)
     }
+}
+
+/// Transcript de la conversation, suivi de ceux de ses sous-agents : Claude Code les écrit à part
+/// (`<conversation>/subagents/agent-*.jsonl`), et leurs tokens comptent aussi.
+fn read_transcripts(path: &std::path::Path) -> std::io::Result<String> {
+    let mut text = std::fs::read_to_string(path)?;
+    let Ok(dir) = std::fs::read_dir(path.with_extension("").join("subagents")) else {
+        return Ok(text);
+    };
+    for file in dir.flatten().map(|f| f.path()) {
+        if file.extension().is_some_and(|e| e == "jsonl")
+            && let Ok(more) = std::fs::read_to_string(&file)
+        {
+            text.push('\n');
+            text.push_str(&more);
+        }
+    }
+    Ok(text)
 }
 
 fn handoff_prompt(branch: &str, base: &str, previous: &str) -> String {

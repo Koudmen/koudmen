@@ -328,7 +328,11 @@ impl Daemon {
             return None;
         }
         let on = self.pilot_state(&s.project_id).on;
-        let agent = self.base_config(&s.project_id)?.agent;
+        let agent = koudmen_box::config::Agent {
+            // Sans rapport avec les permissions : `roles` seul ne doit pas les activer.
+            roles: None,
+            ..self.base_config(&s.project_id)?.agent
+        };
         if !on && agent == Default::default() {
             return None;
         }
