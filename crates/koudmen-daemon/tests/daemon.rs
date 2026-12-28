@@ -366,6 +366,26 @@ fn hook_command_drives_the_state() {
     wait_state(&mut events, &session.id, SessionState::Running);
     hook("pas du json");
 
+    // Entrées relevées avec Claude Code 2.1.353 : l'agent délègue, son tour s'arrête, le rôle
+    // travaille, puis son rapport relance l'agent. Seul le second `Stop` finit le tour.
+    hook(
+        r#"{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[{"id":"a54f5b04bb2d7b9b4","type":"subagent","status":"running","description":"Débogue moyenne([]) dans m.py","agent_type":"koudmen-debogueur"}],"session_crons":[]}"#,
+    );
+    let Response::Sessions { sessions } = call(&mut cmd, &Request::ListSessions) else {
+        panic!("sessions");
+    };
+    assert_eq!(sessions[0].state, SessionState::Running, "rôle en cours");
+    hook(r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","agent_type":"koudmen-debogueur"}"#);
+    hook(r#"{"hook_event_name":"UserPromptSubmit","prompt":"<agent-message from=…>"}"#);
+    hook(
+        r#"{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[],"session_crons":[]}"#,
+    );
+    let over = wait_state(&mut events, &session.id, SessionState::WaitingForUser);
+    assert_eq!(
+        over.attention.as_deref(),
+        Some("A terminé son tour : à toi de répondre")
+    );
+
     assert_eq!(
         call(
             &mut cmd,
@@ -825,6 +845,14 @@ fn tokens_and_quota_are_followed() {
 "#,
     )
     .expect("transcript");
+    // Un sous-agent a son propre transcript ; ses tokens s'ajoutent.
+    let subagents = d.data.join("transcript").join("subagents");
+    std::fs::create_dir_all(&subagents).expect("dossier des sous-agents");
+    std::fs::write(
+        subagents.join("agent-a1.jsonl"),
+        r#"{"message":{"id":"m2","usage":{"input_tokens":7,"output_tokens":5}}}"#,
+    )
+    .expect("transcript du sous-agent");
     let hook = Request::Hook {
         session_id: s.id.clone(),
         event: "Stop".into(),
@@ -837,7 +865,7 @@ fn tokens_and_quota_are_followed() {
             && session.id == s.id
             && let Some(u) = session.usage
         {
-            assert_eq!((u.input, u.output, u.cache_read), (100, 40, 3000));
+            assert_eq!((u.input, u.output, u.cache_read), (107, 45, 3000));
             break;
         }
     }

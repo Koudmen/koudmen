@@ -813,3 +813,16 @@
 - `wsl.rs` : un `wsl.exe` tenu par l'interface lance le daemon s'il ne tourne pas, puis garde WSL allumé.
 - Vérifié : script sous Linux avec de faux programmes, code Windows compilé depuis Linux. Pas encore
   essayé sous Windows.
+
+## 2026-12-28 — Rôles intégrés, d'après Ruflo
+
+- Ruflo (3.88.1, code lu, pas essayé) enrichit Claude Code projet par projet. Koudmen fait déjà les équipes en
+  parallèle, les worktrees, la relecture et les tokens ; il lui manquait des agents spécialisés.
+- Écarté : embarquer Ruflo. Il demande Node.js, ajoute plus de 300 outils MCP, et range sa mémoire dans le
+  dossier de travail, donc une par worktree.
+- `--agents` plutôt que `--plugin-dir` : pas de fichier à extraire ni à monter dans le bac à sable.
+- Pas de rôle relecteur : `[review]` relit déjà chaque PR.
+- Essai avec Claude Code 2.1.353 dans WSL2, hors de Koudmen : `koudmen-debogueur` est bien appelé. Un premier
+  `Stop` arrive pendant qu'il travaille, le second après son rapport. `SubagentStop` ne convient pas pour
+  suivre la fin : Claude Code en envoie aussi pour ses propres agents internes. Pas vu : une demande de
+  permission venant d'un rôle (session en mode auto).

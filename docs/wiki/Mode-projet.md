@@ -179,6 +179,7 @@ permission_mode = "acceptEdits"         # ou "bypassPermissions", seulement avec
 commandes = ["npm test", "npm run lint"]
 modele = "sonnet"                       # 1.9 : fiches sans `modele`
 effort = "medium"                       # 1.9 : fiches sans `effort`
+roles = true                            # rôles donnés à Claude Code, voir la page « Agents » (oui par défaut)
 
 [pilote]
 parallelisme = 1                        # fiches menées en même temps

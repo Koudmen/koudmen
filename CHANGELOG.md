@@ -5,6 +5,18 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+### Ajouté
+
+- Claude Code reçoit quatre rôles dans chaque session, sans rien installer dans les projets : architecte,
+  testeur, sécurité et débogueur. Il leur délègue une partie du travail quand c'est utile.
+  `[agent] roles = false` dans `koudmen.toml` les retire.
+
+### Corrigé
+
+- Une session n'est plus annoncée « à toi de répondre », ni sa PR relevée, tant qu'un sous-agent de
+  Claude Code travaille encore en arrière-plan.
+- Les tokens des sous-agents de Claude Code sont comptés, y compris dans les plafonds du pilote.
+
 ## [1.11.5] — 2026-12-28
 
 Sous Windows, Koudmen démarre lui-même son daemon dans WSL2.
