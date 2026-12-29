@@ -179,12 +179,13 @@ permission_mode = "acceptEdits"         # ou "bypassPermissions", seulement avec
 commandes = ["npm test", "npm run lint"]
 modele = "sonnet"                       # 1.9 : fiches sans `modele`
 effort = "medium"                       # 1.9 : fiches sans `effort`
+roles = true                            # rôles donnés à Claude Code, voir la page « Agents » (oui par défaut)
 
 [pilote]
 parallelisme = 1                        # fiches menées en même temps
 fiches_par_jour = 10
 tokens_par_jour = 5_000_000             # sans compter les lectures de cache
-essais_par_fiche = 3                    # corrections demandées à l'agent avant de t'appeler
+essais_par_fiche = 3                    # corrections demandées à l'agent avant de t'appeler (à zéro après une réponse)
 test = "npm test"                       # lancé par Koudmen avant d'ouvrir la PR
 tableau = true                          # 1.8 : tableau de bord sur GitHub (étape 7)
 compte = "mon-pilote"                   # 1.9 : compte GitHub de Koudmen (étape 7)
@@ -208,7 +209,8 @@ Puis « Piloter » dans la vue Plan, ou `koudmend pilot on`. Koudmen :
 1. démarre les fiches prêtes, dans la limite du parallélisme et jalon après jalon ;
 2. relance l'agent s'il s'arrête avant la fin, lance `test`, puis ouvre la PR ; c'est **Koudmen**
    qui pousse, jamais l'agent ;
-3. renvoie à l'agent les échecs de CI, les conflits et les remarques du relecteur ;
+3. renvoie à l'agent les échecs de CI, les conflits et les remarques du relecteur, et le relance s'il
+   corrige sans commiter ;
 4. merge selon `fusion` quand la CI est verte et la relecture bonne ; si le dépôt exige que la
    branche soit à jour, il la met à jour d'abord ; il ne contourne jamais une règle du dépôt ;
 5. passe aux fiches débloquées.
@@ -219,6 +221,9 @@ Il t'attend, et te le dit par une notification et dans la vue Plan :
 - sur une fiche déjà faite mais pas validée, quand d'autres l'attendent ;
 - quand une fiche demande une décision que le bureau ne peut pas prendre (voir plus bas) ;
 - quand un agent pose une question que le bureau n'a pas su traiter : « Répondre » ouvre sa session ;
+- quand un agent finit son tour sans corriger sa PR. Si c'est le plan que le relecteur refuse, tu peux
+  aussi le valider malgré son avis ;
+- quand du travail non commité dans le worktree du bureau l'empêche de repartir : commite-le ou annule-le ;
 - quand une fiche a épuisé ses essais, ou quand le dépôt exige une approbation (`CODEOWNERS`) ;
 - quand une PR touche à ce qui protège le pilote : `koudmen.toml`, `.github/`, `.claude/`,
   `CODEOWNERS` ;

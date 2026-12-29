@@ -19,9 +19,8 @@ Télécharge le paquet de ton système sur [koudmen.github.io](https://koudmen.g
    ```sh
    curl -LO https://github.com/Koudmen/koudmen/releases/latest/download/koudmend-x86_64-unknown-linux-gnu.tar.gz
    mkdir -p ~/.local/bin && tar -xzf koudmend-x86_64-unknown-linux-gnu.tar.gz -C ~/.local/bin
-   ~/.local/bin/koudmend
    ```
-   Pour qu'il démarre tout seul avec WSL2 (systemd activé) : `~/.local/bin/koudmend service install`.
+   Koudmen le lance ensuite tout seul et garde WSL2 allumé tant qu'il est ouvert.
 4. Dans WSL2 toujours, installe Claude Code et connecte-le (`claude`, puis `/login`), ainsi que
    `git` et `gh`.
 5. Lance Koudmen depuis le menu Démarrer. Les chemins de dépôt se saisissent **côté WSL**

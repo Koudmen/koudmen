@@ -4,8 +4,9 @@
 
 L'interface réessaie chaque seconde. Vérifie que le daemon tourne :
 
-- **Windows** : dans WSL2, `~/.local/bin/koudmend` (ou `koudmend service install` pour qu'il démarre
-  seul). Vérifie que WSL2 est démarré.
+- **Windows** : l'interface le lance dans la distribution WSL par défaut (`wsl -l -v` la montre, avec une
+  étoile) et affiche la raison d'un échec. Sinon, dans un terminal WSL2, `~/.local/bin/koudmend` pour
+  voir l'erreur.
 - **macOS, Linux** : l'interface le lance elle-même ; sinon, `koudmend` dans un terminal pour voir
   l'erreur.
 - **Après une mise à jour** : l'ancien daemon tourne peut-être encore ; utilise le bouton

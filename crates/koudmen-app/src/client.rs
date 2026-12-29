@@ -83,7 +83,7 @@ fn call(conn: &mut BufReader<TcpStream>, request: &Request) -> io::Result<Respon
 }
 
 /// Commande sans fenêtre de console (Windows).
-fn quiet(program: &str) -> std::process::Command {
+pub fn quiet(program: &str) -> std::process::Command {
     #[allow(unused_mut)]
     let mut cmd = std::process::Command::new(program);
     #[cfg(windows)]
@@ -467,11 +467,34 @@ fn bundled_daemon() -> Option<std::path::PathBuf> {
         .filter(|d| d.is_file())
 }
 
-/// Lance le `koudmend` livré à côté de l'interface (macOS, Linux). Sous Windows, le daemon
-/// tourne dans WSL2 et se lance à la main. Le daemon survit à la fermeture de l'interface.
+/// Démarre koudmend par son service (launchd ou systemd) ; échoue s'il n'est pas installé. Un
+/// service déjà lancé, ou qui redémarre, n'est ni touché ni doublé.
+const SERVICE: &str = concat!(
+    r#"if [ "$(uname)" = Darwin ]; then "#,
+    r#"exec launchctl kickstart "gui/$(id -u)/io.github.koudmen.koudmend"; fi; "#,
+    r#"[ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/default.target.wants/koudmend.service" ] "#,
+    r#"&& exec systemctl --user start koudmend.service"#,
+);
+
+fn start_service(mut sh: std::process::Command) -> bool {
+    sh.args(["-c", SERVICE])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Lance le daemon de cette machine (macOS, Linux) : par son service s'il en a un, sinon le
+/// `koudmend` livré à côté de l'interface. Sous Windows, il tourne dans WSL2 : voir
+/// [`crate::wsl`]. Le daemon survit à la fermeture de l'interface.
 pub fn spawn_bundled_daemon(addr: &str) -> bool {
     if cfg!(windows) {
         return false;
+    }
+    // Lancé à côté, il prendrait le port du service pendant un `koudmend restart`.
+    if addr == koudmen_proto::DEFAULT_ADDR && start_service(std::process::Command::new("sh")) {
+        return true;
     }
     let Some(daemon) = bundled_daemon() else {
         return false;
@@ -539,6 +562,42 @@ mod tests {
             Some(Ordering::Greater)
         );
         assert_eq!(protocol_gap("connexion refusée"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn daemon_started_by_its_service() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = std::env::temp_dir().join(format!("koudmen-service-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let wants = home.join(".config/systemd/user/default.target.wants");
+        std::fs::create_dir_all(&wants).expect("dossier");
+        let program = |name: &str, body: &str| {
+            let path = home.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("programme");
+            std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).expect("droits");
+        };
+        let start = || {
+            let mut sh = std::process::Command::new("/bin/sh");
+            sh.env_clear().env("HOME", &home).env("PATH", &home);
+            start_service(sh)
+        };
+        let calls = || std::fs::read_to_string(home.join("appels")).unwrap_or_default();
+        program("id", "echo 501");
+        program("systemctl", r#"echo "$@" >> "$HOME/appels""#);
+        program("uname", "echo Linux");
+        assert!(!start(), "pas de service");
+        std::fs::write(wants.join("koudmend.service"), "").expect("service");
+        assert!(start());
+        assert_eq!(calls(), "--user start koudmend.service\n");
+
+        program("uname", "echo Darwin");
+        program("launchctl", "exit 113");
+        assert!(!start(), "pas de service");
+        program("launchctl", r#"echo "$@" > "$HOME/appels""#);
+        assert!(start());
+        assert_eq!(calls(), "kickstart gui/501/io.github.koudmen.koudmend\n");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// Daemon distant par SSH : `KOUDMEN_TEST_SSH=<destination> cargo test -p koudmen-app ssh --

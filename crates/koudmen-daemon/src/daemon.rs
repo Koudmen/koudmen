@@ -34,6 +34,9 @@ const PR_CHECK: &str = "Relevé de la PR…";
 const NOT_COMMITTED: &str = "Des modifications ne sont pas commitées";
 /// Refus d'ouvrir une PR vide.
 const NO_COMMIT: &str = "Aucun commit par rapport à";
+const REVIEW_FIX: &str = "Le relecteur demande des corrections";
+/// Un relecteur figé retiendrait la PR sans fin.
+const REVIEW_TIMEOUT: Duration = Duration::from_secs(1800);
 
 /// Motifs d'arrêt dus au daemon, pas à l'utilisateur ni à l'agent.
 const INTERRUPTED: &str = "Interrompue : koudmend s'est arrêté. Reprends-la.";
@@ -165,6 +168,8 @@ struct Entry {
     /// Distingue les lancements successifs : la fin d'un ancien agent est ignorée.
     generation: u64,
     reports_state: bool,
+    /// L'agent a pris une consigne depuis la dernière tapée par Koudmen (hook `UserPromptSubmit`).
+    prompted: bool,
     /// Dernier relevé de PR pris en compte : ce qui a déjà été signalé au worker.
     evaluated: Option<PullRequest>,
     /// Transcript de la conversation, annoncé par les hooks de Claude Code.
@@ -252,6 +257,7 @@ impl Daemon {
                     pty: None,
                     generation: 0,
                     reports_state,
+                    prompted: false,
                     evaluated: None,
                     transcript: None,
                     output_seen: 0,
@@ -882,6 +888,7 @@ impl Daemon {
                 pty: None,
                 generation: 0,
                 reports_state: adapter.reports_state(),
+                prompted: false,
                 evaluated: None,
                 transcript: None,
                 output_seen: 0,
@@ -962,6 +969,12 @@ impl Daemon {
         );
         let agent_session_id = record.agent_session_id.clone().unwrap_or_default();
         let permissions = self.permissions(&record.summary, sandbox.is_some());
+        // Configuration illisible : l'erreur est déjà signalée ailleurs, les rôles restent.
+        let roles = koudmen_box::config::load(&record.summary.worktree)
+            .ok()
+            .flatten()
+            .and_then(|c| c.agent.roles)
+            .unwrap_or(true);
         let ctx = LaunchContext {
             session_id: id,
             agent_session_id: &agent_session_id,
@@ -971,6 +984,7 @@ impl Daemon {
             model: record.summary.model.as_deref(),
             effort: record.summary.effort.as_deref(),
             permissions: permissions.as_ref(),
+            roles,
         };
         let args = if resume {
             adapter.resume_args(&ctx)
@@ -1066,9 +1080,37 @@ impl Daemon {
                 }
             }
         }
+        let hooks = lock(&self.sessions).get_mut(id).is_some_and(|e| {
+            e.prompted = false;
+            e.reports_state
+        });
         if let Err(e) = self.send_message(id, prompt).await {
             tracing::warn!(%id, "consigne : {e}");
+            return;
         }
+        if !hooks {
+            return;
+        }
+        // Un agent qui finit de démarrer peut perdre l'Entrée : la consigne reste alors dans sa
+        // zone de saisie. On la redonne tant qu'il n'a rien pris, sauf si quelqu'un tape.
+        for _ in 0..5 {
+            let Some(typed) = self.live_pty(id, generation).map(|p| p.last_input()) else {
+                return;
+            };
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let Some(pty) = self.live_pty(id, generation) else {
+                return;
+            };
+            let prompted = lock(&self.sessions).get(id).is_none_or(|e| e.prompted);
+            if prompted || pty.last_input() != typed {
+                return;
+            }
+            if let Err(e) = pty.write(b"\r") {
+                tracing::warn!(%id, "consigne : {e}");
+                return;
+            }
+        }
+        tracing::warn!(%id, "consigne tapée, mais l'agent ne l'a pas prise");
     }
 
     /// PTY de la session tant qu'elle tourne avec cette génération d'agent.
@@ -1603,6 +1645,11 @@ impl Daemon {
                 d.refresh_usage(&sid).await;
             });
         }
+        if event == "UserPromptSubmit"
+            && let Some(e) = lock(&self.sessions).get_mut(id)
+        {
+            e.prompted = true;
+        }
         let content = serde_json::json!({ "event": event, "message": message });
         if let Err(e) = self.store.add_event(id, "hook", &content, now()).await {
             tracing::warn!("journal : {e}");
@@ -1649,7 +1696,7 @@ impl Daemon {
         else {
             return;
         };
-        let read = tokio::task::spawn_blocking(move || std::fs::read_to_string(path)).await;
+        let read = tokio::task::spawn_blocking(move || read_transcripts(&path)).await;
         let Ok(Ok(text)) = read else { return };
         let usage = koudmen_agents::transcript_usage(&text);
         let changed = match lock(&self.sessions).get_mut(id) {
@@ -2353,7 +2400,7 @@ impl Daemon {
                     if decision.state == SessionState::ReadyToMerge =>
                 {
                     decision.state = SessionState::NeedsFix;
-                    decision.attention = "Le relecteur demande des corrections".into();
+                    decision.attention = REVIEW_FIX.into();
                 }
                 _ => {}
             }
@@ -2365,6 +2412,12 @@ impl Daemon {
         if !idle && !final_state {
             self.publish_session(id);
             return Ok(());
+        }
+        if decision.state == SessionState::NeedsFix {
+            let attention = s.attention.as_deref().unwrap_or_default();
+            // Son tour est fini, et la PR a toujours le même défaut.
+            let over = attention == PR_CHECK || koudmen_agents::is_idle_notice(attention);
+            self.fix_checked(id, decision.message.is_none() && over);
         }
         // Pilote en pause : aucun nouveau tour. Le problème reste à signaler à la reprise.
         if decision.message.is_some() && self.pilot_paused(&s) {
@@ -2461,28 +2514,30 @@ impl Daemon {
         let (d, id, head, wt) = (self.clone(), id.to_owned(), head.to_owned(), s.worktree);
         tokio::spawn(async move {
             let path = pty::agent_path();
-            let (status, text) = tokio::task::spawn_blocking(move || {
-                let Some(program) = pty::find_in_path(&program, &path) else {
-                    return (
-                        ReviewStatus::Failed,
-                        format!("relecteur introuvable : `{program}`"),
-                    );
-                };
-                match std::process::Command::new(program)
+            let (status, text) = if let Some(program) = pty::find_in_path(&program, &path) {
+                let run = tokio::process::Command::new(program)
                     .args(&args)
                     .current_dir(&wt)
                     .env("PATH", &path)
                     .stdin(std::process::Stdio::null())
-                    .output()
-                {
-                    Ok(out) => {
+                    .kill_on_drop(true)
+                    .output();
+                match tokio::time::timeout(REVIEW_TIMEOUT, run).await {
+                    Ok(Ok(out)) => {
                         koudmen_orchestrator::parse_review(&String::from_utf8_lossy(&out.stdout))
                     }
-                    Err(e) => (ReviewStatus::Failed, e.to_string()),
+                    Ok(Err(e)) => (ReviewStatus::Failed, e.to_string()),
+                    Err(_) => (
+                        ReviewStatus::Failed,
+                        "relecteur arrêté après 30 minutes sans avis".into(),
+                    ),
                 }
-            })
-            .await
-            .unwrap_or_else(|e| (ReviewStatus::Failed, e.to_string()));
+            } else {
+                (
+                    ReviewStatus::Failed,
+                    format!("relecteur introuvable : `{program}`"),
+                )
+            };
             let review = Review {
                 head: head.clone(),
                 status,
@@ -2533,12 +2588,8 @@ impl Daemon {
                 {
                     tracing::warn!(%id, "message au worker : {e}");
                 }
-                d.set_state(
-                    &id,
-                    SessionState::NeedsFix,
-                    Some("Le relecteur demande des corrections".into()),
-                )
-                .await;
+                d.set_state(&id, SessionState::NeedsFix, Some(REVIEW_FIX.into()))
+                    .await;
             } else if status == ReviewStatus::Approved && state == SessionState::PrOpen {
                 // Relecture finie : la décision PR/CI reprend la main.
                 if let Err(e) = d.refresh_pr(&id).await {
@@ -2709,6 +2760,24 @@ fn launched_state(
     }
 }
 
+/// Transcript de la conversation, suivi de ceux de ses sous-agents : Claude Code les écrit à part
+/// (`<conversation>/subagents/agent-*.jsonl`), et leurs tokens comptent aussi.
+fn read_transcripts(path: &std::path::Path) -> std::io::Result<String> {
+    let mut text = std::fs::read_to_string(path)?;
+    let Ok(dir) = std::fs::read_dir(path.with_extension("").join("subagents")) else {
+        return Ok(text);
+    };
+    for file in dir.flatten().map(|f| f.path()) {
+        if file.extension().is_some_and(|e| e == "jsonl")
+            && let Ok(more) = std::fs::read_to_string(&file)
+        {
+            text.push('\n');
+            text.push_str(&more);
+        }
+    }
+    Ok(text)
+}
+
 fn handoff_prompt(branch: &str, base: &str, previous: &str) -> String {
     // Toutes les couches : une session peut en avoir accumulé plusieurs avant ce correctif.
     let mut original = previous;
@@ -2796,7 +2865,7 @@ mod tests {
 
     #[tokio::test]
     async fn resumed_session_really_waits() {
-        let (d, repo) = daemon(Some(("sleep", &["30"]))).await;
+        let (d, repo) = daemon(Some(WAITING)).await;
         let p = d.add_project(repo).await.expect("projet");
         let s = d
             .create_session(&p.id, "Reprise", None, None, AgentChoice::default(), 80, 24)
@@ -2863,6 +2932,10 @@ mod tests {
         assert_eq!(idle_transition(Stopped, 100), None);
     }
 
+    /// Faux agent qui attend une saisie. `sort` existe partout ; `sleep` et `cat` manquent dans le
+    /// PATH de Windows, sauf si les outils Unix de Git y sont.
+    const WAITING: (&str, &[&str]) = ("sort", &[]);
+
     async fn daemon(agent: Option<(&str, &[&str])>) -> (Arc<Daemon>, PathBuf) {
         let store = Store::open_in_memory().await.expect("base");
         let d = Daemon::open(
@@ -2923,7 +2996,7 @@ mod tests {
 
     #[tokio::test]
     async fn no_message_into_a_dialog() {
-        let (d, repo) = daemon(Some(("sleep", &["30"]))).await;
+        let (d, repo) = daemon(Some(WAITING)).await;
         let p = d.add_project(repo).await.expect("projet");
         let s = d
             .create_session(
@@ -2959,7 +3032,7 @@ mod tests {
 
     #[tokio::test]
     async fn free_sessions_and_pins() {
-        let (d, repo) = daemon(Some(("sleep", &["30"]))).await;
+        let (d, repo) = daemon(Some(WAITING)).await;
         let p = d.add_project(repo).await.expect("projet");
         let s = d
             .create_session(
@@ -2998,7 +3071,7 @@ mod tests {
 
     #[tokio::test]
     async fn shells_and_files() {
-        let (d, repo) = daemon(Some(("sleep", &["30"]))).await;
+        let (d, repo) = daemon(Some(WAITING)).await;
         let p = d.add_project(repo).await.expect("projet");
         let s = d
             .create_session(&p.id, "Un", None, None, AgentChoice::default(), 80, 24)
@@ -3036,7 +3109,7 @@ mod tests {
         let (d, repo) = daemon(None).await;
         let p = d.add_project(repo).await.expect("projet");
         let choice = AgentChoice {
-            agent: Some("sleep 30".into()),
+            agent: Some("git hash-object --stdin".into()),
             model: Some("m1".into()),
             effort: None,
         };
@@ -3044,17 +3117,14 @@ mod tests {
             .create_session(&p.id, "Un", Some("Fais X".into()), None, choice, 80, 24)
             .await
             .expect("session");
-        assert_eq!(
-            (s.agent.as_str(), s.model.as_deref()),
-            ("sleep", Some("m1"))
-        );
+        assert_eq!((s.agent.as_str(), s.model.as_deref()), ("git", Some("m1")));
 
         // Autre agent : relancé dans le même worktree, avec une consigne de reprise.
         let s2 = d
             .switch_agent(
                 &s.id,
                 AgentChoice {
-                    agent: Some("cat".into()),
+                    agent: Some("sort".into()),
                     model: None,
                     effort: Some("high".into()),
                 },
@@ -3063,7 +3133,7 @@ mod tests {
             )
             .await
             .expect("changement");
-        assert_eq!(s2.agent, "cat");
+        assert_eq!(s2.agent, "sort");
         assert_eq!((s2.model, s2.effort.as_deref()), (None, Some("high")));
         assert_eq!(s2.state, SessionState::Running);
         assert_eq!(s2.worktree, s.worktree);
@@ -3091,7 +3161,7 @@ mod tests {
 
     #[tokio::test]
     async fn plan_fiches_and_bureau() {
-        let (d, repo) = daemon(Some(("sleep", &["30"]))).await;
+        let (d, repo) = daemon(Some(WAITING)).await;
         let lot = repo.join("docs/taches/LOT1");
         std::fs::create_dir_all(&lot).expect("mkdir");
         let fiche = |id: &str, statut: &str, deps: &str| {
@@ -3176,7 +3246,7 @@ mod tests {
 
     #[tokio::test]
     async fn capacity_stop_resume_and_remove() {
-        let (d, repo) = daemon(Some(("sleep", &["30"]))).await;
+        let (d, repo) = daemon(Some(WAITING)).await;
         let p = d.add_project(repo).await.expect("projet");
         let s = d
             .create_session(&p.id, "Un", None, None, AgentChoice::default(), 80, 24)

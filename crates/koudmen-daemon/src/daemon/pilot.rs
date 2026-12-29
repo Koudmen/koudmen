@@ -123,6 +123,8 @@ struct Runtime {
     tried: HashMap<String, (String, u64)>,
     /// Session → ce qui t'attend (motif, et si une validation y répond).
     held: HashMap<String, (String, bool)>,
+    /// Sessions dont l'agent a fini son tour sans corriger ce qui lui était demandé sur sa PR.
+    unfixed: HashSet<String>,
     /// Session dont la fiche est bloquée → sa question.
     blocked: HashMap<String, Blocked>,
     /// Session → reprise après une limite d'usage.
@@ -134,6 +136,8 @@ struct Runtime {
 #[derive(Clone)]
 struct Blocked {
     question: String,
+    /// `updated_at` de la session quand la question a été lue.
+    turn: u64,
     /// La base a-t-elle une réponse ? Vérifié une fois par lecture du plan.
     answered: Option<(u64, bool)>,
 }
@@ -328,7 +332,11 @@ impl Daemon {
             return None;
         }
         let on = self.pilot_state(&s.project_id).on;
-        let agent = self.base_config(&s.project_id)?.agent;
+        let agent = koudmen_box::config::Agent {
+            // Sans rapport avec les permissions : `roles` seul ne doit pas les activer.
+            roles: None,
+            ..self.base_config(&s.project_id)?.agent
+        };
         if !on && agent == Default::default() {
             return None;
         }
@@ -836,7 +844,7 @@ impl Daemon {
         !run.busy.contains(&s.id)
             && match s.state {
                 SessionState::ReadyToMerge => true,
-                SessionState::NeedsFix => s.fixes >= max,
+                SessionState::NeedsFix => s.fixes >= max || run.held.contains_key(&s.id),
                 SessionState::WaitingForUser => run.blocked.contains_key(&s.id),
                 _ => false,
             }
@@ -846,6 +854,60 @@ impl Daemon {
         lock(&self.pilots.run)
             .held
             .insert(id.to_owned(), (text.into(), can_validate));
+    }
+
+    /// PR à corriger, relevée : `unfixed`, l'agent a fini son tour sans rien y changer. Sinon, le
+    /// défaut est nouveau et ce qui attendait ne compte plus.
+    pub(super) fn fix_checked(&self, id: &str, unfixed: bool) {
+        let mut run = lock(&self.pilots.run);
+        if !unfixed {
+            run.unfixed.remove(id);
+        } else if !run.held.contains_key(id) {
+            run.unfixed.insert(id.to_owned());
+        }
+    }
+
+    /// PR à corriger : relance l'agent s'il a laissé son travail hors de ses commits, sinon rend
+    /// la question à te poser. `None` : il travaille.
+    fn needs_fix(
+        self: &Arc<Self>,
+        s: &SessionSummary,
+        max: u32,
+        paused: bool,
+    ) -> Option<(String, bool)> {
+        if !paused && lock(&self.pilots.run).unfixed.remove(&s.id) {
+            let (d, id, wt) = (self.clone(), s.id.clone(), s.worktree.clone());
+            self.act(&s.id, format!("sans suite {}", s.updated_at), async move {
+                let clean = tokio::task::spawn_blocking(move || worktree::ensure_clean(&wt)).await;
+                match clean {
+                    Ok(Ok(())) => {
+                        d.hold(&id, "Son agent a fini son tour sans rien commiter", false)
+                    }
+                    _ => d.ask_fix(&id, UNCOMMITTED, super::NOT_COMMITTED).await,
+                }
+            });
+            return None;
+        }
+        let attention = s.attention.as_deref().unwrap_or_default();
+        let held = lock(&self.pilots.run).held.get(&s.id).cloned();
+        let why = match held {
+            Some((text, _)) => format!("{attention}. {text}"),
+            None if s.fixes >= max => {
+                format!("{attention} (après {} corrections demandées)", s.fixes)
+            }
+            None => return None,
+        };
+        let head = s.pr.as_ref().map(|p| p.head.as_str());
+        let review = s.review.as_ref().filter(|r| {
+            r.status == ReviewStatus::ChangesRequested
+                && Some(r.head.as_str()) == head
+                && attention == super::REVIEW_FIX
+        });
+        Some(match review {
+            // Le plan se merge malgré l'avis si tu le valides ; une fiche se corrige.
+            Some(r) => (format!("{why} :\n{}", r.text), s.planning),
+            None => (why, false),
+        })
     }
 
     /// Un pas du pilote : sessions en cours, puis fiches à lancer, puis état affiché. Un seul à
@@ -1113,6 +1175,14 @@ impl Daemon {
                 .launch_next_need(project_id, needs.swap_remove(0))
                 .await
         {
+            // Lui seul peut libérer le bureau : ses fichiers ne sont jamais effacés.
+            if e.contains(worktree::DIRTY) {
+                questions.push(PilotQuestion {
+                    fiche: PLAN.into(),
+                    text: e.clone(),
+                    ..Default::default()
+                });
+            }
             detail = Some(e);
         }
         let bureau = self.pilot_state(project_id).bureau;
@@ -1310,11 +1380,10 @@ impl Daemon {
                 Some(Situation::Active)
             }
             PrOpen => Some(Situation::Active),
-            NeedsFix if s.fixes >= max => held(
-                format!("{attention} (après {} corrections demandées)", s.fixes),
-                false,
-            ),
-            NeedsFix => Some(Situation::Active),
+            NeedsFix => match self.needs_fix(s, max, state.paused) {
+                Some((text, v)) => held(text, v),
+                None => Some(Situation::Active),
+            },
             ReadyToMerge => {
                 let waits = self.merge_when_allowed(s, fiche, plan, config, state).await;
                 match waits {
@@ -1324,7 +1393,13 @@ impl Daemon {
             }
             WaitingForUser => {
                 if s.pr.is_none() && self.turn_is_over(&attention) {
-                    if !state.paused {
+                    // Déjà lue : la relire toutes les `RETRY_SECS` la cacherait au bureau un instant,
+                    // et il prendrait une tâche moins urgente.
+                    let read = lock(&self.pilots.run)
+                        .blocked
+                        .get(&s.id)
+                        .is_some_and(|b| b.turn == s.updated_at);
+                    if !state.paused && !read {
                         let (d, id, cfg) = (self.clone(), s.id.clone(), config.clone());
                         self.act(&s.id, format!("tour {}", s.updated_at), async move {
                             d.after_turn(&id, &cfg).await;
@@ -1437,6 +1512,7 @@ impl Daemon {
                 let text = question.unwrap_or_else(|| "Fiche bloquée, sans question écrite".into());
                 let question = Blocked {
                     question: text.clone(),
+                    turn: self.record(id).map_or(0, |r| r.summary.updated_at),
                     answered: None,
                 };
                 lock(&self.pilots.run)
@@ -1860,16 +1936,21 @@ impl Daemon {
         let recent = lock(&self.pilots.run)
             .tried
             .get(&target)
-            .is_some_and(|(_, at)| now() < at + RETRY_SECS);
+            .filter(|(_, at)| now() < at + RETRY_SECS)
+            .map(|(e, _)| e.clone());
+        if let Some(e) = recent {
+            return Err(e);
+        }
         // Une session bureau à toi est ouverte : le pilote attend qu'elle se termine.
-        if recent || self.live_count() >= self.max_sessions() || self.sessions().iter().any(open) {
+        if self.live_count() >= self.max_sessions() || self.sessions().iter().any(open) {
             return Ok(());
         }
         self.launch_bureau(project_id, need).await.map_err(|e| {
+            let e = format!("bureau : {e}");
             lock(&self.pilots.run)
                 .tried
-                .insert(target, (String::new(), now()));
-            format!("bureau : {e}")
+                .insert(target, (e.clone(), now()));
+            e
         })
     }
 
@@ -1958,6 +2039,8 @@ impl Daemon {
             .map_err(err)
             .and_then(|r| r.map_err(err));
             lock(&d.pilots.run).blocked.remove(&id);
+            // Comme pour ta réponse : ses essais d'avant la question ne comptent plus.
+            d.set_fixes(&id, 0).await;
             match merged {
                 Ok(()) => {
                     let text = format!(
@@ -2035,10 +2118,16 @@ impl Daemon {
                 }
             }
             SessionState::ReadyToMerge => ask(review, true),
-            SessionState::NeedsFix if s.fixes >= config.pilote.essais_par_fiche => ask(
-                format!("{attention} (après {} corrections demandées)", s.fixes),
-                false,
-            ),
+            SessionState::Created | SessionState::Preparing | SessionState::Running => {
+                lock(&self.pilots.run).held.remove(&s.id);
+                (alone, None)
+            }
+            SessionState::NeedsFix => {
+                match self.needs_fix(&s, config.pilote.essais_par_fiche, state.paused) {
+                    Some((text, v)) => ask(text, v),
+                    None => (alone, None),
+                }
+            }
             SessionState::WaitingForUser if s.pr.is_none() && self.turn_is_over(&attention) => {
                 if !state.paused {
                     let (d, id, project) = (self.clone(), s.id.clone(), project_id.to_owned());

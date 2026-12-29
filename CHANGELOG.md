@@ -5,6 +5,95 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+### Corrigé
+
+- Linux et WSL2 : un service ou un bac à sable arrêté juste après son démarrage ne laisse plus son conteneur
+  tourner seul.
+
+## [1.12.1] — 2026-12-29
+
+Les agents repartent bien après une mise à jour, et le pilote ne laisse plus une PR sans suite quand un agent
+n'a pas fait les corrections demandées.
+
+### Corrigé
+
+- Un agent repris après une mise à jour ou un redémarrage ne reste plus immobile : sa consigne pouvait rester
+  dans sa zone de saisie, sans être envoyée.
+- Mode pilote : quand un agent finit son tour sans corriger ce qui lui était demandé sur sa PR (relecteur, CI,
+  conflit), le pilote le relance s'il a oublié de commiter, sinon te pose la question avec l'avis du
+  relecteur. La PR restait en attente sans rien dire. Un plan refusé par le relecteur peut être validé
+  quand même.
+- Mode pilote : si du travail non commité dans le worktree du bureau l'empêche de repartir, la vue Plan et le
+  tableau de bord le disent tant que ça dure.
+- Mode pilote : la question d'une fiche bloquée passe toujours avant la préparation de nouvelles fiches. Le
+  pilote l'oubliait un instant toutes les dix minutes.
+- Un relecteur qui ne rend pas d'avis en 30 minutes est arrêté, et sa relecture comptée en échec.
+
+## [1.12.0] — 2026-12-28
+
+Claude Code reçoit des rôles spécialisés dans chaque session, et le pilote débloque mieux ses fiches.
+
+**À savoir** : les rôles ont été essayés avec le vrai Claude Code sur un Mac et dans WSL2. Le démarrage par le
+service après une mise à jour a été testé avec de faux services, pas encore lors d'une vraie mise à jour.
+
+### Ajouté
+
+- Claude Code reçoit quatre rôles dans chaque session, sans rien installer dans les projets : architecte,
+  testeur, sécurité et débogueur. Il leur délègue une partie du travail quand c'est utile.
+  `[agent] roles = false` dans `koudmen.toml` les retire.
+
+### Corrigé
+
+- Une session n'est plus annoncée « à toi de répondre », ni sa PR relevée, tant qu'un sous-agent de
+  Claude Code travaille encore en arrière-plan.
+- Les tokens des sous-agents de Claude Code sont comptés, y compris dans les plafonds du pilote.
+- macOS et Linux : si koudmend est installé comme service, l'application le démarre par ce service. Elle
+  pouvait le lancer elle-même pendant un redémarrage : il tournait alors sans anti-veille ni relance
+  automatique.
+- Mode pilote : quand le bureau répond à une fiche bloquée, ses essais (`essais_par_fiche`) repartent de
+  zéro. L'agent ne recevait plus l'erreur des vérifications du projet, et la fiche t'attendait.
+- Mode pilote : une question écrite sous un sous-titre de la section « Questions » d'une fiche est lue. La
+  fiche passait pour bloquée « sans question écrite ».
+
+## [1.11.5] — 2026-12-28
+
+Sous Windows, Koudmen démarre lui-même son daemon dans WSL2.
+
+**À savoir** : ce démarrage a été testé avec un faux daemon sous Linux et compilé pour Windows, pas encore
+essayé sur un poste Windows.
+
+### Ajouté
+
+- Windows : Koudmen lance lui-même `koudmend` dans WSL2 quand il ne répond pas, par son service s'il est
+  installé, et garde WSL allumé tant qu'il est ouvert. Si le lancement échoue, l'écran dit pourquoi.
+
+### Corrigé
+
+- Un second `koudmend` lancé par erreur s'arrête avant d'ouvrir la base : il y marquait arrêtées les
+  sessions du premier.
+
+## [1.11.4] — 2026-12-27
+
+Koudmen a un nouveau logo. Le daemon ne change pas.
+
+### Modifié
+
+- Nouveau logo : quatre pièces autour d'un carré vide, dans l'application, ses icônes, la zone de
+  notification, les installeurs Windows et les paquets macOS et Linux.
+- Windows : l'icône de la zone de notification s'accorde au thème, clair ou sombre, de la barre des tâches.
+- macOS : l'icône de la barre des menus prend la couleur de la barre. Quand un agent attend, elle devient
+  la pastille verte de Koudmen avec son point rouge.
+- Les paquets Linux contiennent l'icône à toutes les tailles, de 16 à 512 px.
+
+## [1.11.3] — 2026-12-26
+
+Koudmen vérifié sur un poste Windows avec WSL2. L'application et le daemon ne changent pas.
+
+### Corrigé
+
+- Tests seulement : ceux du daemon passent sous Windows sans les outils Unix de Git, et deux tests qui
+  échouaient par intermittence sous WSL2, Linux et macOS sont fiables.
+
 ## [1.11.2] — 2026-12-24
 
 Le pilote ne s'arrête plus quand les fiches restantes attendent une fiche bloquée.

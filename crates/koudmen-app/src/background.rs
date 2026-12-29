@@ -36,6 +36,21 @@ pub fn start(addr: String, commands: Sender<Command>, received: Receiver<Command
         view: None,
         opening: false,
     });
+    // Windows n'annonce pas à l'icône un changement de thème de la barre des tâches.
+    #[cfg(windows)]
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(5))
+                .await;
+            cx.update(|cx| {
+                if let Some(tray) = &cx.global::<Background>().tray {
+                    tray.follow_theme();
+                }
+            });
+        }
+    })
+    .detach();
     cx.on_window_closed(|cx, _| {
         if !cx.windows().is_empty() {
             return;

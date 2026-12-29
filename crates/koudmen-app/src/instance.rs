@@ -175,7 +175,12 @@ mod tests {
         assert!(held.is_some());
         assert!(try_lock(&path).unwrap().is_none());
         drop(held);
-        assert!(try_lock(&path).unwrap().is_some());
+        // Un programme lancé au même instant par un autre test le garde jusqu'à son `exec`.
+        let freed = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            try_lock(&path).unwrap().is_some()
+        });
+        assert!(freed);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

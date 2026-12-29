@@ -327,7 +327,8 @@ privé.
   `arret: true` ou la dernière fiche d'un jalon s'arrêtent avant le merge et attendent ta
   validation.
 - **Push par le daemon** : l'agent commite, il ne pousse plus. Après un tour de correction
-  (NeedsFix), le daemon pousse lui-même la branche (`git push` sans `--force`, avec les identifiants
+  (NeedsFix) sans commit, il est relancé si son worktree n'est pas propre, sinon la question te revient.
+  Avec des commits, le daemon pousse lui-même la branche (`git push` sans `--force`, avec les identifiants
   Git de l'utilisateur, comme pour `OpenPr`). Règle compatible avec les projets qui interdisent
   `git push` et `git rebase` aux agents (app-erp). Conflit : consigne de fusion de la base (`git
   merge`, jamais `rebase`) au worker, puis push par le daemon.

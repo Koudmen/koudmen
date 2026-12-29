@@ -11,11 +11,20 @@ use koudmen_proto::{PROTOCOL_VERSION, Request};
 
 const TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Extrait le nom de l'événement et le message d'une entrée de hook de Claude Code.
 /// Événement, message et chemin du transcript, d'après l'entrée JSON du hook.
+///
+/// `None` aussi pour un `Stop` pendant qu'un sous-agent travaille : l'agent reprendra seul à son
+/// rapport, son tour n'est pas fini. Un serveur de dev resté en arrière-plan ne compte pas.
 pub fn parse(input: &str) -> Option<(String, Option<String>, Option<String>)> {
     let v: serde_json::Value = serde_json::from_str(input).ok()?;
     let event = v.get("hook_event_name")?.as_str()?.to_owned();
+    let delegating = v
+        .get("background_tasks")
+        .and_then(|t| t.as_array())
+        .is_some_and(|t| t.iter().any(|t| t["type"] == "subagent"));
+    if event == "Stop" && delegating {
+        return None;
+    }
     let s = |k: &str| v.get(k).and_then(|m| m.as_str()).map(str::to_owned);
     Some((event, s("message"), s("transcript_path")))
 }
@@ -86,5 +95,12 @@ mod tests {
             Some(("Stop".into(), None, None))
         );
         assert_eq!(parse("pas du json"), None);
+        let stop = |kind: &str| {
+            parse(&format!(
+                r#"{{"hook_event_name":"Stop","background_tasks":[{{"id":"1","type":"{kind}"}}]}}"#
+            ))
+        };
+        assert_eq!(stop("subagent"), None, "un sous-agent travaille encore");
+        assert!(stop("shell").is_some(), "serveur de dev en arrière-plan");
     }
 }
