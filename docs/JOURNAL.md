@@ -856,3 +856,13 @@
   était dans leur zone de saisie, sans que l'Entrée soit prise. Preuve : la consigne suivante, envoyée à l'un
   d'eux, est partie collée à la première.
 - Koudmen redonne l'Entrée tant que le hook `UserPromptSubmit` n'est pas arrivé, cinq fois au plus.
+
+## 2026-12-29 : échecs de CI passés en revue
+
+- PR Dependabot 91 et 92 : deux tests du daemon instables, déjà corrigés par la PR 93. Leurs branches datent
+  d'avant ; les mettre à jour suffit.
+- Job `conteneurs` de `main`, le 28 : `redis_runs_rootless_and_stops_on_sigterm` a vu le lanceur tué par son
+  SIGTERM. Vrai défaut : `box-run` ne bloquait les signaux qu'après `container.start()`, alors que Redis
+  répondait déjà. Le conteneur restait orphelin. Ils sont bloqués avant `start()`, après la création.
+- Reste possible : un SIGTERM transmis avant que le programme du conteneur ait posé son gestionnaire est
+  ignoré par le noyau (processus 1 de son espace de noms). Pas vu, pas traité.

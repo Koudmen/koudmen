@@ -5,6 +5,11 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+### Corrigé
+
+- Linux et WSL2 : un service ou un bac à sable arrêté juste après son démarrage ne laisse plus son conteneur
+  tourner seul.
+
 ## [1.12.1] — 2026-12-29
 
 Les agents repartent bien après une mise à jour, et le pilote ne laisse plus une PR sans suite quand un agent
