@@ -1,4 +1,7 @@
-# Koudmen
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Koudmen/koudmen/main/assets/github/banniere-readme-sombre.svg">
+  <img alt="Koudmen" src="https://raw.githubusercontent.com/Koudmen/koudmen/main/assets/github/banniere-readme-clair.svg" width="1280">
+</picture>
 
 **Koudmen pilote plusieurs agents de code en parallèle, chacun dans son worktree Git (et, sous Linux
 et WSL2, son conteneur), de la tâche jusqu'à la PR mergée.** Application de bureau 100 % Rust :

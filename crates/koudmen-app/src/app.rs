@@ -51,7 +51,7 @@ const ASIDE_MIN_VIEWPORT: f32 = 1150.;
 fn daemon_hint(remote: Option<&str>) -> String {
     match remote {
         Some(dest) => format!("Sur {dest} : koudmend service install"),
-        None if cfg!(windows) => "Dans WSL2 : wsl -- ~/.local/bin/koudmend".into(),
+        None if cfg!(windows) => "Dans un terminal WSL2 : ~/.local/bin/koudmend".into(),
         None => "Dans un terminal : koudmend".into(),
     }
 }
@@ -424,6 +424,11 @@ impl Koudmen {
         let stopped = move || stop.load(std::sync::atomic::Ordering::Relaxed);
         std::thread::spawn(move || {
             let mut tried_bundled = false;
+            let mut wsl = client
+                .remote()
+                .is_none()
+                .then(|| crate::wsl::Wsl::new(client.addr()))
+                .flatten();
             let mut retry = Duration::from_secs(1);
             loop {
                 if stopped() {
@@ -432,6 +437,9 @@ impl Koudmen {
                 match client.subscribe() {
                     Ok((state, events)) => {
                         retry = Duration::from_secs(1);
+                        if let Some(wsl) = &mut wsl {
+                            wsl.connected();
+                        }
                         if tx.send_blocking(Msg::Conn(state)).is_err() {
                             return;
                         }
@@ -452,8 +460,15 @@ impl Koudmen {
                             client::spawn_bundled_daemon(client.addr());
                         }
                         let refused = e.kind() == std::io::ErrorKind::PermissionDenied;
+                        // Un daemon d'une autre version répond : rien à lancer, et son message sert
+                        // à proposer la mise à jour.
+                        let error = e.to_string();
+                        let better = wsl
+                            .as_mut()
+                            .filter(|_| client::protocol_gap(&error).is_none())
+                            .and_then(crate::wsl::Wsl::unreachable);
                         let down = Msg::Conn(ConnState::Unreachable {
-                            error: e.to_string(),
+                            error: better.unwrap_or(error),
                         });
                         if tx.send_blocking(down).is_err() {
                             return;
@@ -1946,7 +1961,7 @@ impl Koudmen {
                     .gap_2()
                     .text_size(px(14.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(div().text_color(rgb(ACCENT)).child("◆"))
+                    .child(gpui::img(symbol()).size(px(16.)).flex_none())
                     .child("Koudmen"),
             )
             .child(
@@ -5065,6 +5080,19 @@ impl Render for Koudmen {
                 d.child(self.render_palette(p, cx))
             })
     }
+}
+
+/// Symbole de Koudmen, version pour fond sombre dessinée pour 16 px.
+fn symbol() -> Arc<gpui::Image> {
+    static SYMBOL: std::sync::LazyLock<Arc<gpui::Image>> = std::sync::LazyLock::new(|| {
+        let svg =
+            include_bytes!("../../../assets/symbole/koudmen-symbole-16-couleur-fond-sombre.svg");
+        Arc::new(gpui::Image::from_bytes(
+            gpui::ImageFormat::Svg,
+            svg.to_vec(),
+        ))
+    });
+    SYMBOL.clone()
 }
 
 /// `~` n'est pas développé par le daemon : on le fait ici (hors Windows, où le chemin est celui

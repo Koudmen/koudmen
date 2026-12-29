@@ -495,8 +495,10 @@ pub fn build(
     out
 }
 
-/// Question écrite dans une fiche bloquée : le texte de sa section « Question(s) ».
+/// Question écrite dans une fiche bloquée : le texte de sa section « Question(s) », sous-titres
+/// compris.
 pub fn question(text: &str) -> Option<String> {
+    let level = |l: &str| l.len() - l.trim_start_matches('#').len();
     let mut lines = text.lines().skip_while(|l| {
         !(l.starts_with('#')
             && l.trim_start_matches('#')
@@ -504,8 +506,10 @@ pub fn question(text: &str) -> Option<String> {
                 .to_lowercase()
                 .starts_with("question"))
     });
-    lines.next()?;
-    let body: Vec<&str> = lines.take_while(|l| !l.starts_with('#')).collect();
+    let section = level(lines.next()?);
+    let body: Vec<&str> = lines
+        .take_while(|l| level(l) == 0 || level(l) > section)
+        .collect();
     let body = body.join("\n").trim().to_owned();
     (!body.is_empty()).then_some(body)
 }
@@ -1110,6 +1114,8 @@ mod tests {
             "---\nid: A\n---\n## Objectif\nX\n\n## Questions\n\nQuel taux ?\n20 % ?\n## Suite\nY\n";
         assert_eq!(question(t).as_deref(), Some("Quel taux ?\n20 % ?"));
         assert_eq!(question("## Questions\n\n## Suite\n"), None);
+        let t = "## Questions (blocage)\n\n### Le 28\n\nQuel port ?\n\n## Compte rendu\nZ\n";
+        assert_eq!(question(t).as_deref(), Some("### Le 28\n\nQuel port ?"));
         assert_eq!(question("rien"), None);
     }
 

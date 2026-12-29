@@ -366,6 +366,26 @@ fn hook_command_drives_the_state() {
     wait_state(&mut events, &session.id, SessionState::Running);
     hook("pas du json");
 
+    // Entrées relevées avec Claude Code 2.1.353 : l'agent délègue, son tour s'arrête, le rôle
+    // travaille, puis son rapport relance l'agent. Seul le second `Stop` finit le tour.
+    hook(
+        r#"{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[{"id":"a54f5b04bb2d7b9b4","type":"subagent","status":"running","description":"Débogue moyenne([]) dans m.py","agent_type":"koudmen-debogueur"}],"session_crons":[]}"#,
+    );
+    let Response::Sessions { sessions } = call(&mut cmd, &Request::ListSessions) else {
+        panic!("sessions");
+    };
+    assert_eq!(sessions[0].state, SessionState::Running, "rôle en cours");
+    hook(r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","agent_type":"koudmen-debogueur"}"#);
+    hook(r#"{"hook_event_name":"UserPromptSubmit","prompt":"<agent-message from=…>"}"#);
+    hook(
+        r#"{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[],"session_crons":[]}"#,
+    );
+    let over = wait_state(&mut events, &session.id, SessionState::WaitingForUser);
+    assert_eq!(
+        over.attention.as_deref(),
+        Some("A terminé son tour : à toi de répondre")
+    );
+
     assert_eq!(
         call(
             &mut cmd,
@@ -400,7 +420,8 @@ fn sigterm_stops_sessions_cleanly() {
 /// Lancé par une application de bureau, le daemon hérite parfois de signaux bloqués.
 #[test]
 fn stops_even_when_sigterm_was_blocked() {
-    let data = std::env::temp_dir().join(format!("koudmen-it-sigterm-{}", std::process::id()));
+    let data =
+        std::env::temp_dir().join(format!("koudmen-it-sigterm-blocked-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data);
     let addr = TcpListener::bind("127.0.0.1:0")
         .and_then(|l| l.local_addr())
@@ -420,6 +441,30 @@ fn stops_even_when_sigterm_was_blocked() {
         std::thread::sleep(Duration::from_millis(50));
     }
     d.terminate();
+}
+
+/// Un second daemon sur la même base n'y marque pas arrêtées les sessions du premier.
+#[test]
+fn second_daemon_leaves_the_sessions_alone() {
+    let agent = ["bash", "-c", "echo démarré; sleep 30"];
+    let d = Daemon::start("second", &agent);
+    let repo = temp_repo("second");
+    let mut cmd = d.connect();
+    let project = add_project(&mut cmd, &repo);
+    create(&mut cmd, &project, "Continue");
+    let base = d.data.join("koudmen.db");
+    let state = || std::fs::read(&base).expect("base");
+    let before = state();
+    let out = Command::new(env!("CARGO_BIN_EXE_koudmend"))
+        .args(["--addr", &d.addr])
+        .env("KOUDMEN_DATA_DIR", &d.data)
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("second koudmend");
+    assert!(!out.status.success());
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert!(log.contains("adresse déjà prise"), "{log}");
+    assert!(before == state(), "base inchangée");
 }
 
 #[test]
@@ -800,6 +845,14 @@ fn tokens_and_quota_are_followed() {
 "#,
     )
     .expect("transcript");
+    // Un sous-agent a son propre transcript ; ses tokens s'ajoutent.
+    let subagents = d.data.join("transcript").join("subagents");
+    std::fs::create_dir_all(&subagents).expect("dossier des sous-agents");
+    std::fs::write(
+        subagents.join("agent-a1.jsonl"),
+        r#"{"message":{"id":"m2","usage":{"input_tokens":7,"output_tokens":5}}}"#,
+    )
+    .expect("transcript du sous-agent");
     let hook = Request::Hook {
         session_id: s.id.clone(),
         event: "Stop".into(),
@@ -812,7 +865,7 @@ fn tokens_and_quota_are_followed() {
             && session.id == s.id
             && let Some(u) = session.usage
         {
-            assert_eq!((u.input, u.output, u.cache_read), (100, 40, 3000));
+            assert_eq!((u.input, u.output, u.cache_read), (107, 45, 3000));
             break;
         }
     }
@@ -1631,7 +1684,10 @@ for a in "$@"; do [ "$prev" = --settings ] && settings=$a; prev=$a; done
 echo "$*" >> "$root/claude.log"
 cmd=$(printf %s "$settings" | sed -E 's/.*"command":"((\\.|[^"\\])*)".*/\1/; s/\\"/"/g')
 hook() { printf '{"hook_event_name":"%s"}' "$1" | eval "$cmd"; }
-case $prev in "Tu es le bureau"*)
+lit() { while read -r l; do [[ $l = *"$1"* ]] && break; done; echo "lu: $1" >> "$root/messages.log"; hook UserPromptSubmit; }
+case $prev in "Tu es le relecteur"*)
+  echo "Date écrite en dur."; echo "VERDICT: CORRECTIONS"; exit ;;
+"Tu es le bureau"*)
   hook UserPromptSubmit
   f=docs/taches/M1/C.md
   c() { git add docs/taches; git -c user.name=b -c user.email=b@b commit -qm "$1"; }
@@ -1654,6 +1710,14 @@ case $prev in "Tu es le bureau"*)
       c "Décision" ;;
     *"déborde du plan"*)
       echo x > docs/taches/M1/E.md; echo x > code.rs; git add code.rs; c "Trop large" ;;
+    *) if [ -f "$root/relu" ]; then
+      printf -- '---\nid: E\nlot: M1\ntitre: Fiche E\nstatut: a_faire\ndepend_de: [Z]\n---\n\nFaire E.\n' > docs/taches/M1/E.md
+      c "Fiche E"; hook Stop
+      # Corrige sans commiter, commite à la relance, puis ne fait plus rien.
+      lit "Date écrite"; echo "Date lue." >> docs/taches/M1/E.md; hook Stop
+      lit "pas commitées"; c "Corrige"; hook Stop
+      lit "Date écrite"
+    fi ;;
   esac
   hook Stop
   while read -r l; do :; done; exit ;;
@@ -1661,7 +1725,8 @@ esac
 if [ "$1" = --resume ]; then
   # Conversation reprise pour une correction : le commit fautif est arrivé par GitHub.
   b=$(git branch --show-current); pwd >> "$root/reprises.log"
-  read -r l; echo "reprise: $l" >> "$root/messages.log"
+  # La première Entrée se perd, comme dans un agent qui finit de démarrer.
+  read -r l; read -r _; echo "reprise: $l" >> "$root/messages.log"
   hook UserPromptSubmit
   git fetch -q origin "$b"; git -c user.name=a -c user.email=a@a merge -q FETCH_HEAD
   git rm -q casse.txt; git -c user.name=a -c user.email=a@a commit -qm "Corrige"
@@ -1676,9 +1741,7 @@ finish() { status faite; echo ok > "$id.txt"; commit "Fiche $id"; fini=1; }
 hook UserPromptSubmit
 case $id in
   A|F) finish ;;
-  B) ;;
-  C) status bloquee; printf '\n## Questions\n\nQuel format de date ?\n' >> "$f"; commit "Question"
-     echo brouillon > brouillon.txt ;;
+  B|C) ;;
   D) printf '# Changelog\n\n## [0.1.0]\n\n- Tout\n' > CHANGELOG.md
      echo x > casse.txt; finish; fini= ;;
 esac
@@ -1687,7 +1750,15 @@ while read -r l; do
   echo "$id: $l" >> "$root/messages.log"
   [ -n "$fini" ] && continue
   hook UserPromptSubmit
-  if [ "$id" = D ]; then git rm -q casse.txt; commit "Corrige"; fini=1; else finish; fi
+  n=$((n+1))
+  # C s'arrête sans rien faire avant sa question, puis avant de finir : deux relances.
+  case $id$n in
+    D*) git rm -q casse.txt; commit "Corrige"; fini=1 ;;
+    C1) status bloquee; printf '\n## Questions\n\nQuel format de date ?\n' >> "$f"; commit "Question"
+        echo brouillon > brouillon.txt ;;
+    C2) ;;
+    *) finish ;;
+  esac
   hook Stop
 done
 "##
@@ -1992,6 +2063,66 @@ fn blocked_agent_still_waits_after_a_restart() {
     assert!(!told.contains("Continue"), "{told}");
 }
 
+/// Le relecteur refuse le plan. Le bureau corrige sans commiter : il est relancé. Il ne corrige pas
+/// la seconde fois : l'avis t'est montré, et tu peux valider quand même. Un reste de travail dans
+/// son worktree l'empêche ensuite de repartir : le pilote le dit.
+#[test]
+fn plan_refused_by_the_reviewer_is_not_forgotten() {
+    use koudmen_proto::PilotAction;
+    let (d, root, repo) = pilot_world(
+        "relu",
+        "[review]\n\n[projet]\nfusion = \"merge\"\n\n[pilote]\nseuil_fiches = 5\n\n\
+         [worktrees]\nfixes = true\n",
+        &[("A", "M1", "Z", "")],
+    );
+    std::fs::write(root.join("relu"), "").expect("scénario");
+    let mut cmd = d.connect();
+    let project_id = add_project(&mut cmd, &repo);
+    let mut pilot = |action| {
+        let project_id = project_id.clone();
+        call(&mut cmd, &Request::Pilot { project_id, action })
+    };
+    assert!(matches!(pilot(PilotAction::On), Response::Plan { .. }));
+    let mut query = d.connect();
+    let mut asked = |what: &str| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let r = Request::ListFiches {
+                project_id: project_id.clone(),
+                refresh: false,
+            };
+            let Response::Plan { plan } = call(&mut query, &r) else {
+                panic!("plan");
+            };
+            let mut q = plan.pilot.questions.iter();
+            if let Some(q) = q.find(|q| q.text.contains(what)) {
+                return q.clone();
+            }
+            assert!(Instant::now() < deadline, "{what} : {:#?}", plan.pilot);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let q = asked("sans rien commiter");
+    assert!(
+        q.can_validate && q.text.contains("Date écrite en dur."),
+        "{q:?}"
+    );
+    let told = std::fs::read_to_string(root.join("messages.log")).unwrap_or_default();
+    let turns = ["lu: Date écrite", "lu: pas commitées", "lu: Date écrite"];
+    assert_eq!(told.lines().collect::<Vec<_>>(), turns);
+    let origin = root.join("origin.git");
+    let bureau = repo
+        .canonicalize()
+        .expect("dépôt")
+        .with_file_name("repo-bureau");
+    std::fs::write(bureau.join("reste.txt"), "x").expect("reste");
+    let r = pilot(PilotAction::Validate { id: None });
+    assert!(matches!(r, Response::Plan { .. }), "{r:?}");
+    assert!(git(&origin, &["show", "main:docs/taches/M1/E.md"]).contains("Date lue."));
+    asked("contient du travail non commité");
+    assert!(bureau.join("reste.txt").exists());
+}
+
 /// Compte dédié inconnu de `gh` : le pilote le dit, et n'écrit jamais avec le compte de
 /// l'utilisateur, ni sur le tableau de bord ni pour ouvrir une PR.
 #[test]
@@ -2036,7 +2167,7 @@ fn unknown_account_never_falls_back() {
 
 /// Mode pilote, de bout en bout : quatre fiches s'enchaînent sans clic. A est sensible : sa PR
 /// attend la validation, et B avec elle ; l'agent de B s'arrête avant la fin et est relancé ; C
-/// pose une question ; D casse la CI et la corrige.
+/// pose une question et a droit à un essai de plus après la réponse ; D casse la CI et la corrige.
 /// Koudmen pousse, ouvre les PR et merge ; chaque jalon attend la validation. La question et le
 /// premier jalon se règlent par le tableau de bord (issue GitHub) ; D publie la version.
 #[test]
@@ -2044,7 +2175,7 @@ fn pilot_chains_the_fiches() {
     use koudmen_proto::{PilotAction, PilotStatus, Plan};
     let (d, root, repo) = pilot_world(
         "pilote",
-        "[projet]\nfusion = \"merge\"\neffort_bureau = \"high\"\n\n[agent]\ncommandes = [\"make *\"]\nmodele = \"haiku\"\neffort = \"low\"\n\n[pilote]\ntableau = true\ncompte = \"robot\"\nseuil_fiches = 1\n",
+        "[projet]\nfusion = \"merge\"\neffort_bureau = \"high\"\n\n[agent]\ncommandes = [\"make *\"]\nmodele = \"haiku\"\neffort = \"low\"\n\n[pilote]\ntableau = true\ncompte = \"robot\"\nseuil_fiches = 1\nessais_par_fiche = 1\n",
         &[
             ("A", "M1", "", "sensible: oui\n"),
             ("B", "M1", "A", "effort: medium\n"),
@@ -2262,14 +2393,20 @@ fn pilot_chains_the_fiches() {
             || l.starts_with("pr create")
             || l.starts_with("pr merge")
     };
-    let calls = log("gh.log");
-    let robot = log("robot.log");
-    assert!(robot.lines().all(|l| writes(&l)), "{robot}");
-    assert_eq!(
-        robot.lines().count(),
-        calls.lines().filter(writes).count(),
-        "{calls}"
-    );
+    // Le daemon tourne encore, et le faux `gh` écrit dans `gh.log` avant `robot.log` : une lecture
+    // entre les deux verrait un appel de trop.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let calls = loop {
+        let calls = log("gh.log");
+        let robot = log("robot.log");
+        assert!(robot.lines().all(|l| writes(&l)), "{robot}");
+        let (by_robot, all) = (robot.lines().count(), calls.lines().filter(writes).count());
+        if by_robot == all {
+            break calls;
+        }
+        assert!(Instant::now() < deadline, "{by_robot} sur {all} : {calls}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
     assert!(
         announced.contains("@moi\n**C** : Date courte ou ISO"),
         "{announced}"

@@ -16,6 +16,33 @@ documentation.
 - **autre agent** : il est lancé dans le même worktree avec une consigne de reprise (« voici ce qui
   a été fait, continue »).
 
+## Les rôles de Claude Code
+
+Koudmen donne quatre rôles à chaque session Claude Code, dans tous les projets, sans y écrire de fichier.
+Claude leur délègue une partie du travail quand c'est utile ; tu peux aussi le lui demander (« fais
+relire ce changement par koudmen-securite »).
+
+| Rôle | Ce qu'il fait | Modifie des fichiers |
+| --- | --- | --- |
+| `koudmen-architecte` | Propose une conception avant un changement étendu | non |
+| `koudmen-testeur` | Écrit et lance les tests d'un changement | tests seulement |
+| `koudmen-securite` | Cherche les failles d'un changement | non |
+| `koudmen-debogueur` | Trouve la cause d'un bug ou d'un test en échec | non |
+
+Ce que chaque rôle peut modifier est une consigne, pas une barrière : tous gardent Bash. Ils suivent les
+permissions de la session et prennent son modèle ; leurs tokens sont comptés avec les siens. Tes propres
+agents (`.claude/agents/` du projet, `~/.claude/agents/`) restent disponibles à côté.
+
+Pour s'en passer dans un projet, dans son `koudmen.toml` :
+
+```toml
+[agent]
+roles = false
+```
+
+Une session déjà ouverte les reçoit à sa prochaine reprise. Les autres agents (Codex, Gemini CLI…) n'ont
+pas ces rôles.
+
 ## Comment Koudmen suit l'agent
 
 - **Claude Code** est lancé avec des hooks (`--settings`) : Koudmen sait exactement quand il

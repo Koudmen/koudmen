@@ -784,3 +784,85 @@
   valider n'est pas « bloquée » : ses suivantes comptent encore, car un point d'arrêt est fait pour arrêter.
 - La liste des fichiers d'une PR de plan comparait les deux têtes : une fiche mergée pendant la session du
   bureau y paraissait supprimée. Elle part maintenant du point de départ de la branche.
+
+## 2026-12-26 — Vérification sous Windows et WSL2
+
+- Windows 11 et Ubuntu 24.04 sous WSL2, Rust 1.101 : les défauts trouvés sont tous dans les tests (dossier
+  de données partagé par deux tests SIGTERM, journaux du faux `gh` lus entre deux écritures, `sleep` et
+  `cat` absents du PATH de Windows).
+- Essais réels avec la 1.11.2 publiée : installeur Windows, daemon en service dans WSL2, conteneurs Redis et
+  PostgreSQL, bac à sable de l'agent, PR ouverte et suivie par Koudmen sur un dépôt d'essai. Le vrai `claude`
+  se lance et sa question de confiance est bien annoncée ; la suite de sa session n'a pas été essayée ici.
+- Rust 1.99 est trop ancien pour compiler le projet : `rustup update` d'abord.
+
+## 2026-12-27 — Nouvelle identité
+
+- `assets/` suit maintenant l'arborescence du kit de marque ; une image dessinée par taille remplace la
+  réduction d'une grande.
+- L'ambre de l'application ne change pas : il veut dire « attend ton action », et le vert est déjà « prêt ».
+- Linux garde la pastille en couleurs dans la zone de notification : rien ne dit la couleur de la barre.
+- macOS : une image modèle est monochrome, le point rouge y disparaîtrait. L'icône passe donc à la
+  pastille quand un agent attend.
+- Vérifié : interface lancée sous Linux, code Windows compilé depuis Linux. Pas vu à l'écran : icône
+  système sous Windows et macOS, assistants d'installation.
+
+## 2026-12-28 — Démarrer koudmend dans WSL2 depuis l'interface
+
+- Constaté sur un poste Windows : interface mise à jour, `koudmend` resté en 1.6.0 et arrêté, rien pour le
+  relancer. Le bouton de mise à jour l'a ensuite remplacé.
+- `wsl.rs` : un `wsl.exe` tenu par l'interface lance le daemon s'il ne tourne pas, puis garde WSL allumé.
+- Vérifié : script sous Linux avec de faux programmes, code Windows compilé depuis Linux. Pas encore
+  essayé sous Windows.
+
+## 2026-12-28 — Rôles intégrés, d'après Ruflo
+
+- Ruflo (3.88.1, code lu, pas essayé) enrichit Claude Code projet par projet. Koudmen fait déjà les équipes en
+  parallèle, les worktrees, la relecture et les tokens ; il lui manquait des agents spécialisés.
+- Écarté : embarquer Ruflo. Il demande Node.js, ajoute plus de 300 outils MCP, et range sa mémoire dans le
+  dossier de travail, donc une par worktree.
+- `--agents` plutôt que `--plugin-dir` : pas de fichier à extraire ni à monter dans le bac à sable.
+- Pas de rôle relecteur : `[review]` relit déjà chaque PR.
+- Essai avec Claude Code 2.1.353 dans WSL2, hors de Koudmen : `koudmen-debogueur` est bien appelé. Un premier
+  `Stop` arrive pendant qu'il travaille, le second après son rapport. `SubagentStop` ne convient pas pour
+  suivre la fin : Claude Code en envoie aussi pour ses propres agents internes. Pas vu : une demande de
+  permission venant d'un rôle (session en mode auto).
+
+## 2026-12-28 — Après une coupure d'internet et une mise à jour
+
+- Coupure de huit heures sur le Mac de Jessie : le pilote a repris seul, sans essai ni quota perdu. Rien à
+  changer là.
+- Au passage en 1.11.5, l'application a relancé koudmend dans la seconde où `launchctl kickstart -k`
+  l'arrêtait. Le service trouvait ensuite son port pris, chaque minute. Choix : l'application passe par le
+  service quand il existe. `kickstart` sans `-k` ne touche pas un service déjà lancé (vérifié sur ce Mac).
+- Fiche 29a d'app-erp, le 24 : trois essais usés avant la réponse du bureau, donc aucun pour l'erreur de lint
+  qui a suivi. Une réponse du bureau vaut maintenant une réponse de Jessie.
+- Fiche 29b : ses questions sont sous des sous-titres, que la lecture prenait pour la fin de la section.
+
+## 2026-12-28 — Un plan refusé par le relecteur, oublié 54 minutes
+
+- PR 202 d'app-erp : relecteur passé en une minute, corrections demandées. Le bureau les a faites et indexées,
+  puis n'a pas commité, parce que la commande de test lui était refusée. Le pilote l'a cru au travail jusqu'au
+  merge à la main. Ses fichiers ont ensuite empêché le bureau de repartir, et l'erreur ne s'affichait
+  qu'un instant toutes les dix minutes.
+- Le relecteur figé, autre piste envisagée, n'est pas en cause ici ; il a quand même un délai maximal.
+- Une fiche refusée par le relecteur ne se valide pas malgré son avis : seulement le plan.
+- Fiche 29b : bureau libéré, il a préparé de nouvelles fiches avant de répondre à la question. Le pilote la
+  relisait toutes les dix minutes, et elle manquait à la liste pendant ce pas. Corrigé, sans test : il
+  faudrait attendre ces dix minutes.
+
+## 2026-12-29 : consigne de reprise perdue
+
+- Après l'installation de la 1.12.0, trois agents repris sont restés immobiles : « Continue là où tu en étais. »
+  était dans leur zone de saisie, sans que l'Entrée soit prise. Preuve : la consigne suivante, envoyée à l'un
+  d'eux, est partie collée à la première.
+- Koudmen redonne l'Entrée tant que le hook `UserPromptSubmit` n'est pas arrivé, cinq fois au plus.
+
+## 2026-12-29 : échecs de CI passés en revue
+
+- PR Dependabot 91 et 92 : deux tests du daemon instables, déjà corrigés par la PR 93. Leurs branches datent
+  d'avant ; les mettre à jour suffit.
+- Job `conteneurs` de `main`, le 28 : `redis_runs_rootless_and_stops_on_sigterm` a vu le lanceur tué par son
+  SIGTERM. Vrai défaut : `box-run` ne bloquait les signaux qu'après `container.start()`, alors que Redis
+  répondait déjà. Le conteneur restait orphelin. Ils sont bloqués avant `start()`, après la création.
+- Reste possible : un SIGTERM transmis avant que le programme du conteneur ait posé son gestionnaire est
+  ignoré par le noyau (processus 1 de son espace de noms). Pas vu, pas traité.

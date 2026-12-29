@@ -157,13 +157,16 @@ fn is_fixed(path: &Path) -> bool {
     !path.components().any(|c| c.as_os_str() == DIR)
 }
 
+/// Ce que dit le refus d'un worktree où il reste du travail.
+pub const DIRTY: &str = "contient du travail non commité";
+
 /// Refuse un worktree où il reste du travail non commité : on ne le recouvre jamais.
 pub fn ensure_clean(dir: &Path) -> io::Result<()> {
     if !dir.exists() || git(dir, &["status", "--porcelain"])?.is_empty() {
         return Ok(());
     }
     Err(io::Error::other(format!(
-        "{} contient du travail non commité : commite-le ou annule-le d'abord",
+        "{} {DIRTY} : commite-le ou annule-le d'abord",
         dir.display()
     )))
 }

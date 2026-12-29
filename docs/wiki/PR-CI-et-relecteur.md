@@ -35,6 +35,7 @@ instructions = "Vérifie les migrations et les tests."  # facultatif
 
 À chaque nouveau commit de tête d'une PR, Claude Code relit le diff en mode plan (lecture seule) et
 rend un verdict. Tant que la relecture tourne, la PR n'est pas « prête » ; des corrections passent
-la session en « À corriger » et partent au worker.
+la session en « À corriger » et partent au worker. Sans avis au bout de 30 minutes, la relecture est en
+échec.
 
 La relecture tourne par `claude -p` (crédit Agent SDK de ton compte).

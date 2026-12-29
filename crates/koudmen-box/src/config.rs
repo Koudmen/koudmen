@@ -85,6 +85,7 @@ pub struct Atelier {
 /// commandes = ["npm test", "npm run lint"]
 /// modele = "sonnet"                 # l'en-tête d'une fiche l'emporte
 /// effort = "medium"
+/// roles = false                     # sans les rôles de Koudmen (architecte, testeur…)
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Agent {
@@ -98,6 +99,9 @@ pub struct Agent {
     pub modele: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
+    /// Rôles de Koudmen donnés à Claude Code, dans toutes les sessions du projet (oui si absent).
+    #[serde(default)]
+    pub roles: Option<bool>,
 }
 
 /// Modes de permission acceptés dans `[agent]`.
@@ -448,6 +452,9 @@ tokens_par_jour = 5_000_000
         let c = parse("[pilote]\nplan_auto = false\nbureau_par_jour = 0\n").expect("réglé");
         assert!(!c.pilote.plan_auto && c.pilote.bureau_par_jour == 0);
         assert_eq!(Pilote::default(), parse("").expect("vide").pilote);
+        assert_eq!(c.agent.roles, None);
+        let c = parse("[agent]\nroles = false\n").expect("sans rôles");
+        assert_eq!(c.agent.roles, Some(false));
         assert!(parse("[agent]\npermission_mode = \"yolo\"").is_err());
         assert!(parse("[pilote]\nparallelisme = 0").is_err());
         assert!(parse("[projet]\nvalidation = \"jamais\"").is_err());

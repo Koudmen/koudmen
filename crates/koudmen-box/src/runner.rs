@@ -96,15 +96,9 @@ pub fn run(bundle: &Path, id: &str, state_root: &Path) -> Result<i32, String> {
             };
             format!("création du conteneur {id} : {e}{hint}")
         })?;
-    container
-        .start()
-        .map_err(|e| format!("démarrage du conteneur {id} : {e}"))?;
-    // `libcontainer` a sa propre version de `nix` : on repasse par l'entier.
-    let pid =
-        nix::unistd::Pid::from_raw(container.pid().ok_or("conteneur sans processus")?.as_raw());
-
-    // Les signaux d'arrêt sont bloqués ici (après la création du conteneur, qui ne les hérite
-    // donc pas), puis attendus par un thread qui les transmet au conteneur.
+    // Les signaux d'arrêt sont bloqués entre la création du conteneur, dont le processus ne les
+    // hérite donc pas, et son démarrage : un signal reçu plus tard, mais avant le thread qui les
+    // transmet, tuerait le lanceur et laisserait le conteneur tourner seul.
     let mut stop = SigSet::empty();
     // SIGWINCH : le terminal de la session a changé de taille (bac à sable de l'agent).
     for s in [
@@ -116,6 +110,12 @@ pub fn run(bundle: &Path, id: &str, state_root: &Path) -> Result<i32, String> {
         stop.add(s);
     }
     stop.thread_block().map_err(err)?;
+    container
+        .start()
+        .map_err(|e| format!("démarrage du conteneur {id} : {e}"))?;
+    // `libcontainer` a sa propre version de `nix` : on repasse par l'entier.
+    let pid =
+        nix::unistd::Pid::from_raw(container.pid().ok_or("conteneur sans processus")?.as_raw());
     std::thread::spawn(move || {
         while let Ok(sig) = stop.wait() {
             let _ = kill(pid, sig);

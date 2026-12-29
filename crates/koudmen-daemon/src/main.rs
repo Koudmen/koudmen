@@ -222,6 +222,13 @@ async fn serve(config: Config) -> Result<(), String> {
     let dir = koudmen_proto::data_dir().ok_or("dossier de données introuvable (HOME absent)")?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("{} : {e}", dir.display()))?;
     let token = load_or_create_token(&dir).map_err(|e| format!("jeton : {e}"))?;
+    // Avant d'ouvrir la base : un second daemon y marquerait arrêtées les sessions du premier.
+    if tokio::net::TcpStream::connect(&config.addr).await.is_ok() {
+        return Err(format!(
+            "écoute sur {} : adresse déjà prise (koudmend tourne-t-il déjà ?)",
+            config.addr
+        ));
+    }
     let mut config = config;
     config.box_dir = dir.join("box");
     let store = Store::open(&dir.join("koudmen.db"))

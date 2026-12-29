@@ -154,6 +154,10 @@ Protocole v11, sur une seule adresse TCP locale. Chaque connexion commence par
   worktree avec une consigne de reprise. Seuls `claude` et `gemini` sont vérifiés avec le vrai
   binaire (`verified`). Les agents sans hooks : inactivité, et dialogues (confiance, choix)
   détectés dans la sortie, qui restent en attente jusqu'à une saisie.
+- **Rôles** (`koudmen-agents/src/roles.toml`) : sous-agents passés à Claude Code par `--agents` (JSON,
+  valable en bac à sable sans rien monter), au lancement comme à la reprise ; `[agent].roles = false` du
+  worktree les retire. Un sous-agent tourne en arrière-plan : `koudmend hook` tait un `Stop` tant que
+  `background_tasks` en contient un. Ses tokens sont dans `<transcript>/subagents/*.jsonl`.
 - **Fenêtre de session** : `OpenShell`/`CloseShell` ouvrent des shells (`$SHELL -l`, dans le
   worktree, avec les variables des services) d'identifiant `<session>:<n>`, joints par
   `AttachTerminal` ; tués quand la session est Done ou retirée (shell sur l'hôte, même avec un bac
@@ -190,7 +194,9 @@ Protocole v11, sur une seule adresse TCP locale. Chaque connexion commence par
 - **Arrière-plan** (`src/background.rs`, `tray.rs`, `instance.rs` de l'interface) : la vue
   `Koudmen` survit à sa fenêtre (`QuitMode::Explicit`) ; `background::show` la remet dans une
   nouvelle. Icône système : `tray-icon` (Windows, macOS, sur le fil de l'interface), `ksni` (Linux,
-  D-Bus, sans GTK). Sans icône visible, fermer la fenêtre quitte. Instance unique par adresse de
+  D-Bus, sans GTK). Image : symbole clair ou foncé selon la barre des tâches (Windows, registre relu
+  toutes les 5 s), image modèle ou pastille avec point rouge (macOS), pastille (Linux, barre de
+  couleur inconnue). Sans icône visible, fermer la fenêtre quitte. Instance unique par adresse de
   daemon : verrou `interface*.lock` et port local `interface*.port` du dossier de données ; une
   interface de développement lancée pendant que l'installée tourne montre donc l'installée (la
   quitter, ou changer `KOUDMEN_ADDR` ou `KOUDMEN_DATA_DIR`). La mise à jour rend le verrou avant de
@@ -238,7 +244,8 @@ lancé depuis un menu, il n'hérite que d'un PATH minimal.
 
 Paquets (cargo-packager, config dans `crates/koudmen-app/Cargo.toml`) : `koudmend` est livré avec
 `koudmen` ; sous macOS et Linux l'interface le lance s'il ne répond pas. Sous Windows, le daemon
-tourne dans WSL2 (archive `koudmend-x86_64-unknown-linux-gnu.tar.gz`).
+tourne dans WSL2 (archive `koudmend-x86_64-unknown-linux-gnu.tar.gz`) ; l'interface l'y lance par
+`wsl.exe` (`src/wsl.rs`) et garde ce processus ouvert, sans quoi WSL s'éteint.
 
 À venir, d'après `docs/ARCHITECTURE.md` (ne pas implémenter avant l'étape concernée) :
 mode projet (1.6 bureau publiée ; 1.7 pilote, 1.8 tableau de bord et publication, 1.9 bureau
@@ -257,7 +264,8 @@ encore extrait, le CLI `git` suffit aux worktrees.
 Look (maquette) : thème sombre dense, texte de base 13 px. Fond `#0E1013`, barres et colonne
 `#111317`, panneaux `#15181D`, bordures `#262A31`, contrôles `#1B1F25` bordés de `#2E333B`,
 sélection `#1F242B`, terminal `#0A0C0E`, texte `#E6E8EB`, secondaire `#9BA3AE`, accent `#F5A524`.
-Constantes dans `crates/koudmen-app/src/app.rs`. États : bleu `#5B9DFF` en cours, ambre attend
+Constantes dans `crates/koudmen-app/src/theme.rs`. Logo et icônes : `assets/` (voir son README et la
+charte) ; l'ambre reste la couleur des actions dans l'application, le vert de la charte celle du logo. États : bleu `#5B9DFF` en cours, ambre attend
 ton action, rouge `#F26D6D` à corriger, vert `#3FB950` prêt.
 
 ## Commandes

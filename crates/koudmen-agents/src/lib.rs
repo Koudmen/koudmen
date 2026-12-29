@@ -11,6 +11,7 @@
 use koudmen_proto::SessionState;
 
 pub mod catalog;
+pub mod roles;
 pub use catalog::Catalog;
 
 /// Ce qu'il faut pour composer la ligne de commande d'une session.
@@ -28,6 +29,8 @@ pub struct LaunchContext<'a> {
     pub effort: Option<&'a str>,
     /// Ce que l'agent peut faire sans demander (sessions de fiche) ; sinon, ses propres réglages.
     pub permissions: Option<&'a Permissions>,
+    /// Donne à Claude Code les rôles de Koudmen (`roles.toml`).
+    pub roles: bool,
 }
 
 /// Permissions d'une session de fiche (`[agent]` de `koudmen.toml`).
@@ -149,6 +152,9 @@ impl ClaudeCode {
             if let Some(v) = value.filter(|v| !v.trim().is_empty()) {
                 args.extend([flag.to_owned(), v.to_owned()]);
             }
+        }
+        if ctx.roles {
+            args.extend(["--agents".to_owned(), roles::builtin().to_string()]);
         }
         args
     }
@@ -293,6 +299,7 @@ mod tests {
             model: None,
             effort: None,
             permissions: None,
+            roles: false,
         }
     }
 
@@ -394,6 +401,22 @@ mod tests {
     }
 
     #[test]
+    fn claude_gets_the_roles() {
+        let mut c = ctx(Some("Corrige le test"));
+        c.roles = true;
+        for args in [ClaudeCode.start_args(&c), ClaudeCode.resume_args(&c)] {
+            let at = args.iter().position(|a| a == "--agents").expect("rôles");
+            let roles: serde_json::Value = serde_json::from_str(&args[at + 1]).expect("json");
+            assert!(roles["koudmen-testeur"]["prompt"].is_string());
+        }
+        let start = ClaudeCode.start_args(&c);
+        assert_eq!(start.last().map(String::as_str), Some("Corrige le test"));
+        // Les autres agents n'ont pas cette option.
+        let gemini = Catalog::builtin().adapter("gemini");
+        assert!(!gemini.start_args(&c).iter().any(|a| a == "--agents"));
+    }
+
+    #[test]
     fn hook_events_drive_the_state() {
         assert_eq!(
             hook_transition("UserPromptSubmit", None),
@@ -454,7 +477,9 @@ pub fn transcript_messages(jsonl: &str) -> Vec<koudmen_proto::ChatMessage> {
         }
         let push = |out: &mut Vec<ChatMessage>, role: &str, text: String| {
             let text = text.trim().to_owned();
-            if !text.is_empty() {
+            // Rapport d'un sous-agent, remis à l'agent comme un message de l'utilisateur.
+            let report = role == "user" && text.starts_with("<agent-message ");
+            if !text.is_empty() && !report {
                 out.push(ChatMessage {
                     role: role.to_owned(),
                     text,
@@ -736,7 +761,8 @@ mod usage_tests {
 {"type":"user","message":{"role":"user","content":"Ajoute un test"}}
 {"type":"user","isMeta":true,"message":{"role":"user","content":"caveat"}}
 {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Je regarde."},{"type":"tool_use","name":"Bash","input":{"command":"cargo test"}}]}}
-{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"ok"}]}}"#;
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"ok"}]}}
+{"type":"user","message":{"role":"user","content":"<agent-message from=\"koudmen-debogueur\">Rapport</agent-message>"}}"#;
         let m = transcript_messages(jsonl);
         let got: Vec<_> = m
             .iter()
