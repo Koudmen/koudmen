@@ -5,6 +5,11 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+## [1.12.1] — 2026-12-29
+
+Les agents repartent bien après une mise à jour, et le pilote ne laisse plus une PR sans suite quand un agent
+n'a pas fait les corrections demandées.
+
 ### Corrigé
 
 - Un agent repris après une mise à jour ou un redémarrage ne reste plus immobile : sa consigne pouvait rester
