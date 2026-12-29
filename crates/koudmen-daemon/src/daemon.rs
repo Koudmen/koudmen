@@ -168,6 +168,8 @@ struct Entry {
     /// Distingue les lancements successifs : la fin d'un ancien agent est ignorée.
     generation: u64,
     reports_state: bool,
+    /// L'agent a pris une consigne depuis la dernière tapée par Koudmen (hook `UserPromptSubmit`).
+    prompted: bool,
     /// Dernier relevé de PR pris en compte : ce qui a déjà été signalé au worker.
     evaluated: Option<PullRequest>,
     /// Transcript de la conversation, annoncé par les hooks de Claude Code.
@@ -255,6 +257,7 @@ impl Daemon {
                     pty: None,
                     generation: 0,
                     reports_state,
+                    prompted: false,
                     evaluated: None,
                     transcript: None,
                     output_seen: 0,
@@ -885,6 +888,7 @@ impl Daemon {
                 pty: None,
                 generation: 0,
                 reports_state: adapter.reports_state(),
+                prompted: false,
                 evaluated: None,
                 transcript: None,
                 output_seen: 0,
@@ -1076,9 +1080,37 @@ impl Daemon {
                 }
             }
         }
+        let hooks = lock(&self.sessions).get_mut(id).is_some_and(|e| {
+            e.prompted = false;
+            e.reports_state
+        });
         if let Err(e) = self.send_message(id, prompt).await {
             tracing::warn!(%id, "consigne : {e}");
+            return;
         }
+        if !hooks {
+            return;
+        }
+        // Un agent qui finit de démarrer peut perdre l'Entrée : la consigne reste alors dans sa
+        // zone de saisie. On la redonne tant qu'il n'a rien pris, sauf si quelqu'un tape.
+        for _ in 0..5 {
+            let Some(typed) = self.live_pty(id, generation).map(|p| p.last_input()) else {
+                return;
+            };
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let Some(pty) = self.live_pty(id, generation) else {
+                return;
+            };
+            let prompted = lock(&self.sessions).get(id).is_none_or(|e| e.prompted);
+            if prompted || pty.last_input() != typed {
+                return;
+            }
+            if let Err(e) = pty.write(b"\r") {
+                tracing::warn!(%id, "consigne : {e}");
+                return;
+            }
+        }
+        tracing::warn!(%id, "consigne tapée, mais l'agent ne l'a pas prise");
     }
 
     /// PTY de la session tant qu'elle tourne avec cette génération d'agent.
@@ -1612,6 +1644,11 @@ impl Daemon {
                 tokio::time::sleep(Duration::from_secs(3)).await;
                 d.refresh_usage(&sid).await;
             });
+        }
+        if event == "UserPromptSubmit"
+            && let Some(e) = lock(&self.sessions).get_mut(id)
+        {
+            e.prompted = true;
         }
         let content = serde_json::json!({ "event": event, "message": message });
         if let Err(e) = self.store.add_event(id, "hook", &content, now()).await {
