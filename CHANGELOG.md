@@ -7,6 +7,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ### Corrigé
 
+- Un agent repris après une mise à jour ou un redémarrage ne reste plus immobile : sa consigne pouvait rester
+  dans sa zone de saisie, sans être envoyée.
 - Mode pilote : quand un agent finit son tour sans corriger ce qui lui était demandé sur sa PR (relecteur, CI,
   conflit), le pilote le relance s'il a oublié de commiter, sinon te pose la question avec l'avis du
   relecteur. La PR restait en attente sans rien dire. Un plan refusé par le relecteur peut être validé

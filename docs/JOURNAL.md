@@ -849,3 +849,10 @@
 - Fiche 29b : bureau libéré, il a préparé de nouvelles fiches avant de répondre à la question. Le pilote la
   relisait toutes les dix minutes, et elle manquait à la liste pendant ce pas. Corrigé, sans test : il
   faudrait attendre ces dix minutes.
+
+## 2026-12-29 : consigne de reprise perdue
+
+- Après l'installation de la 1.12.0, trois agents repris sont restés immobiles : « Continue là où tu en étais. »
+  était dans leur zone de saisie, sans que l'Entrée soit prise. Preuve : la consigne suivante, envoyée à l'un
+  d'eux, est partie collée à la première.
+- Koudmen redonne l'Entrée tant que le hook `UserPromptSubmit` n'est pas arrivé, cinq fois au plus.

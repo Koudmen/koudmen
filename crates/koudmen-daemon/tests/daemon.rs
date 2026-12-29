@@ -1725,7 +1725,8 @@ esac
 if [ "$1" = --resume ]; then
   # Conversation reprise pour une correction : le commit fautif est arrivé par GitHub.
   b=$(git branch --show-current); pwd >> "$root/reprises.log"
-  read -r l; echo "reprise: $l" >> "$root/messages.log"
+  # La première Entrée se perd, comme dans un agent qui finit de démarrer.
+  read -r l; read -r _; echo "reprise: $l" >> "$root/messages.log"
   hook UserPromptSubmit
   git fetch -q origin "$b"; git -c user.name=a -c user.email=a@a merge -q FETCH_HEAD
   git rm -q casse.txt; git -c user.name=a -c user.email=a@a commit -qm "Corrige"
