@@ -5,6 +5,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+## [1.12.2] — 2026-12-29
+
+Un conteneur arrêté dès son démarrage ne reste plus orphelin. macOS n'est pas concerné.
+
 ### Corrigé
 
 - Linux et WSL2 : un service ou un bac à sable arrêté juste après son démarrage ne laisse plus son conteneur
