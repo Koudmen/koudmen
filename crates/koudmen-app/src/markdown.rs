@@ -1,11 +1,11 @@
-//! Markdown des agents (questions du pilote), mis en page avec les éléments de GPUI.
+//! Markdown des agents (questions du pilote, conversation), mis en page avec les éléments de GPUI.
 
 use std::ops::Range;
 
 use gpui::{Div, FontWeight, HighlightStyle, StyledText, div, prelude::*, px, rgb};
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
-use crate::theme::{ACCENT_SOFT, MONO, MUTED, TERM_BG};
+use crate::theme::{ACCENT_SOFT, CONTROL, MONO, MUTED};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Style {
@@ -35,6 +35,8 @@ struct Builder {
     /// Listes ouvertes ; le prochain numéro d'une liste numérotée.
     lists: Vec<Option<u64>>,
     marker: Option<String>,
+    /// Lien ouvert : son adresse, et où son texte commence dans le bloc.
+    link: Option<(String, usize)>,
 }
 
 impl Builder {
@@ -69,7 +71,9 @@ fn parse(source: &str) -> Vec<Block> {
                 Tag::Strong => b.style.bold = true,
                 Tag::Emphasis => b.style.italic = true,
                 Tag::Strikethrough => b.style.strike = true,
-                Tag::Link { .. } | Tag::Image { .. } => {}
+                Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
+                    b.link = Some((dest_url.into_string(), b.current.text.len()));
+                }
                 Tag::TableCell => {
                     if !b.current.text.is_empty() {
                         b.push(" · ", Style::default());
@@ -103,7 +107,15 @@ fn parse(source: &str) -> Vec<Block> {
                 TagEnd::Strong => b.style.bold = false,
                 TagEnd::Emphasis => b.style.italic = false,
                 TagEnd::Strikethrough => b.style.strike = false,
-                TagEnd::Link | TagEnd::Image | TagEnd::TableCell => {}
+                // Le texte n'est pas cliquable : l'adresse reste lisible.
+                TagEnd::Link | TagEnd::Image => {
+                    if let Some((url, start)) = b.link.take()
+                        && b.current.text.get(start..) != Some(url.as_str())
+                    {
+                        b.push(&format!(" ({url})"), Style::default());
+                    }
+                }
+                TagEnd::TableCell => {}
                 TagEnd::List(_) => {
                     b.flush();
                     b.lists.pop();
@@ -174,7 +186,7 @@ pub fn render(source: &str) -> Div {
                 d.px_3()
                     .py_2()
                     .rounded(px(6.))
-                    .bg(rgb(TERM_BG))
+                    .bg(rgb(CONTROL))
                     .font_family(MONO)
                     .text_size(px(12.))
             })
@@ -243,6 +255,10 @@ mod tests {
         assert_eq!(plain("```\na\n  b\n```\nfin"), "a\n  b\nfin");
         assert_eq!(plain("| A | B |\n|---|---|\n| 1 | 2 |"), "A · B\n1 · 2");
         assert_eq!(plain("## Titre\ntexte"), "Titre\ntexte");
+        assert_eq!(
+            plain("Voir [la PR](https://x.fr/1) et [a.rs](a.rs)."),
+            "Voir la PR (https://x.fr/1) et a.rs."
+        );
         assert!(parse("").is_empty());
     }
 }

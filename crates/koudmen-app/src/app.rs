@@ -4288,7 +4288,11 @@ impl Koudmen {
                                     .flex_1()
                                     .min_w_0()
                                     .text_color(rgb(if m.role == "tool" { MUTED } else { TEXT }))
-                                    .child(m.text.clone()),
+                                    // Ton message reste tel que tu l'as tapé, l'outil tel quel.
+                                    .child(match m.role.as_str() {
+                                        "user" | "tool" => m.text.clone().into_any_element(),
+                                        _ => markdown::render(&m.text).into_any_element(),
+                                    }),
                             ),
                     );
                 }

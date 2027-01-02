@@ -10,6 +10,7 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 - Vue Plan : les questions des agents sont mises en page (gras, listes, code) au lieu de montrer leur
   Markdown brut, et ne sont plus coupées. Un trait sépare les lignes du bandeau du pilote : on voit à
   quelle fiche va chaque bouton. La notification du système perd aussi les marques Markdown.
+- Conversation d'une session : les réponses de l'agent sont mises en page de la même façon.
 
 ## [1.12.2] — 2026-12-29
 
