@@ -190,7 +190,7 @@ pub fn pilot_alert(before: &Pilot, after: &Pilot) -> Option<(String, String)> {
         } else {
             format!("{} a une question", q.fiche)
         };
-        return Some((title, q.text.clone()));
+        return Some((title, crate::markdown::plain(&q.text)));
     }
     (waits(after) && !waits(before)).then(|| {
         (

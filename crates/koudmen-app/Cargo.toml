@@ -25,6 +25,8 @@ async-channel = "2"
 serde.workspace = true
 alacritty_terminal = "0.26"
 png = "0.18"
+# Markdown des agents, mis en page par `src/markdown.rs`.
+pulldown-cmark = { version = "0.13", default-features = false }
 
 # Icône système (barre des menus, zone de notification). `ksni` sous Linux : D-Bus seul, sans GTK.
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]

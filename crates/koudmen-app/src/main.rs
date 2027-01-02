@@ -9,6 +9,7 @@ mod client;
 mod form;
 mod hosts;
 mod instance;
+mod markdown;
 mod palette;
 mod plan;
 mod terminal;

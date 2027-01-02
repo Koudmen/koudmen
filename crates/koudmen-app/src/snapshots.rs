@@ -348,12 +348,34 @@ fn demo(window: &mut Window, cx: &mut Context<Koudmen>) -> Koudmen {
         pilot: koudmen_proto::Pilot {
             status: koudmen_proto::PilotStatus::Running,
             milestone: Some("M2".into()),
-            questions: vec![koudmen_proto::PilotQuestion {
-                fiche: "M2-04".into(),
-                text: "Période : date de création ou date d'envoi du devis ?".into(),
-                decision: true,
-                ..Default::default()
-            }],
+            questions: vec![
+                koudmen_proto::PilotQuestion {
+                    fiche: "M1-01".into(),
+                    text: "faite, à valider (point d'arrêt) : d'autres fiches l'attendent".into(),
+                    can_validate: true,
+                    ..Default::default()
+                },
+                koudmen_proto::PilotQuestion {
+                    fiche: "M1-02".into(),
+                    text: "faite, à valider (sensible) : d'autres fiches l'attendent".into(),
+                    can_validate: true,
+                    ..Default::default()
+                },
+                koudmen_proto::PilotQuestion {
+                    fiche: "M2-04".into(),
+                    text: "Un point que la spec ne tranche pas.\n\n\
+                           **1. Quelle date filtre la période ?** L'écran montre la date de\n\
+                           création, l'export celle d'envoi.\n\n\
+                           - **A (recommandé)** : la création, `created_at`. Un devis jamais envoyé \
+                           reste **toujours** visible, ce que demande le suivi commercial. Les \
+                           exports déjà produits ne changent pas.\n\
+                           - **B** : l'envoi, `sent_at`.\n\n\
+                           Une réponse comme « 1A » suffit."
+                        .into(),
+                    decision: true,
+                    ..Default::default()
+                },
+            ],
             fiches_today: 3,
             fiches_max: Some(12),
             tokens_today: 1_240_000,

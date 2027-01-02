@@ -866,3 +866,11 @@
   répondait déjà. Le conteneur restait orphelin. Ils sont bloqués avant `start()`, après la création.
 - Reste possible : un SIGTERM transmis avant que le programme du conteneur ait posé son gestionnaire est
   ignoré par le noyau (processus 1 de son espace de noms). Pas vu, pas traité.
+
+## 2027-01-02 — questions du pilote mises en page
+
+- Captures de Jessie : Markdown brut dans le bandeau du pilote, et deux « Valider » dont on ne voyait pas la
+  ligne. `src/markdown.rs` de l'interface (`pulldown-cmark`, sans ses fonctions par défaut), un trait par ligne.
+- Le `line_clamp(4)` de ces questions est retiré : GPUI ne compte que les retours à la ligne automatiques, donc
+  un long texte n'était pas limité à 4 lignes, mais un paragraphe de la fin pouvait être coupé.
+- La conversation d'une session montre encore le Markdown brut.
