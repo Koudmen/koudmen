@@ -5,6 +5,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Ver
 
 ## [Non publié]
 
+## [1.12.3] — 2027-01-02
+
+Les questions et les réponses des agents se lisent mises en page, sans leur Markdown brut.
+
 ### Corrigé
 
 - Vue Plan : les questions des agents sont mises en page (gras, listes, code) au lieu de montrer leur
