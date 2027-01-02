@@ -551,7 +551,9 @@ fn snapshots() {
             ),
             m(
                 "assistant",
-                "Les 6 tests passent. J'ajoute le filtre par centre.",
+                "Les **6 tests** passent :\n\n- export d'un centre ;\n- refus sans le rôle \
+                 `ROLE_GESTION`.\n\n```php\n$centre = $request->query->getInt('centre');\n\
+                 ```\n\nJ'ajoute le filtre par centre.",
             ),
         ]));
     });
