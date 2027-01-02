@@ -22,6 +22,7 @@ use koudmen_proto::{
 use crate::board::{self, Column};
 use crate::client::{self, Client, ConnState, TerminalWriter};
 use crate::form::{Edit, Field, Form, FormKind};
+use crate::markdown;
 use crate::palette::{self, Action};
 use crate::plan;
 use crate::terminal::{Mods, TerminalModel, is_typed_text, key_to_bytes, paste_bytes};
@@ -2809,10 +2810,14 @@ impl Koudmen {
             }
         }
         for (i, q) in p.questions.iter().enumerate() {
+            // Un trait par ligne : on voit à quelle fiche va chaque bouton.
             let mut row = div()
                 .flex()
                 .items_center()
                 .gap_3()
+                .pt_2()
+                .border_t_1()
+                .border_color(rgb(BORDER))
                 .child(
                     div()
                         .flex_none()
@@ -2821,7 +2826,7 @@ impl Koudmen {
                         .text_color(rgb(ACCENT_SOFT))
                         .child(q.fiche.clone()),
                 )
-                .child(div().flex_1().min_w_0().line_clamp(4).child(q.text.clone()));
+                .child(markdown::render(&q.text).flex_1().min_w_0());
             if let Some(id) = q
                 .session_id
                 .clone()
